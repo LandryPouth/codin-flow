@@ -95,3 +95,8 @@ user gets it.
 - [ ] P2 the first verify timed out under load (1200 s); prove the tree once after the fixes.
 
 Held: a commit after the proof, dirty worktree, untracked file, pushed sha ≠ HEAD, target with local commits, other policy/harness.json all re-verify or refuse; `--reverify`; red re-verify rolls back; amended same tree reuses (correct); `--clean-env`; copied proof labelled reused; 6 tests fail on old code, 4 fail when the checks are removed.
+
+### Round 1 fix — verify NOT PROVEN on the gates (commands green)
+
+- [ ] coverage 63.7% < 80%: `bin/lib/worktree.js` 1151-1162, 1189-1190 not executed in-process; `scripts/tree-proved.js` absent from the report (exercised only through child processes) — add in-process tests that call the functions directly (keep the end-to-end ones).
+- [ ] function size grew: `worktreeLand` 243→257, `withFileLock.waitTimeoutMs` 119→133, `buildStatusModel` 91→94 — extract the proof-reuse decision out of `worktreeLand` (and the new parts of the other two) so none grows; behaviour unchanged.
