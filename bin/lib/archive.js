@@ -34,7 +34,13 @@ const {
   liveSectionBroken,
   withLiveSection,
   inert,
+  archivedStories,
+  storyRecord,
+  withArchivedStories,
+  withoutStoryGroup,
 } = require("./epic-index");
+const { parseStoryEntries } = require("./backbone");
+const { archivedLine } = require("./story-links");
 const { epicNumbers } = require("./epic-numbers");
 const { FINISHED_STATUSES } = require("./story");
 
@@ -236,7 +242,7 @@ function cell(text) {
   return inert(text).replace(/\|/g, "\\|");
 }
 
-function buildEntry({ name, sha, stories, date }) {
+function buildEntry({ name, sha, stories, date, earlier = [] }) {
   const { number, slug } = parseEpicName(name);
   const rel = `epics/${name}`;
   const lines = [
@@ -252,6 +258,9 @@ function buildEntry({ name, sha, stories, date }) {
     "| --- | --- | --- |",
     ...stories.map((s) => `| ${s.number} | ${cell(s.title)} | ${s.status}${s.contradicted ? ` (${s.contradicted})` : ""} |`),
     "",
+    // Stories archived before the epic (story 31-04): each keeps its own commit,
+    // since the epic's commit above no longer holds them.
+    ...(earlier.length > 0 ? ["Archived before the epic, each at its own commit:", "", ...earlier, ""] : []),
   ];
   return lines.join("\n");
 }
@@ -261,7 +270,9 @@ function buildEntry({ name, sha, stories, date }) {
 // those dangle once it is gone. `mentions` only name it (a path in prose or in
 // code, a test fixture). epics/INDEX.md is left out: it names every epic, and
 // archive maintains it.
-function linksInto(rel) {
+// `cache` (one per command run) keeps the percent-encoded candidates and each
+// file's link targets across calls: `archive --stories` asks once per story.
+function linksInto(rel, cache = { percent: null, targets: new Map() }) {
   const name = path.posix.basename(rel);
   // `-z` and quotePath off: a non-ASCII path comes back as written, not quoted.
   const grep = (args) =>
@@ -271,16 +282,20 @@ function linksInto(rel) {
       .map(toPortable);
   const namedFiles = new Set(grep(["-e", name, "--", "."]));
   // A percent-encoded link never shows the name as written: read those too.
-  const candidates = new Set([...namedFiles, ...grep(["-e", "%", "--", "*.md", "*.markdown"])]);
+  if (cache.percent === null) cache.percent = grep(["-e", "%", "--", "*.md", "*.markdown"]);
+  const candidates = new Set([...namedFiles, ...cache.percent]);
   const links = [];
   const mentions = [];
   for (const file of [...candidates].sort()) {
     if (file.startsWith(`${rel}/`) || file === toPortable(INDEX_FILE)) continue;
-    let text = "";
-    if (/\.(md|markdown)$/i.test(file)) {
-      try { text = fs.readFileSync(path.join(cwd, file), "utf8"); } catch { text = ""; }
+    if (!cache.targets.has(file)) {
+      let text = "";
+      if (/\.(md|markdown)$/i.test(file)) {
+        try { text = fs.readFileSync(path.join(cwd, file), "utf8"); } catch { text = ""; }
+      }
+      cache.targets.set(file, linkTargets(text));
     }
-    if (linkTargets(text).some((target) => resolvesInto(target, file, rel))) links.push(file);
+    if (cache.targets.get(file).some((target) => resolvesInto(target, file, rel))) links.push(file);
     else if (namedFiles.has(file)) mentions.push(file);
   }
   return { links, mentions };
@@ -349,12 +364,15 @@ const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 function liveEpics() {
   const config = readConfig(cwd);
   if (config.storage && config.storage !== "local") return null;
+  const archivedCount = new Map();
+  for (const record of archivedStories(cwd)) archivedCount.set(record.epic, (archivedCount.get(record.epic) || 0) + 1);
   return getStorage(cwd, config)
     .listEpics()
     .sort(byName)
     .map((epic) => ({
       name: epic.name,
       title: epicTitle(epic.name),
+      ...(archivedCount.get(epic.name) ? { archived: archivedCount.get(epic.name) } : {}),
       stories: epic.stories
         .slice()
         .sort(byName)
@@ -450,7 +468,8 @@ function writeArchive(state) {
     git(["rm", "-r", "-q", "--", state.rel]);
     fs.mkdirSync(path.dirname(indexPath(cwd)), { recursive: true });
     // After the `git rm`: the live section no longer lists the archived epic.
-    const withEntry = withArchivedEntry(existing, state.entry);
+    // Its stories archived earlier move into its entry, so each is named once.
+    const withEntry = withArchivedEntry(withoutStoryGroup(existing, path.posix.basename(state.rel)).text, state.entry);
     const epics = liveEpics();
     fs.writeFileSync(indexPath(cwd), epics ? withLiveSection(withEntry, renderLiveSection(epics)) : withEntry);
     if (indexWasClean) git(["add", "--", INDEX_FILE]);
@@ -533,7 +552,8 @@ function archive({ target, dryRun = false, json = false } = {}) {
   if (state.reasons.length > 0) return refuse(state, { json, dryRun });
 
   state.date = new Date().toISOString().slice(0, 10);
-  state.entry = buildEntry({ name: resolved.name, sha: state.sha, stories: state.stories, date: state.date });
+  state.earlier = withoutStoryGroup(readIndex(cwd), resolved.name).records;
+  state.entry = buildEntry({ name: resolved.name, sha: state.sha, stories: state.stories, date: state.date, earlier: state.earlier });
   Object.assign(state, linksInto(state.rel));
   state.files = git(["ls-files", "--", state.rel]).split("\n").filter(Boolean).length;
   state.dryRun = dryRun;
@@ -549,14 +569,378 @@ function archive({ target, dryRun = false, json = false } = {}) {
   return state;
 }
 
+// `ai-flow archive --stories [<epic>]` (story 31-04): a finished, merged story
+// leaves the checkout while its epic stays — under the epic's gate, applied
+// per story: done, verified or stale; no linked worktree; a clean directory
+// identical on the default branch. A story that is not finished is not a
+// candidate (left alone, not named); a finished one the gate refuses is named
+// with its reasons, and the others proceed. The epic's `index.md` keeps the
+// numbered line, rewritten as archived, so numbering and the tree still read.
+
+function fileBytes(files) {
+  return files.reduce((sum, file) => {
+    try {
+      return sum + fs.lstatSync(path.join(cwd, file)).size;
+    } catch {
+      return sum;
+    }
+  }, 0);
+}
+
+// What the gate reads about every story at once — the trees of `epics/` at HEAD
+// and on the default branch, the dirty paths, the tracked files — so a run
+// over a few hundred stories costs a handful of git calls, not several each.
+function epicsSnapshot() {
+  const trees = (ref) => {
+    const out = new Map();
+    const listing = git(["-c", "core.quotePath=false", "ls-tree", "-r", "-d", "-z", ref, "--", "epics"], { allowFail: true }) || "";
+    for (const line of listing.split("\0").filter(Boolean)) {
+      const tab = line.indexOf("\t");
+      out.set(toPortable(line.slice(tab + 1)), line.slice(0, tab).split(" ")[2]);
+    }
+    return out;
+  };
+  const base = baseRef();
+  const prefix = (git(["rev-parse", "--show-prefix"], { allowFail: true }) || "").trim();
+  const strip = (file) => (prefix && file.startsWith(prefix) ? file.slice(prefix.length) : file);
+  const status = git(["-c", "core.quotePath=false", "status", "--porcelain", "-z", "--untracked-files=all", "--ignored", "--", "epics"]);
+  const dirty = [];
+  const entries = status.split("\0");
+  for (let i = 0; i < entries.length; i += 1) {
+    if (!entries[i]) continue;
+    dirty.push(strip(entries[i].slice(3)));
+    if (/^[RC]/.test(entries[i])) i += 1; // a rename's source path follows
+  }
+  const tracked = git(["-c", "core.quotePath=false", "ls-files", "-z", "--", "epics"]).split("\0").filter(Boolean).map(toPortable);
+  return {
+    base,
+    baseSha: base ? git(["rev-parse", `${base.ref}^{commit}`]).trim() : null,
+    head: trees("HEAD"),
+    atBase: base ? trees(base.ref) : new Map(),
+    dirty,
+    tracked,
+  };
+}
+
+const under = (rel) => (file) => file === rel || file.startsWith(`${rel}/`);
+
+// The epic gate, per story, read from the snapshot: the same reasons as
+// `refusals` and `mergeCheck`, named without the story's path.
+function storyGate(story, epicIndexDirty, snap) {
+  const rel = story.path.replace(/\/+$/, "");
+  const reasons = [];
+  if (story.worktree) reasons.push(`has a linked worktree at ${story.worktree} (land or remove it first)`);
+  const dirty = snap.dirty.filter(under(rel));
+  if (dirty.length > 0) reasons.push(`has uncommitted, untracked or ignored files: ${dirty.join(", ")}`);
+  if (epicIndexDirty) reasons.push(`${epicIndexDirty} has uncommitted changes: commit it first (its line is rewritten as archived)`);
+  if (!snap.base) {
+    reasons.push("no default branch found (origin's default, main, master, develop): nothing to compare with");
+  } else if (!snap.head.has(rel)) {
+    reasons.push("is not committed at HEAD");
+  } else if (!snap.atBase.has(rel)) {
+    reasons.push(`is absent from ${snap.base.name}: merge it into ${snap.base.name} first`);
+  } else if (snap.head.get(rel) !== snap.atBase.get(rel)) {
+    reasons.push(`differs from ${snap.base.name}: merge it into ${snap.base.name} first`);
+  }
+  return { rel, reasons, sha: snap.baseSha };
+}
+
+// { reasons } for the whole run, or { epics: [{ name, title, archive: [...],
+// refused: [...] }] }. Writes nothing.
+function planStories(names) {
+  const config = readConfig(cwd);
+  if (config.storage && config.storage !== "local") {
+    return { reasons: [`the storage backend is "${config.storage}": archive only knows local epics`] };
+  }
+  const reasons = [];
+  if (git(["check-ignore", "-q", "--", INDEX_FILE], { allowFail: true }) !== null) {
+    reasons.push(`${toPortable(INDEX_FILE)} is ignored by git: the archive record could never be committed`);
+  }
+  reasons.push(...indexRefusals());
+  if (reasons.length > 0) return { reasons };
+
+  const model = buildStatusModel(config);
+  const snap = epicsSnapshot();
+  const epics = [];
+  for (const epic of model.epics.filter((item) => names.includes(item.name)).sort(byName)) {
+    const indexRel = `epics/${epic.name}/index.md`;
+    const indexDirty = snap.dirty.includes(indexRel) ? indexRel : null;
+    const archive = [];
+    const refused = [];
+    for (const story of epic.stories.slice().sort(byName)) {
+      if (!FINISHED.has(story.status)) continue;
+      const gate = storyGate(story, indexDirty, snap);
+      if (gate.reasons.length > 0) {
+        refused.push({ rel: gate.rel, status: story.status, reasons: gate.reasons });
+        continue;
+      }
+      const files = snap.tracked.filter(under(gate.rel));
+      archive.push({ ...storyRow(story), rel: gate.rel, sha: gate.sha, files: files.length, bytes: fileBytes(files) });
+    }
+    epics.push({ name: epic.name, title: epicTitle(epic.name), archive, refused });
+  }
+  return { reasons: [], epics };
+}
+
+// The epic's `index.md` with each archived story's `## Stories` line rewritten
+// as archived. null when nothing changes (no index, or no line for them).
+function rewrittenEpicIndex(epicName, dirs) {
+  const file = path.join(cwd, "epics", epicName, "index.md");
+  if (!fs.existsSync(file)) return null;
+  const text = fs.readFileSync(file, "utf8");
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.split(/\r?\n/);
+  let changed = false;
+  for (const entry of parseStoryEntries(text)) {
+    if (!dirs.has(entry.dir)) continue;
+    lines[entry.line] = archivedLine(lines[entry.line], entry);
+    changed = true;
+  }
+  return changed ? lines.join(eol) : null;
+}
+
+// `git rm` of every story, the epic index lines, then the records. Any failure
+// puts the directories, the epic indexes and INDEX.md back as they were.
+function writeStoryArchive(epics, date) {
+  const existing = readIndex(cwd);
+  const indexWasClean = existing === null || !git(["status", "--porcelain", "--", INDEX_FILE]).startsWith("??");
+  const stagedBlob = (git(["rev-parse", "-q", "--verify", `:./${toPortable(INDEX_FILE)}`], { allowFail: true }) || "").trim();
+  const rels = epics.flatMap((epic) => epic.archive.map((story) => story.rel));
+  const touchedIndexes = [];
+
+  try {
+    for (const rel of rels) git(["rm", "-r", "-q", "--", rel]);
+    let next = existing;
+    for (const epic of epics) {
+      if (epic.archive.length === 0) continue;
+      const rewritten = rewrittenEpicIndex(epic.name, new Set(epic.archive.map((story) => story.rel.split("/").pop())));
+      if (rewritten !== null) {
+        const rel = `epics/${epic.name}/index.md`;
+        touchedIndexes.push(rel);
+        fs.writeFileSync(path.join(cwd, rel), rewritten);
+        git(["add", "--", rel]);
+      }
+      const { number } = parseEpicName(epic.name);
+      const heading = `### ${number ? `Epic ${number}` : epic.name} — ${cell(epic.title)}: archived stories`;
+      next = withArchivedStories(next, epic.name, heading, epic.archive.map((story) => storyRecord(story, { sha: story.sha, date })));
+    }
+    fs.mkdirSync(path.dirname(indexPath(cwd)), { recursive: true });
+    // The records first: the live section counts each epic's archived stories.
+    fs.writeFileSync(indexPath(cwd), next);
+    const live = liveEpics();
+    if (live) fs.writeFileSync(indexPath(cwd), withLiveSection(next, renderLiveSection(live)));
+    if (indexWasClean) git(["add", "--", INDEX_FILE]);
+  } catch (error) {
+    // Each path was clean at HEAD (the gate refuses otherwise): HEAD is what it was.
+    for (const rel of [...rels, ...touchedIndexes]) git(["checkout", "HEAD", "--", rel], { allowFail: true });
+    if (stagedBlob) git(["update-index", "--cacheinfo", `100644,${stagedBlob},${toPortable(INDEX_FILE)}`], { allowFail: true });
+    else git(["rm", "-q", "--cached", "--ignore-unmatch", "--", INDEX_FILE], { allowFail: true });
+    try {
+      if (existing === null) {
+        if (fs.existsSync(indexPath(cwd))) fs.unlinkSync(indexPath(cwd));
+      } else if (fs.readFileSync(indexPath(cwd), "utf8") !== existing) {
+        fs.writeFileSync(indexPath(cwd), existing);
+      }
+    } catch {
+      // the record was never written
+    }
+    throw error;
+  }
+  return indexWasClean;
+}
+
+function reportStories(state, { json, dryRun }) {
+  if (json) {
+    log(JSON.stringify(state, null, 2));
+    return;
+  }
+  if (state.reasons && state.reasons.length > 0) {
+    log(`Archive refused for ${state.argument || "the stories"}:`);
+    for (const reason of state.reasons) log(`  - ${reason}`);
+    return;
+  }
+  if (state.alreadyArchived) {
+    log(`epics/${state.alreadyArchived} is already archived, with its stories (see ${toPortable(INDEX_FILE)}).`);
+    return;
+  }
+  const files = state.archived.reduce((sum, story) => sum + story.files, 0);
+  if (state.archived.length === 0) {
+    log("Nothing to archive: no finished story passes the gate.");
+  } else if (dryRun) {
+    log(`Dry run — nothing was written or staged. archive would remove ${state.archived.length} story(ies), ${files} file(s), ${state.bytes} bytes:`);
+  } else {
+    log(`Archived ${state.archived.length} story(ies): ${files} file(s), ${state.bytes} bytes staged for deletion.`);
+  }
+  for (const story of state.archived) log(`  - ${story.rel} (${story.status}, ${story.files} file(s), ${story.bytes} bytes)`);
+  if (state.archived.length > 0) {
+    log(
+      dryRun
+        ? `  Each story's line in its epic's index.md would read archived; ${toPortable(INDEX_FILE)} would record its state, commit and restore command.`
+        : `  Records written to ${toPortable(INDEX_FILE)}${state.indexStaged ? " (staged)" : " (not staged: the file is new and untracked — add it with the deletion)"}; epic index lines rewritten as archived.`,
+    );
+  }
+  if (state.refused.length > 0) {
+    log(`Refused (${state.refused.length}):`);
+    for (const story of state.refused) log(`  - ${story.rel}: ${story.reasons.join("; ")}`);
+  }
+  if (state.links.length > 0) {
+    log("Still links here (tracked files, not edited):");
+    for (const file of state.links) log(`  - ${file}`);
+  }
+  if (state.mentions.length > 0) {
+    // Many stories are named by their own run files: the first ten, then a count.
+    log("Also named in (no link to fix):");
+    for (const file of state.mentions.slice(0, 10)) log(`  - ${file}`);
+    if (state.mentions.length > 10) log(`  - and ${state.mentions.length - 10} more (--json lists them all)`);
+  }
+  if (!dryRun && state.archived.length > 0) log("  Nothing is committed: review `git status`, then commit. Read one later with `ai-flow archive show <story>`.");
+}
+
+function archiveStories({ target = null, dryRun = false, json = false } = {}) {
+  const fail = (state) => {
+    reportStories(state, { json, dryRun });
+    process.exitCode = 1;
+    return state;
+  };
+  if (!git(["rev-parse", "--git-dir"], { allowFail: true })) {
+    return fail({ argument: target, reasons: ["not a git repository (or git is missing): without history the deletion could not be recovered"] });
+  }
+  let names = epicDirsOnDisk();
+  if (target) {
+    const resolved = resolveEpic(target);
+    if (resolved.refused) return fail({ argument: target, reasons: [resolved.refused] });
+    if (resolved.alreadyArchived) {
+      const state = { alreadyArchived: resolved.alreadyArchived, reasons: [] };
+      reportStories(state, { json, dryRun });
+      return state;
+    }
+    names = [resolved.name];
+  }
+
+  const planned = planStories(names);
+  if (planned.reasons.length > 0) return fail({ argument: target, reasons: planned.reasons });
+
+  const archived = planned.epics.flatMap((epic) => epic.archive);
+  const state = {
+    dryRun,
+    archived: archived.map(({ rel, number, title, status, files, bytes, sha }) => ({ rel, number, title, status, files, bytes, commit: sha })),
+    refused: planned.epics.flatMap((epic) => epic.refused),
+    bytes: archived.reduce((sum, story) => sum + story.bytes, 0),
+    links: [],
+    mentions: [],
+  };
+  // The epic indexes are rewritten here, and a file inside a story leaving too
+  // has nothing left to fix.
+  const own = new Set(planned.epics.map((epic) => `epics/${epic.name}/index.md`));
+  const leaving = (file) => own.has(file) || archived.some((story) => file.startsWith(`${story.rel}/`));
+  const links = new Set();
+  const mentions = new Set();
+  const cache = { percent: null, targets: new Map() };
+  for (const story of archived) {
+    const found = linksInto(story.rel, cache);
+    for (const file of found.links) if (!leaving(file)) links.add(file);
+    for (const file of found.mentions) if (!leaving(file)) mentions.add(file);
+  }
+  state.links = [...links].sort();
+  state.mentions = [...mentions].filter((file) => !links.has(file)).sort();
+
+  if (!dryRun && archived.length > 0) {
+    try {
+      state.indexStaged = writeStoryArchive(planned.epics, new Date().toISOString().slice(0, 10));
+    } catch (error) {
+      const message = String(error.stderr || error.message || error).trim().split("\n")[0];
+      return fail({ ...state, reasons: [`archive failed and was rolled back: ${message}`] });
+    }
+  }
+  reportStories(state, { json, dryRun });
+  return state;
+}
+
+// `ai-flow archive show <epic>/<NN> | NN-MM | story-dir` (story 31-04): an
+// archived story's files, printed from the commit its record names, without
+// restoring anything — what an agent building on it reads.
+function matchArchivedStory(arg) {
+  const portable = toPortable(String(arg || "").trim()).replace(/\/+$/, "");
+  const records = archivedStories(cwd);
+  const numbersOf = (record) => {
+    const match = record.dir.match(/^story-(\d+)-(\d+)-/);
+    return match ? { epic: Number(match[1]), story: Number(match[2]) } : null;
+  };
+  let matches;
+  const slash = portable.match(/^(?:epics\/)?([^/]+)\/(\d+)$/);
+  const id = portable.match(/^(\d+)-(\d+)$/);
+  if (slash) {
+    const epicArg = slash[1];
+    matches = records.filter((record) => {
+      const numbers = numbersOf(record);
+      if (!numbers || numbers.story !== Number(slash[2])) return false;
+      if (/^\d+$/.test(epicArg)) return Number(parseEpicName(record.epic).number) === Number(epicArg) && parseEpicName(record.epic).number !== null;
+      return record.epic === epicArg;
+    });
+  } else if (id) {
+    matches = records.filter((record) => {
+      const numbers = numbersOf(record);
+      return numbers && numbers.epic === Number(id[1]) && numbers.story === Number(id[2]);
+    });
+  } else {
+    matches = records.filter((record) => record.dir === portable || record.rel === portable);
+  }
+  // A story archived twice (restored, then archived again) shows its last record.
+  const byRel = new Map(matches.map((record) => [record.rel, record]));
+  return [...byRel.values()];
+}
+
+function archiveShow({ target, json = false } = {}) {
+  const refuse = (message) => {
+    if (json) log(JSON.stringify({ argument: target, reasons: [message] }, null, 2));
+    else log(`archive show: ${message}`);
+    process.exitCode = 1;
+  };
+  if (!target) return refuse("name the story: ai-flow archive show <epic>/<NN> | <NN-MM> | <story-dir>");
+  if (!git(["rev-parse", "--git-dir"], { allowFail: true })) return refuse("not a git repository");
+  const matches = matchArchivedStory(target);
+  if (matches.length === 0) return refuse(`no archived story matches "${target}" in ${toPortable(INDEX_FILE)}`);
+  if (matches.length > 1) return refuse(`"${target}" matches ${matches.length} archived stories: ${matches.map((m) => m.rel).join(", ")} — pass the story directory`);
+  const [record] = matches;
+  if (git(["cat-file", "-e", `${record.sha}^{commit}`], { allowFail: true }) === null) {
+    return refuse(`commit ${record.sha.slice(0, 7)} is not in this clone: fetch the default branch first`);
+  }
+  const files = git(["-c", "core.quotePath=false", "ls-tree", "-r", "-z", "--name-only", record.sha, "--", record.rel], { allowFail: true });
+  const names = (files || "").split("\0").filter(Boolean);
+  if (names.length === 0) return refuse(`${record.rel} is not in commit ${record.sha.slice(0, 7)}`);
+  const contents = names.map((file) => ({ path: file, content: git(["show", `${record.sha}:${file}`]) }));
+  if (json) {
+    log(JSON.stringify({ story: record.rel, commit: record.sha, status: record.status, files: contents }, null, 2));
+    return;
+  }
+  log(`${record.rel} — archived (${record.status}), shown from ${record.sha.slice(0, 7)}; nothing restored.`);
+  log(`Restore: git checkout ${record.sha} -- ${record.rel}`);
+  for (const file of contents) {
+    log("");
+    log(`==> ${file.path} <==`);
+    log(file.content.replace(/\n$/, ""));
+  }
+}
+
 function archiveCommand({ commandArgs, flags }) {
   if (flags.has("--refresh")) {
     refreshIndex({ dryRun: flags.has("--dry-run"), json: flags.has("--json") });
     return;
   }
-  const target = commandArgs.find((arg) => !arg.startsWith("-"));
+  const positional = commandArgs.filter((arg) => !arg.startsWith("-"));
+  if (positional[0] === "show") {
+    archiveShow({ target: positional[1], json: flags.has("--json") });
+    return;
+  }
+  if (flags.has("--stories")) {
+    archiveStories({ target: positional[0] || null, dryRun: flags.has("--dry-run"), json: flags.has("--json") });
+    return;
+  }
+  const target = positional[0];
   if (!target) {
     log("Usage: ai-flow archive <epic-dir | NN> [--dry-run] [--json]");
+    log("       ai-flow archive --stories [<epic-dir | NN>] [--dry-run] [--json]");
+    log("       ai-flow archive show <epic>/<NN> | <NN-MM> | <story-dir> [--json]");
     log("       ai-flow archive --refresh [--dry-run] [--json]");
     process.exitCode = 1;
     return;
@@ -564,4 +948,4 @@ function archiveCommand({ commandArgs, flags }) {
   archive({ target, dryRun: flags.has("--dry-run"), json: flags.has("--json") });
 }
 
-module.exports = { archive, archiveCommand, resolveEpic, refreshIndex, indexFreshness };
+module.exports = { archive, archiveStories, archiveShow, archiveCommand, resolveEpic, refreshIndex, indexFreshness };

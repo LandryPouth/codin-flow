@@ -115,6 +115,91 @@ function appendEntry(existing, entry) {
   return `${base}\n${SECTION_HEADER}\n${entry}`;
 }
 
+// Archived stories (story 31-04): a finished story leaves while its epic
+// stays. Each record is a marker line naming the story's path, the default
+// branch's commit that still holds it and its proof state as it stood, then one
+// human line with the anchor the epic's `index.md` links to and the restore
+// command. Records sit under a per-epic group heading, until the epic itself is
+// archived: its entry then absorbs them (`withoutStoryGroup`).
+const STORY_GROUP = (epicName) => `<!-- coding-flow:archived-stories ${epicName} -->`;
+const STORY_RECORD = /<!-- coding-flow:archived-story (\S+) ([0-9a-f]{7,64}) (\S+) -->/g;
+// Where a record or a group ends: the next group or entry marker.
+const NEXT_BLOCK = /\n<!-- coding-flow:archived(?:-stories)? /g;
+
+// Every archived story as { rel, epic, dir, sha, status }, in file order. Read
+// only after the archived-section marker, like the epic entries.
+function archivedStories(root) {
+  const text = lf(readIndex(root) || "");
+  const section = text.indexOf(SECTION_MARKER);
+  if (section < 0) return [];
+  return [...text.slice(section).matchAll(STORY_RECORD)].map((match) => {
+    const parts = match[1].split("/");
+    return { rel: match[1], epic: parts[parts.length - 2], dir: parts[parts.length - 1], sha: match[2], status: match[3] };
+  });
+}
+
+// The record of one archived story, as Markdown. `story` is { rel, number,
+// title, status, contradicted? }; the anchor is the story directory's name.
+function storyRecord({ rel, number, title, status, contradicted }, { sha, date }) {
+  const dir = rel.split("/").pop();
+  return [
+    `<!-- coding-flow:archived-story ${rel} ${sha} ${status} -->`,
+    `- <a id="${dir}"></a>**${number}** · ${inert(title)} · ${status}${contradicted ? ` (${inert(contradicted)})` : ""} · ` +
+      `archived ${date} at \`${sha.slice(0, 7)}\` · recover: \`git checkout ${sha} -- ${rel}\``,
+  ].join("\n");
+}
+
+// [start, end) of an epic's story group in LF text, or null.
+function storyGroupBounds(text, epicName) {
+  const start = text.indexOf(STORY_GROUP(epicName));
+  if (start < 0) return null;
+  NEXT_BLOCK.lastIndex = start + 1;
+  const next = NEXT_BLOCK.exec(text);
+  return { start, end: next ? next.index + 1 : text.length };
+}
+
+// The file content once `records` (Markdown, one per story) are filed under
+// the epic's group, created after the archived section when missing. Pure.
+function withArchivedStories(original, epicName, heading, records) {
+  const body = records.join("\n");
+  if (original === null) {
+    return `# Epics\n\n${SECTION_HEADER}\n${STORY_GROUP(epicName)}\n${heading}\n\n${body}\n`;
+  }
+  const text = lf(original);
+  const bounds = storyGroupBounds(text, epicName);
+  let next;
+  if (bounds) {
+    const group = text.slice(bounds.start, bounds.end).replace(/\n*$/, "\n");
+    next = `${text.slice(0, bounds.start)}${group}${body}\n${bounds.end < text.length ? "\n" : ""}${text.slice(bounds.end)}`;
+  } else {
+    const base = text.endsWith("\n") ? text : `${text}\n`;
+    const withSection = base.includes(SECTION_MARKER) ? base : `${base}\n${SECTION_HEADER}`;
+    next = `${withSection}\n${STORY_GROUP(epicName)}\n${heading}\n\n${body}\n`;
+  }
+  return inLineEndingsOf(original, next);
+}
+
+// { text, records }: the file without the epic's story group, and the group's
+// records verbatim (marker line plus human line each), for the epic's own
+// entry to carry. Pure; `text` is null when `original` is.
+function withoutStoryGroup(original, epicName) {
+  if (original === null) return { text: null, records: [] };
+  const text = lf(original);
+  const bounds = storyGroupBounds(text, epicName);
+  if (!bounds) return { text: original, records: [] };
+  const group = text.slice(bounds.start, bounds.end);
+  const records = [];
+  const lines = group.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    if (/^<!-- coding-flow:archived-story /.test(lines[i])) {
+      records.push([lines[i], lines[i + 1] || ""].join("\n").trimEnd());
+    }
+  }
+  const before = text.slice(0, bounds.start).replace(/\n+$/, "\n");
+  const after = text.slice(bounds.end);
+  return { text: inLineEndingsOf(original, after ? `${before}\n${after}` : before), records };
+}
+
 // The live section (story 17-02): every epic on disk and every story's written
 // `## Status:`, regenerated whole between the two markers. Written status, not
 // proof status: a proof goes stale on every commit, a written status only when
@@ -138,8 +223,9 @@ function renderLiveSection(epics) {
   for (const epic of epics) {
     const { number } = parseEpicName(epic.name);
     lines.push(`### ${number ? `Epic ${number}` : epic.name} — ${inert(epic.title)} (\`epics/${epic.name}/\`)`, "");
-    if (epic.stories.length === 0) lines.push("- no story yet");
+    if (epic.stories.length === 0 && !epic.archived) lines.push("- no story yet");
     for (const story of epic.stories) lines.push(`- ${story.number} · ${inert(story.title)} · ${story.status || "—"}`);
+    if (epic.archived) lines.push(`- ${epic.archived} archived (see "${inert(epic.name)}" under Archived epics)`);
     lines.push("");
   }
   lines.push(LIVE_END);
@@ -203,6 +289,10 @@ module.exports = {
   parseEpicName,
   sameEpic,
   isArchived,
+  archivedStories,
+  storyRecord,
+  withArchivedStories,
+  withoutStoryGroup,
   renderLiveSection,
   liveSectionOf,
   liveSectionBroken,

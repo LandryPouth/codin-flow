@@ -28,6 +28,7 @@ const {
 } = require("./harness");
 const { collectRecovery } = require("./recover");
 const { epicNumbers } = require("./epic-numbers");
+const { archivedStories } = require("./epic-index");
 
 // Indexes the worktrees by branch name. The worktree<->story mapping is
 // stateless: `worktree add --story` names the branch after the story directory,
@@ -242,6 +243,22 @@ function looseWorktreeList(entries, mappedBranches) {
     }));
 }
 
+// An epic's archived stories (story 31-04), from `epics/INDEX.md`, and the
+// number a new story of it takes: past every story on disk and every archived
+// one, so an archived number is never handed out again.
+function archivedOf(records, epicName) {
+  return records
+    .filter((record) => record.epic === epicName)
+    .map((record) => ({ name: record.dir, path: record.rel, status: record.status, commit: record.sha }));
+}
+
+function nextStoryNumber(names) {
+  const numbers = names.map((name) => (name.match(/^story-\d+-(\d+)-/) || [])[1]).filter(Boolean);
+  const width = numbers.reduce((max, number) => Math.max(max, number.length), 2);
+  const highest = numbers.reduce((max, number) => Math.max(max, Number(number)), 0);
+  return String(highest + 1).padStart(width, "0");
+}
+
 // The read model behind `status` — epics/stories enriched with their linked
 // worktree, loose worktrees, and the branch policy. Extracted so other reporting
 // commands (`next`) can read the exact same state without re-deriving it.
@@ -255,8 +272,17 @@ function buildStatusModel(config) {
   const scopeByRoot = new Map();
   const verifyByRoot = new Map();
 
+  let archivedRecords = [];
+  try {
+    archivedRecords = archivedStories(cwd);
+  } catch {
+    archivedRecords = []; // an unreadable index hides no live story
+  }
+
   const epics = storage.listEpics().map((epic) => ({
     ...epic,
+    archivedStories: archivedOf(archivedRecords, epic.name),
+    nextStoryNumber: nextStoryNumber([...epic.stories.map((story) => story.name), ...archivedOf(archivedRecords, epic.name).map((story) => story.name)]),
     stories: epic.stories.map((listed) => {
       const wtEntry = wt.byBranch.get(listed.name) || null;
       const inWorktree = wtEntry && !samePath(wtEntry.fullPath, cwd) ? statusInWorktree(config, wtEntry.fullPath, listed, verifyByRoot) : null;
@@ -448,7 +474,8 @@ function status({ json = false } = {}) {
     log("No epics found.");
   } else {
     for (const epic of epics) {
-      log(epic.name);
+      const archivedCount = epic.archivedStories ? epic.archivedStories.length : 0;
+      log(archivedCount > 0 ? `${epic.name}  archived (${archivedCount})` : epic.name);
 
       if (epic.stories.length === 0) {
         log("- no stories");

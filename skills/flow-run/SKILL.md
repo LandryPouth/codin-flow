@@ -42,7 +42,8 @@ errors (an unsupported tree shape), stop and report; once resolved, place it by 
 with `ai-flow worktree add --story <story-dir>`. `lock` stops a second story from
 mixing its diff into this checkout; if it refuses right after `place`, something
 upstream is wrong — stop rather than work around it. If the story names stories that
-must land before it starts, check they are done first. No story directory: skip both.
+must land before it starts, check they are done first; one marked *(archived)* is
+done, and `ai-flow archive show <story>` prints what it promised. No story directory: skip both.
 An epic with one story and no tree: skip `place`.
 
 **Required at every intensity, non-skippable:** after implementation, run

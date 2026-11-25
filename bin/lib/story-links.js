@@ -13,6 +13,21 @@ const path = require("path");
 
 const { parseStoryEntries } = require("./backbone");
 
+// An archived story (story 31-04) keeps its numbered line, linked to its record
+// in `epics/INDEX.md` and marked archived, so the s<N> labels and the tree read.
+const ARCHIVED_MARK = " *(archived)*";
+
+function archivedTarget(dir) {
+  return `../INDEX.md#${dir}`;
+}
+
+// The entry line rewritten as archived: the canonical link to the record, the
+// rest of the text kept, the mark added once.
+function archivedLine(text, entry) {
+  const line = canonicalLine(text, entry, archivedTarget(entry.dir));
+  return line.includes(ARCHIVED_MARK) ? line : `${line}${ARCHIVED_MARK}`;
+}
+
 // A spec link right after an old-style name: `**story-x** ([spec](story-x/spec.md))`.
 const SPEC_SUFFIX = /^\s*\(\[[^\]]*\]\([^)]*\)\)/;
 // The story number a title link often repeats: `[43-01 — Title](…)`.
@@ -72,13 +87,27 @@ function describe(epicDir, entry, expected) {
 
 // Per entry that is not the canonical link: { line (1-based), dir, message,
 // fixed (the rewritten line, or null when the story folder is missing) }.
-function storyLinkIssues(epicDir, indexText) {
+// `archived` holds the story directories `epics/INDEX.md` records as archived
+// for this epic: without a folder, their canonical link is the record.
+function storyLinkIssues(epicDir, indexText, archived = new Set()) {
   const lines = indexText.split(/\r?\n/);
   const issues = [];
 
   for (const entry of parseStoryEntries(indexText)) {
     const expected = expectedTarget(epicDir, entry.dir);
     const line = entry.line + 1;
+
+    if (!expected && archived.has(entry.dir)) {
+      const target = archivedTarget(entry.dir);
+      if (entry.link && entry.link.text === entry.dir && entry.link.target === target) continue;
+      issues.push({
+        line,
+        dir: entry.dir,
+        message: `${entry.dir} is archived — link [${entry.dir}](${target})`,
+        fixed: archivedLine(lines[entry.line], entry),
+      });
+      continue;
+    }
 
     if (!expected) {
       issues.push({ line, dir: entry.dir, message: `${entry.dir} has no folder — create it or drop the entry`, fixed: null });
@@ -93,7 +122,7 @@ function storyLinkIssues(epicDir, indexText) {
       line,
       dir: entry.dir,
       message: describe(epicDir, entry, expected),
-      fixed: canonicalLine(lines[entry.line], entry, expected),
+      fixed: canonicalLine(lines[entry.line], entry, expected).replace(ARCHIVED_MARK, ""),
     });
   }
 
@@ -101,7 +130,7 @@ function storyLinkIssues(epicDir, indexText) {
 }
 
 // Rewrites the fixable entries of one index.md in place; returns how many.
-function fixStoryLinks(epicDir) {
+function fixStoryLinks(epicDir, archived = new Set()) {
   const indexPath = path.join(epicDir, "index.md");
   if (!fs.existsSync(indexPath)) return 0;
 
@@ -110,7 +139,7 @@ function fixStoryLinks(epicDir) {
   const lines = text.split(/\r?\n/);
   let count = 0;
 
-  for (const issue of storyLinkIssues(epicDir, text)) {
+  for (const issue of storyLinkIssues(epicDir, text, archived)) {
     if (issue.fixed !== null) {
       lines[issue.line - 1] = issue.fixed;
       count += 1;
@@ -121,4 +150,4 @@ function fixStoryLinks(epicDir) {
   return count;
 }
 
-module.exports = { storyLinkIssues, fixStoryLinks };
+module.exports = { storyLinkIssues, fixStoryLinks, archivedLine };

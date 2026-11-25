@@ -16,7 +16,7 @@ const { log, normalizePortable, readJson } = require("./util");
 const { currentTreeToken } = require("./identity");
 const { policyFingerprint, policyChanged } = require("./policy-fingerprint");
 const { coverageTier } = require("./coverage");
-const { isArchived } = require("./epic-index");
+const { isArchived, archivedStories } = require("./epic-index");
 
 function runsDir(root) {
   return path.join(root, ".coding-flow", "runs");
@@ -320,7 +320,8 @@ function staleReason(entry, currentToken, currentPolicy = null) {
 
 // A story that left the checkout with `ai-flow archive` (story 17-01) keeps its
 // run files: they are history. Its epic has an entry in `epics/INDEX.md` and its
-// directory is gone, so it is neither judged nor listed by name. A story removed
+// directory is gone, so it is neither judged nor listed by name. The same holds
+// for a story archived alone (`archive --stories`). A story removed
 // any other way is still judged: its evidence is all that is left of it.
 function archivedStory(root, story) {
   if (!story) {
@@ -328,7 +329,11 @@ function archivedStory(root, story) {
   }
   const dir = story.endsWith(".md") ? story.split("/").slice(0, -1).join("/") : story;
   const parts = dir.split("/");
-  return parts[0] === "epics" && parts.length >= 2 && !fs.existsSync(path.join(root, dir)) && isArchived(root, parts[1]);
+  if (parts[0] !== "epics" || parts.length < 2 || fs.existsSync(path.join(root, dir))) return false;
+  if (isArchived(root, parts[1])) return true;
+  // A story archived on its own (story 31-04): its record names its directory.
+  const storyRel = parts.slice(0, 3).join("/");
+  return parts.length >= 3 && archivedStories(root).some((record) => record.rel === storyRel);
 }
 
 function gate(entries, { currentToken = null, currentPolicy = null } = {}) {
