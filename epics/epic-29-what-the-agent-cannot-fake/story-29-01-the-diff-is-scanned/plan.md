@@ -89,3 +89,16 @@
 npm test
 npm run lint
 ```
+
+## Review findings
+
+### Round 1 — FAIL (what `ai-flow scan` claims vs what it does, on real code)
+
+- [ ] P1 bin/lib/scan.js:59 (`ONLY`) — lookbehind `(?<![\w.$])` drops Playwright's `test.describe.only(` (the rule and rules-and-limits.md:97 claim ".only( on describe"); misses `it.only.each(…)`/`test.only.each`; `*.cy.ts` not a test file — fix: allow a `test.`/`it.` prefix before `describe.only`, allow `.only.each`, add `.cy.` to `TEST`; a test each.
+- [ ] P1 coverage-gate.js `contraryFailures` + evidence.js:306 `canStandIn` — a scan that cannot run (crash, bad `scan` config) gives `scan: { notExamined }` and verify says PROVEN under `mode: strict` (security scanners in the same state give `ok: !strict`); such a proof replays because `canStandIn` checks `results` only — fix: in an enforced run a `scan-not-examined` failure; `canStandIn` false when `evidence.scan.notExamined`; tests.
+- [ ] P2 `--staged`/`--diff` resolve imports against the working tree (`--staged` exits 0 for `import "./helper"` with helper.ts untracked) — documented; verify uses `--changed`; keep stated, or read the index/commit for those modes.
+- [ ] P2 bethl `scripts/design-system-pdf.mjs:23` (`createRequire(packages/e2e-tests/package.json)`, `@playwright/test` declared there) is a false positive, reported as a finding — name `createRequire` in the limits; suppression is the remedy.
+- [ ] P2 not caught and not stated: `throw Error("not implemented")` (no `new`), `throw new NotImplementedError()`, a diff line beginning `++ ` read as a `+++` header (`parseDiff`) — catch the first two (cheap) and fix `parseDiff`; tests.
+- [ ] P2 this repo: 16 `broken_relative_path` warnings in `evals/benchmark/tasks/*/accept.spec.js` — add `scan.exclude` support and exclude them here (policy fingerprint changes: say so in `## Policy Change`).
+
+Held: scoped/subpath packages, `export *`/`export {}`, `require`, dynamic `import()`, `import type`, multi-line import, builtins with/without `node:`, pnpm workspace names, templates with `${}`; Policy Change justified; scan in try/catch never breaks verify (~21 s on 1,446 files); M1–M9 each fail a test.
