@@ -20,7 +20,7 @@ const { execFileSync } = require("child_process");
 
 const { parseBackbone, labelForDir, dirForLabel } = require("./backbone");
 const { worktreeAdd, requireRepo } = require("./worktree");
-const { samePath } = require("./util");
+const { samePath, normalizePortable, relativePath } = require("./util");
 const {
   gitCommonDir,
   placementStatePath,
@@ -516,7 +516,21 @@ function autoLandIfChainFinished({ cwd, epicPath, storyPath }) {
   return { landed: true, chainId, worktreeName };
 }
 
+// Every story of the chain `storyPath` belongs to, as paths relative to `cwd`
+// (what autoland names when it says the landed chain's before-deploy items).
+function chainStoryPaths(cwd, epicPath, storyPath) {
+  // Canonical on both sides: an epic path reached through a symlink (macOS
+  // /var -> /private/var) must not climb out of the checkout and back.
+  const epicDir = relativePath(cwd, path.resolve(cwd, epicPath));
+  const { storyDirs, chainIdOf, chainId } = resolveStoryChain(cwd, epicDir, storyPath);
+
+  return storyDirs
+    .filter((_, index) => chainIdOf.get(`s${index + 1}`) === chainId)
+    .map((dir) => normalizePortable(path.join(epicDir, dir)));
+}
+
 module.exports = {
+  chainStoryPaths,
   gitCommonDir,
   placementStatePath,
   readPlacementState,
