@@ -151,3 +151,10 @@ commit, the record and an archived section it had opened), and the record now na
 - [x] P2 merge develop (CHANGELOG conflict only).
 
 Held: real runs (coding-flow clone 13 stories; bethl clone 195, ~57 s); index rewrites one line per story, hand text and trees intact; 13 restores byte-identical; `archive show` every id form; status/next numbering/doctor/next/worktree add/place unchanged for dependents; `--dry-run` writes nothing; a story missing from main refused; chain check and worktree gate tested.
+
+### Round 2 — FAIL (the round-1 fixes and `archive restore`, end to end)
+
+- [ ] P1 bin/lib/archive-restore.js:31-34 (`originalEntry`) — the restored `## Stories` entry is taken from index.md at `record.sha` (main), not from the text on disk: (a) develop differs from main → a develop-only note on the line is lost; (b) the archived line edited and committed after the archive → restore replaces it, note lost, exit 0 — fix: rebuild the entry from the current line (put the original link back, drop only the `*(archived)*` mark — the fallback path already does it), or refuse when the current line differs from `markArchived(<line at sha>)`; tests for (a) and (b).
+- [ ] P2 most real `done` stories are refused "no verify captured" because their evidence stays in worktrees (coding-flow clone: 12 refused, 3 archived) — state it in the docs and make the refusal name the next step (verify the story on this checkout).
+
+Held: refusals with reasons (red, no verify; bethl 35-01, 40-05); stale proofs archive as allowed; `--dry-run` writes nothing; unedited round trips byte-identical (17-xx, 26-08, bethl epic 28); status/doctor/next clean after; restore twice/unknown/dir present refused, nothing lost; multi-line mark after the entry and removed exactly; 6/6 new tests fail under mutation.
