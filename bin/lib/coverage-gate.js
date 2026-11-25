@@ -911,8 +911,12 @@ function evaluateContrarySignals({ storyDir, config, exemption = null, criteria 
   const scanFindings = scan && Array.isArray(scan.findings)
     ? scan.findings.map((finding) => `${finding.file}:${finding.line} ${finding.rule}`)
     : [];
+  // A scan that could not run looked at nothing: in an enforced run that is
+  // not a clean scan, as a security scanner that did not run is not (story 29-01).
+  const scanNotExamined = scan && scan.notExamined ? String(scan.notExamined) : null;
 
   if (
+    !scanNotExamined &&
     scanFindings.length === 0 &&
     policyChanged.length === 0 &&
     deletedTests.length === 0 &&
@@ -927,14 +931,14 @@ function evaluateContrarySignals({ storyDir, config, exemption = null, criteria 
   const enforced = contraryEnforced({ storyDir, config, policy });
   const drift = criteriaChanged.length > 0 || specInDiff;
   const failures = enforced
-    ? contraryFailures({ deletedTests, openCriteria, criteriaChanged, specInDiff, specChange, policyChanged, declaredPolicy, scanFindings })
+    ? contraryFailures({ deletedTests, openCriteria, criteriaChanged, specInDiff, specChange, policyChanged, declaredPolicy, scanFindings, scanNotExamined })
     : [];
 
   return {
     enforced,
     ok: failures.length === 0,
     failures,
-    warnings: { deletedTests, openCriteria, assertionsRemoved, criteriaChanged, specInDiff, policyChanged, scanFindings },
+    warnings: { deletedTests, openCriteria, assertionsRemoved, criteriaChanged, specInDiff, policyChanged, scanFindings, ...(scanNotExamined ? { scanNotExamined } : {}) },
     ...(drift && specChange ? { specChange } : {}),
     ...(policyChanged.length > 0 && declaredPolicy ? { policyChange: declaredPolicy } : {}),
   };
@@ -942,8 +946,16 @@ function evaluateContrarySignals({ storyDir, config, exemption = null, criteria 
 
 // The signals that fail an enforced run; each one a written section can lower
 // to a claim says which section.
-function contraryFailures({ deletedTests, openCriteria, criteriaChanged, specInDiff, specChange, policyChanged, declaredPolicy, scanFindings = [] }) {
+function contraryFailures({ deletedTests, openCriteria, criteriaChanged, specInDiff, specChange, policyChanged, declaredPolicy, scanFindings = [], scanNotExamined = null }) {
   const failures = [];
+
+  if (scanNotExamined) {
+    failures.push({
+      signal: "scan-not-examined",
+      detail: `the scan of this diff could not run (${scanNotExamined}): it looked at nothing, so it cannot count as clean. Fix the cause and verify again`,
+      items: [scanNotExamined],
+    });
+  }
 
   // No written reason lowers it: the reason lives in the code, on an
   // `ai-flow-scan-ignore <rule> -- <reason>` comment the evidence copies.

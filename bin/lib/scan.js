@@ -25,19 +25,19 @@ const { maskSource, importsOnLine, createResolver } = require("./scan-imports");
 
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const CODE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
-const TEST = /\.(?:test|spec|e2e-spec|integration-spec|e2e)\.[cm]?[jt]sx?$|(?:^|\/)__tests__\//;
+const TEST = /\.(?:test|spec|e2e-spec|integration-spec|e2e|cy)\.[cm]?[jt]sx?$|(?:^|\/)__tests__\//;
 const SKIPPED = /(?:^|\/)(?:node_modules|dist|build|coverage|\.next|generated|__generated__|fixtures?|__fixtures__)\/|\.d\.[cm]?ts$|\.min\.js$/;
 
 // What each rule matches and why it can be wrong (`scan --explain <rule>`).
 const RULES = {
   "placeholder.not_implemented": {
-    matches: 'an added `throw new …Error("…not implemented / unimplemented / stub…")` outside a test file',
+    matches: 'an added `throw new …Error("…not implemented / unimplemented / stub…")` (with or without `new`), or a `throw` of a `NotImplemented…` class, outside a test file',
     wrong: "an abstract method meant to be overridden, or a deliberate refusal worded the same way. Suppress it with a reason.",
     fix: "implement it, or remove the branch if the story does not need it",
   },
   "import.phantom_dependency": {
     matches: "an added bare import (`import`, `export … from`, `require()`, `import()`) of a package no package.json declares (the nearest, the root, the workspace's packages), no tsconfig `paths`/`baseUrl` maps, and no `node_modules` holds",
-    wrong: "an alias set only in a bundler or jest config, a tsconfig that `extends` a package, or dependencies not installed in this checkout",
+    wrong: "an alias set only in a bundler or jest config, a tsconfig that `extends` a package, a `createRequire(<another package.json>)` that resolves from that package (the scan reads the importing file's own package.json), or dependencies not installed in this checkout",
     fix: "add it to package.json or fix the name",
   },
   "import.broken_relative_path": {
@@ -46,7 +46,7 @@ const RULES = {
     fix: "fix the path or add the file",
   },
   "test.only": {
-    matches: "an added `.only(` (`it`, `test`, `describe`, `context`, `suite`), `fit(` or `fdescribe(` in a test file",
+    matches: "an added `.only(` or `.only.each(` (`it`, `test`, `describe`, `context`, `suite`, Playwright's `test.describe.only(`), `fit(` or `fdescribe(` in a test file (`.test.`, `.spec.`, `.cy.`, `__tests__/`…)",
     wrong: "a helper that happens to be named `fit` in a test file",
     fix: "remove it: the rest of the file silently stops running",
   },
@@ -55,9 +55,12 @@ const RULE_IDS = Object.keys(RULES);
 
 class ScanUsageError extends Error {}
 
-const PLACEHOLDER_THROW = /\bthrow\s+new\s+\w*Error\s*\(/g;
+const PLACEHOLDER_THROW = /\bthrow\s+(?:new\s+)?\w*Error\s*\(/g;
+// A class named for the placeholder needs no message: `throw new NotImplementedError()`.
+const PLACEHOLDER_CLASS = /\bthrow\s+(?:new\s+)?\w*NotImplemented\w*\b/;
 const PLACEHOLDER_TEXT = /^\s*\(\s*(["'`])[^"'`]*\b(?:not\s+(?:yet\s+)?implemented|unimplemented|stub(?:bed)?)\b/i;
-const ONLY = /(?<![\w.$])(?:(?:it|test|describe|context|suite)\.only|fit|fdescribe)\s*\(/;
+// `test.describe.only(` (Playwright) and `.only.each(` count; `foo.it.only(` does not.
+const ONLY = /(?<![\w.$])(?:(?:(?:test|it)\.)?(?:it|test|describe|context|suite)\.only(?:\.each)?|fit|fdescribe)\s*\(/;
 
 // --- configuration ------------------------------------------------------------
 
@@ -102,17 +105,20 @@ function parseDiff(text) {
   const byFile = new Map();
   let current = null;
   let next = 0;
+  // `+++ ` is a header only before the file's first hunk: inside one it is an
+  // added line whose text begins `++ `.
+  let inHeader = false;
 
   for (const line of text.split("\n")) {
-    if (line.startsWith("diff --git ")) { current = null; continue; }
-    if (line.startsWith("+++ ")) {
+    if (line.startsWith("diff --git ")) { current = null; inHeader = true; continue; }
+    if (inHeader && line.startsWith("+++ ")) {
       const target = line.slice(4).replace(/\t$/, "");
       current = target === "/dev/null" ? null : normalizePortable(target.replace(/^b\//, ""));
       if (current && !byFile.has(current)) byFile.set(current, []);
       continue;
     }
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-    if (hunk) { next = Number(hunk[1]); continue; }
+    if (hunk) { next = Number(hunk[1]); inHeader = false; continue; }
     if (current && line.startsWith("+")) {
       byFile.get(current).push({ line: next, text: line.slice(1).replace(/\r$/, "") });
       next += 1;
@@ -240,7 +246,10 @@ function lineFindings({ file, line, original, masked, isTest, judge, abs }) {
   if (!isTest) {
     PLACEHOLDER_THROW.lastIndex = 0;
     let match;
-    while ((match = PLACEHOLDER_THROW.exec(masked))) {
+    if (PLACEHOLDER_CLASS.test(masked)) {
+      found.push({ rule: "placeholder.not_implemented", message: `a placeholder only throws: \`${original.trim().slice(0, 120)}\`` });
+    }
+    while (found.length === 0 && (match = PLACEHOLDER_THROW.exec(masked))) {
       if (PLACEHOLDER_TEXT.test(original.slice(match.index + match[0].length - 1))) {
         found.push({ rule: "placeholder.not_implemented", message: `a placeholder only throws: \`${original.trim().slice(0, 120)}\`` });
         break;

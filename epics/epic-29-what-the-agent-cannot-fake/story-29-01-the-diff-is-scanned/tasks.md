@@ -61,6 +61,12 @@
 can lower a verdict (`scan-finding`), so they decide a proof like the rest of
 the security core (`test/security-core-risk.test.js`, story 13-10).
 
+Review round 1: `.coding-flow/config.json` gains `scan.exclude:
+["evals/benchmark/tasks/*/accept.spec.js"]` — the benchmark's acceptance specs
+import the files each task asks the agent to write, so they resolve to nothing
+here by design (16 `import.broken_relative_path` over the last 400 commits).
+The policy fingerprint changes with it.
+
 ### Rollback Notes
 
 Revert the story's commit: `scan` disappears, verify evidence loses `scan`, and

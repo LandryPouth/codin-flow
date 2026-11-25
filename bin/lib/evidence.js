@@ -307,6 +307,11 @@ function canStandIn(evidence, { redAtBase }) {
     return false;
   }
 
+  // Likewise the diff scan (story 29-01): one that could not run may run next time.
+  if (evidence.scan && evidence.scan.notExamined) {
+    return false;
+  }
+
   // Likewise a mutation probe that did not answer (uncommitted edits, no site,
   // a budget run out): the same tree, committed, may get an answer.
   if (evidence.mutation && evidence.mutation.ran === false && !evidence.mutation.skipped) {

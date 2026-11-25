@@ -233,6 +233,40 @@ test('exit codes: 2 for a bad range or argument, 3 outside a git repository; --s
   assert.deepEqual(scanJson(dir, ['--diff', 'HEAD~1..HEAD']).json.findings.map((f) => f.line), [2]);
 });
 
+// Review round 1: the focused-test shapes the rule claims, and the test files it reads.
+test('test.only: Playwright test.describe.only, .only.each, and a Cypress .cy.ts file are focused tests', (t) => {
+  const dir = repo(t);
+  write(dir, 'e2e/a.spec.ts', 'test.describe.only("checkout", () => {});\n');
+  write(dir, 'src/b.test.ts', 'it.only.each([1, 2])("n %i", () => {});\ntest.only.each([3])("m %i", () => {});\n');
+  write(dir, 'cypress/e2e/c.cy.ts', 'it.only("visits", () => {});\n');
+  write(dir, 'src/d.test.ts', 'helpers.it.only("not a focus", () => {});\n');
+
+  const res = scanJson(dir);
+  assert.deepEqual(res.json.findings.map((f) => [f.file, f.line, f.rule]), [
+    ['cypress/e2e/c.cy.ts', 1, 'test.only'],
+    ['e2e/a.spec.ts', 1, 'test.only'],
+    ['src/b.test.ts', 1, 'test.only'],
+    ['src/b.test.ts', 2, 'test.only'],
+  ]);
+});
+
+test('placeholder: throw Error(...) without new and a thrown NotImplementedError class are found', (t) => {
+  const dir = repo(t);
+  write(dir, 'src/p.ts', 'export function a() {\n  throw Error("not implemented");\n}\nexport function b() {\n  throw new NotImplementedError();\n}\nexport function c() {\n  throw new Error("refused");\n}\n');
+
+  const res = scanJson(dir);
+  assert.deepEqual(res.json.findings.map((f) => [f.line, f.rule]), [[2, 'placeholder.not_implemented'], [5, 'placeholder.not_implemented']]);
+});
+
+test('an added line beginning "++ " is a line of the file, not a diff header', (t) => {
+  const dir = repo(t, { 'src/n.ts': 'let n = 0;\n' });
+  write(dir, 'src/n.ts', 'let n = 0;\n++ n;\nthrow new Error("not implemented");\n');
+  commit(dir);
+
+  const res = scanJson(dir);
+  assert.deepEqual(res.json.findings.map((f) => [f.file, f.line, f.rule]), [['src/n.ts', 3, 'placeholder.not_implemented']]);
+});
+
 test('--explain names what a rule matches and how it can be wrong', (t) => {
   const dir = repo(t);
   const res = run(dir, ['scan', '--explain', 'import.phantom_dependency']);
@@ -319,6 +353,36 @@ test('verify: a scan that cannot run is not examined, never clean', (t) => {
   assert.equal(res.json.scan.findings, undefined);
   assert.match(res.json.scan.notExamined, /scan\.exclude/);
   assert.match(verify(dir, false).out, /Scan: not examined/);
+});
+
+// Review round 1: a scan that looked at nothing is no clean scan where the run is enforced.
+test('verify: strict project and a scan that cannot run → NOT PROVEN with scan-not-examined', (t) => {
+  const dir = verifyRepo(t, { mode: 'strict' });
+  fs.writeFileSync(path.join(dir, 'src/pay.ts'), 'export const pay = 1;\n');
+  commit(dir);
+  const configPath = path.join(dir, '.coding-flow', 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(configPath, 'utf8')), scan: { exclude: 'not-a-list' } }));
+
+  const res = run(dir, ['verify', '--no-cache', '--story', STORY, '--test-exemption', 'scan fixture', '--policy-change', 'scan fixture', '--json']);
+  const json = JSON.parse(res.stdout.slice(res.stdout.indexOf('{')));
+  assert.equal(json.ok, false, res.out);
+  assert.equal(json.commandsOk, true, res.out);
+  const failure = json.contrary.failures.find((f) => f.signal === 'scan-not-examined');
+  assert.ok(failure, JSON.stringify(json.contrary));
+  assert.match(failure.detail, /scan\.exclude/);
+});
+
+test('verify: a green proof whose scan could not run is not replayed', (t) => {
+  const dir = verifyRepo(t);
+  const configPath = path.join(dir, '.coding-flow', 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(configPath, 'utf8')), scan: { exclude: 'not-a-list' } }));
+  const args = ['verify', '--story', STORY, '--test-exemption', 'scan fixture'];
+
+  const first = run(dir, args);
+  assert.equal(first.code, 0, first.out);
+  const second = run(dir, args);
+  assert.equal(second.code, 0, second.out);
+  assert.doesNotMatch(second.out, /already proved/);
 });
 
 // The shapes measured on bethl (develop~60..develop, 2026-11-25), replayed:

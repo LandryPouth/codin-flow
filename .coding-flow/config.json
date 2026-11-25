@@ -20,5 +20,10 @@
     "quality": [
       "node scripts/check-lock-exit-reachability.js"
     ]
+  },
+  "scan": {
+    "exclude": [
+      "evals/benchmark/tasks/*/accept.spec.js"
+    ]
   }
 }
