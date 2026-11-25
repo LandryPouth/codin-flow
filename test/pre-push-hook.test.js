@@ -54,14 +54,17 @@ function setup(t, { testExit = 0 } = {}) {
   fs.chmodSync(path.join(repo, '.githooks', 'pre-push'), 0o755);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  const testScript = `node -e "require('fs').appendFileSync('${counter}', 'run' + String.fromCharCode(10)); process.exit(${testExit})"`;
+  // Red while `red.flag` exists next to the counter: outside the repository, so
+  // the same tree can be verified green, then red.
+  const redFlag = path.join(base, 'red.flag').replace(/\\/g, '/');
+  const testScript = `node -e "require('fs').appendFileSync('${counter}', 'run' + String.fromCharCode(10)); process.exit(require('fs').existsSync('${redFlag}') ? 1 : ${testExit})"`;
   fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'fixture', version: pkg.version, private: true, scripts: { test: testScript } }, null, 2));
   fs.mkdirSync(path.join(repo, '.coding-flow'));
   fs.writeFileSync(path.join(repo, '.coding-flow', 'config.json'), JSON.stringify({ validation: { commands: ['npm test'] } }, null, 2));
   fs.writeFileSync(path.join(repo, '.gitignore'), '.coding-flow/runs/\n');
   fs.writeFileSync(path.join(repo, 'feature.txt'), 'v1\n');
   commitAll(repo, 'init');
-  return { repo, counter };
+  return { repo, counter, redFlag };
 }
 
 const runs = (counter) => (fs.existsSync(counter) ? fs.readFileSync(counter, 'utf8').split('\n').filter(Boolean).length : 0);
@@ -123,4 +126,19 @@ test('pre-push runs npm test when the policy changed since the verify', (t) => {
   assert.equal(code, 0, output);
   assert.doesNotMatch(output, /already proved/);
   assert.equal(runs(counter), 2);
+});
+
+test('pre-push runs npm test when the last verify of the tree is red, even after a green one', (t) => {
+  const { repo, counter, redFlag } = setup(t);
+  verify(repo);
+  fs.writeFileSync(redFlag, 'red\n');
+  assert.throws(() => sh(repo, process.execPath, [path.join(repo, 'bin', 'ai-flow.js'), 'verify', '--no-cache']));
+  assert.equal(runs(counter), 2, 'the second verify ran the suite, red');
+  fs.unlinkSync(redFlag);
+
+  const { code, output } = push(repo);
+  assert.equal(code, 0, output);
+  assert.doesNotMatch(output, /already proved/);
+  assert.match(output, /last verify of tree [0-9a-f]{12} is red/);
+  assert.equal(runs(counter), 3, 'the hook ran npm test');
 });

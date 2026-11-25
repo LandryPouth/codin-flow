@@ -88,10 +88,10 @@ user gets it.
 
 ### Round 1 — PASS from the reviewer, FAIL by the orchestrator (STRICT: what counts as proved)
 
-- [ ] P1 (raised from P2 by the orchestrator) scripts/tree-proved.js:63-66 — pre-push takes the latest *green* verify of the tree, not the latest verify: green then red on the same tree → the hook skips `npm test` while `audit --check` says red and land refuses — fix: the last verify matching tree+policy decides, and it must be `ok`; test green→red refuses the skip.
-- [ ] P2 worktree.js reusableStoryProof trusts a hand-edited `runs/*-verify.json` (ok:true) — land used to be the one run the tool made itself; state it in docs/rules-and-limits.md (the verify cache trusts these files too).
-- [ ] P2 the proof matches the tree token only: gitignored files the tests read (`local.cfg`), `epics/` and `.coding-flow/` changes, a `config.json` field outside the policy are not covered — reuse the cache's storyDigest/fixerRootsDigest checks where they apply, and state the rest as a limit.
-- [ ] P2 no test for a dirty target under the same policy — add one.
+- [x] P1 (raised from P2 by the orchestrator) scripts/tree-proved.js:63-66 — pre-push takes the latest *green* verify of the tree, not the latest verify: green then red on the same tree → the hook skips `npm test` while `audit --check` says red and land refuses — fix: the last verify matching tree+policy decides, and it must be `ok`; test green→red refuses the skip.
+- [x] P2 worktree.js reusableStoryProof trusts a hand-edited `runs/*-verify.json` (ok:true) — land used to be the one run the tool made itself; state it in docs/rules-and-limits.md (the verify cache trusts these files too).
+- [x] P2 the proof matches the tree token only: gitignored files the tests read (`local.cfg`), `epics/` and `.coding-flow/` changes, a `config.json` field outside the policy are not covered — reuse the cache's storyDigest/fixerRootsDigest checks where they apply, and state the rest as a limit.
+- [x] P2 no test for a dirty target under the same policy — add one.
 - [ ] P2 the first verify timed out under load (1200 s); prove the tree once after the fixes.
 
 Held: a commit after the proof, dirty worktree, untracked file, pushed sha ≠ HEAD, target with local commits, other policy/harness.json all re-verify or refuse; `--reverify`; red re-verify rolls back; amended same tree reuses (correct); `--clean-env`; copied proof labelled reused; 6 tests fail on old code, 4 fail when the checks are removed.

@@ -24,7 +24,8 @@ const { readConfig } = require("./config");
 const { baseBranchNames } = require("./diff-base");
 const { getStorage } = require("./storage");
 const { latestVerifyByStoryDir, isStale } = require("./audit");
-const { currentTreeToken } = require("./identity");
+const { currentTreeToken, workingTreeSnapshot } = require("./identity");
+const { storyDigest, fixerRootsDigest } = require("./evidence");
 const { policyFingerprint } = require("./policy-fingerprint");
 const { verifyStoryOnce, writeVerifyEvidence, printVerify, resolveValidationCommands } = require("./harness");
 const { commandTimeoutDefault } = require("./validation-run");
@@ -1079,7 +1080,7 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
         // Story 19-11: on a fast-forward the landed tree is the tree the story's
         // verify proved — skipped then, only on an exact match (see
         // `reusableStoryProof`); `--reverify` always runs it.
-        const reused = !reverify && ffOnly.code === 0 ? reusableStoryProof(root, match.path, verifyEntry) : null;
+        const reused = !reverify && ffOnly.code === 0 ? reusableStoryProof(root, match.path, verifyEntry, found.story.path) : null;
         if (reused) {
           log(`re-verify skipped: tree ${reused.tree.slice(0, 12)} was proved by ${reused.file}`);
           recordLand(root, found, branch, { reused, storyEntry: verifyEntry });
@@ -1125,7 +1126,12 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
 // would run among the commands it ran green. Anything else: null, and land
 // re-verifies as before. Read after the fast-forward, in this checkout, so a
 // local config or a dirty file here that the story never saw is a mismatch.
-function reusableStoryProof(root, storyRoot, verifyEntry) {
+// What the tree token leaves out is checked the way the verify cache checks it
+// (`findReusableVerify`): the story's own text (`storyDigest`), and with fixers
+// declared the story roots and `.coding-flow/` (`fixerRootsDigest`). Gitignored
+// files, other stories' text and a hand-edited run file are not seen: see
+// docs/rules-and-limits.md.
+function reusableStoryProof(root, storyRoot, verifyEntry, storyPath) {
   if (!verifyEntry.file || !verifyEntry.treeToken || !verifyEntry.policyFingerprint) {
     return null;
   }
@@ -1142,6 +1148,12 @@ function reusableStoryProof(root, storyRoot, verifyEntry) {
     const commands = resolveValidationCommands({ storyDir: null }).commands;
 
     if (proof.ok !== true || commands.length === 0 || !commands.every((command) => ranGreen.has(command))) {
+      return null;
+    }
+    if (!proof.storyDigest || proof.storyDigest !== storyDigest(path.join(root, storyPath))) {
+      return null;
+    }
+    if (proof.fixerRootsDigest && proof.fixerRootsDigest !== fixerRootsDigest(workingTreeSnapshot(root))) {
       return null;
     }
     return { tree, file: verifyEntry.file, source };

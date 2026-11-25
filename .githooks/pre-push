@@ -5,7 +5,7 @@
 # It only becomes active once per clone, after:
 #   git config core.hooksPath .githooks
 #
-# A pushed tree that already has a green `ai-flow verify` (same tree token, same
+# A pushed tree whose last `ai-flow verify` is green (same tree token, same
 # policy fingerprint, clean working tree, every pushed commit is HEAD) is not
 # tested again: verify ran the suite on exactly this tree (story 19-11).
 # scripts/tree-proved.js decides and says why; the refs git gives this hook on

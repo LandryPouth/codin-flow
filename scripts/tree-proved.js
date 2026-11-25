@@ -5,8 +5,8 @@
 // repository's `.githooks/pre-push` (not shipped to users: their hooks are
 // theirs). Reads the pre-push lines on stdin (`<local ref> <local sha> <remote
 // ref> <remote sha>`) and exits 0 only when every pushed commit is HEAD, the
-// working tree is clean, and a green verify recorded here carries exactly this
-// tree token and this policy fingerprint. Exit 1 otherwise, which runs the suite
+// working tree is clean, and the last verify recorded here with exactly this
+// tree token and this policy fingerprint is green. Exit 1 otherwise, which runs the suite
 // as before. Prints why on stdout either way.
 
 const { execFileSync } = require("child_process");
@@ -61,13 +61,19 @@ function main() {
     notProved("no tree token");
   }
 
+  // The LAST verify of this tree under this policy decides, green or red: a red
+  // run after a green one on the same tree (a flaky test, something outside the
+  // tree) is what `audit --check` and `land` read too, so it is never skipped.
   const proof = collectAll(root)
-    .filter((entry) => entry.type === "verify" && entry.ok && entry.treeToken === tree && entry.policyFingerprint === policy)
+    .filter((entry) => entry.type === "verify" && entry.treeToken === tree && entry.policyFingerprint === policy)
     .filter((entry) => !entry.file || fs.existsSync(path.join(root, entry.file)))
     .pop();
 
   if (!proof) {
-    notProved(`no green verify of tree ${tree.slice(0, 12)} under this policy`);
+    notProved(`no verify of tree ${tree.slice(0, 12)} under this policy`);
+  }
+  if (proof.ok !== true) {
+    notProved(`the last verify of tree ${tree.slice(0, 12)} is red: ${proof.file || proof.id}`);
   }
 
   console.log(`pre-push: already proved — tree ${tree.slice(0, 12)} by ${proof.file || proof.id}`);

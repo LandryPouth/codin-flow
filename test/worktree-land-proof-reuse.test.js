@@ -187,3 +187,27 @@ test('land --dry-run says when the re-verify can be skipped', (t) => {
   assert.equal(code, 0, output);
   assert.match(output, /skipped when the landed tree and policy are exactly what the story's verify proved \(--reverify runs it\)/);
 });
+
+test('a dirty target under the same policy re-verifies instead of reusing the proof', (t) => {
+  const { repo, storyWt, counter } = setup(t);
+  verifyStory(storyWt);
+  // Not a policy file: the policy fingerprint is unchanged, the landed tree is not.
+  fs.writeFileSync(path.join(repo, 'local-only.txt'), 'the story never saw this\n');
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 2, 'the re-verify ran on the dirty target');
+  assert.doesNotMatch(output, /re-verify skipped/);
+  assert.equal(landRecords(repo)[0].provedBy.reused, false);
+});
+
+test('a target whose story text differs from the one the proof judged re-verifies (the tree token leaves epics/ out)', (t) => {
+  const { repo, storyWt, counter } = setup(t);
+  verifyStory(storyWt);
+  fs.writeFileSync(path.join(repo, STORY, 'story.md'), '# Story\n\n## Test Exemption\n\nEdited in the target only.\n');
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 2, 'the re-verify ran');
+  assert.doesNotMatch(output, /re-verify skipped/);
+});
