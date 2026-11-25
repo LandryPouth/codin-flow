@@ -1,6 +1,6 @@
 # Story 19-11 — One tree is proved once
 
-## Status: planned
+## Status: in-progress
 
 Risk: STANDARD (`worktree land`'s re-verify, the `flow-run` skill). Owner: agent.
 
@@ -50,24 +50,24 @@ user gets it.
 
 ## Acceptance Criteria
 
-- [ ] Given a story with a fresh green verify and a target that has not moved,
+- [x] Given a story with a fresh green verify and a target that has not moved,
       when `worktree land` runs, then it lands without running the validation
       commands again. It prints that the re-verify was skipped and names the
       evidence. (Test: the validation command appends to a file; the file has
       one line, the story verify's, after land.)
-- [ ] Given a target that moved since the story verify, so that land rebases
+- [x] Given a target that moved since the story verify, so that land rebases
       or merges, then the post-merge re-verify runs. A red re-verify still
       rolls the landing back.
-- [ ] Given `--reverify`, then the re-verify runs even on a fast-forward.
-- [ ] Given a policy change (`harness.json`) between the story verify and
+- [x] Given `--reverify`, then the re-verify runs even on a fast-forward.
+- [x] Given a policy change (`harness.json`) between the story verify and
       land, then the verify is stale and land refuses, as today.
-- [ ] Given this repository's `pre-push` hook (`.githooks/pre-push`) and a
+- [x] Given this repository's `pre-push` hook (`.githooks/pre-push`) and a
       pushed commit whose tree has a fresh green verify (same tree token and
       policy fingerprint), when the branch is pushed, then the hook says
       "already proved" and does not rerun `npm test`; on any other tree it
       runs the suite as today. (One PR per story, 2026-11-25, pushes right
       after the story's verify: without this every story runs its suite twice.)
-- [ ] The `flow-run` skill template carries the paragraph above.
+- [x] The `flow-run` skill template carries the paragraph above.
       `plugin sync` is run, and its eval case covers "runs the test command
       right before verify" as a miss.
 

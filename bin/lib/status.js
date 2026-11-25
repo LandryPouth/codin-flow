@@ -11,7 +11,7 @@ const { cwd } = require("./context");
 const { log, toPortable, relativePath, samePath } = require("./util");
 const { collectWorktrees, realDirtyLines, storyWorkElsewhere } = require("./worktree");
 const { inferStoryStatus } = require("./storage/local");
-const { latestVerifyByStoryDir, latestReviewByStoryDir, latestVerifyScopeByStoryDir, isStale, staleReason } = require("./audit");
+const { latestVerifyByStoryDir, latestLandByStoryDir, latestReviewByStoryDir, latestVerifyScopeByStoryDir, isStale, staleReason } = require("./audit");
 const { currentTreeToken } = require("./identity");
 const { policyFingerprint } = require("./policy-fingerprint");
 const { getStorage } = require("./storage");
@@ -197,6 +197,12 @@ function statusInWorktree(config, wtRoot, story, verifyByRoot) {
   return status;
 }
 
+// Story 19-11: the evidence that proved the tree a land brought in, and how.
+function landedFields(record) {
+  const provedBy = record.provedBy || {};
+  return { at: record.generatedAt || null, evidence: provedBy.evidence || null, reused: provedBy.reused === true };
+}
+
 const PLANS_DIR = "docs/plans";
 
 // A design doc under docs/plans/ that no epic's index.md references yet — a
@@ -254,6 +260,8 @@ function buildStatusModel(config) {
   // One scan of the run files per worktree root, not one per story.
   const scopeByRoot = new Map();
   const verifyByRoot = new Map();
+  // Story 19-11: what proved each landed story's tree, from land's records here.
+  const landByStory = latestLandByStoryDir(cwd);
 
   const epics = storage.listEpics().map((epic) => ({
     ...epic,
@@ -324,6 +332,7 @@ function buildStatusModel(config) {
         ...(review !== "none" && reviewEntry ? reviewFields(reviewEntry) : {}),
         ...(scope ? { scope, coverage: proof.tier } : {}),
         ...(claimsDone ? { reviewRequired } : {}),
+        ...(!wtEntry && landByStory.has(story.path) ? { landed: landedFields(landByStory.get(story.path)) } : {}),
       };
     }),
   }));
@@ -489,7 +498,10 @@ function status({ json = false } = {}) {
               story.warnings.openCriteria ? `${story.warnings.openCriteria} open criteria` : "",
             ].filter(Boolean).join(", ")}`
           : "";
-        log(`- ${story.name.padEnd(42)} ${story.status.padEnd(12)}${staleSuffix}${wtSuffix}${reviewSuffix}${scopeSuffix}${warningSuffix}`);
+        const landedSuffix = story.landed && story.landed.evidence
+          ? `  landed: proved by ${story.landed.evidence} (${story.landed.reused ? "story verify reused" : "re-verified"})`
+          : "";
+        log(`- ${story.name.padEnd(42)} ${story.status.padEnd(12)}${staleSuffix}${wtSuffix}${reviewSuffix}${scopeSuffix}${warningSuffix}${landedSuffix}`);
       }
       log("");
     }

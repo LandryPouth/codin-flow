@@ -1,0 +1,189 @@
+'use strict';
+
+// Story 19-11: one tree is proved once. `worktree land` reuses the story's own
+// verify when the merge is a fast-forward and the landed tree and policy are
+// exactly what that verify proved; anything else re-verifies as before.
+// Real throwaway repositories, a real `verify --story`, and a validation command
+// that appends one line to a counter file outside the repository per run: the
+// number of lines is the number of times the suite ran.
+
+const { test } = require('node:test');
+const assert = require('node:assert');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const CLI = path.join(__dirname, '..', 'bin', 'ai-flow.js');
+const STORY = 'epics/epic-01/story-01';
+
+function sh(cwd, cmd, args) {
+  return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+function cli(cwd, args) {
+  try {
+    return { code: 0, output: execFileSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) };
+  } catch (err) {
+    return { code: err.status ?? 1, output: `${err.stdout || ''}${err.stderr || ''}` };
+  }
+}
+
+function commitAll(cwd, message) {
+  sh(cwd, 'git', ['add', '-A']);
+  sh(cwd, 'git', ['commit', '-m', message]);
+}
+
+// The validation command: one line in `count.txt` (outside the repository, so
+// the tree token never sees it) per run, and red when `break.txt` exists.
+function setup(t) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-land-reuse-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const repo = path.join(base, 'repo');
+  const counter = path.join(base, 'count.txt');
+  fs.mkdirSync(path.join(repo, STORY), { recursive: true });
+  sh(repo, 'git', ['-c', 'init.defaultBranch=main', 'init']);
+  sh(repo, 'git', ['config', 'user.email', 'test@example.com']);
+  sh(repo, 'git', ['config', 'user.name', 'Test']);
+  fs.writeFileSync(path.join(repo, STORY, 'story.md'), '# Story\n');
+  fs.mkdirSync(path.join(repo, '.coding-flow'), { recursive: true });
+  const command =
+    `node -e "require('fs').appendFileSync('${counter.replace(/\\/g, '/')}', 'run' + String.fromCharCode(10)); ` +
+    `process.exit(require('fs').existsSync('break.txt') ? 1 : 0)"`;
+  fs.writeFileSync(path.join(repo, '.coding-flow', 'config.json'), JSON.stringify({ validation: { commands: [command] } }, null, 2));
+  commitAll(repo, 'init');
+
+  const added = cli(repo, ['worktree', 'add', 'story-01']);
+  assert.equal(added.code, 0, added.output);
+  const storyWt = path.join(base, 'repo-worktrees', 'story-01');
+  fs.writeFileSync(path.join(storyWt, 'feature.txt'), 'story work\n');
+  commitAll(storyWt, 'story: add feature');
+  return { repo, storyWt, counter };
+}
+
+// A real story verify, then its run file committed (tracked here, so the
+// worktree stays clean for land; the run files are outside the tree token).
+function verifyStory(storyWt, extra = []) {
+  const result = cli(storyWt, ['verify', '--story', STORY, ...extra]);
+  assert.equal(result.code, 0, result.output);
+  commitAll(storyWt, 'chore: capture verify evidence');
+}
+
+const runs = (counter) => (fs.existsSync(counter) ? fs.readFileSync(counter, 'utf8').split('\n').filter(Boolean).length : 0);
+
+function landRecords(repo) {
+  const dir = path.join(repo, '.coding-flow', 'runs');
+  return fs
+    .readdirSync(dir)
+    .filter((name) => name.endsWith('-land.json'))
+    .map((name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')));
+}
+
+test('a fast-forward land reuses the fresh story verify: the suite runs once, the skip is said, the proof is named', (t) => {
+  const { repo, storyWt, counter } = setup(t);
+  verifyStory(storyWt);
+  assert.equal(runs(counter), 1);
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 1, 'only the story verify ran the validation command');
+  assert.match(output, /re-verify skipped: tree [0-9a-f]{12} was proved by \.coding-flow\/runs\/\S+-verify\.json/);
+  assert.ok(!fs.existsSync(storyWt), 'the land still cleans up');
+
+  const [record] = landRecords(repo);
+  assert.equal(record.story, STORY);
+  assert.equal(record.provedBy.reused, true);
+  assert.ok(fs.existsSync(path.join(repo, record.provedBy.evidence)), 'the named proof exists in the target checkout');
+
+  const status = JSON.parse(cli(repo, ['status', '--json']).output);
+  const story = status.epics[0].stories[0];
+  assert.deepStrictEqual({ evidence: story.landed.evidence, reused: story.landed.reused }, { evidence: record.provedBy.evidence, reused: true });
+  assert.match(cli(repo, ['status']).output, /landed: proved by \S+-verify\.json \(story verify reused\)/);
+});
+
+test('a story verify made with --clean-env is a normal proof and is reused', (t) => {
+  const { repo, storyWt, counter } = setup(t);
+  verifyStory(storyWt, ['--clean-env']);
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 1);
+  assert.match(output, /re-verify skipped/);
+});
+
+test('a target that moved since the story verify is rebased and re-verified, and the record says so', (t) => {
+  const { repo, storyWt, counter } = setup(t);
+  verifyStory(storyWt);
+  fs.writeFileSync(path.join(repo, 'target-only.txt'), 'target work\n');
+  commitAll(repo, 'target: unrelated change');
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 2, 'the merged tree is new: the re-verify ran');
+  assert.doesNotMatch(output, /re-verify skipped/);
+
+  const [record] = landRecords(repo);
+  assert.equal(record.provedBy.reused, false);
+  assert.match(record.provedBy.evidence, /-verify\.json$/);
+  assert.match(cli(repo, ['status']).output, /landed: proved by \S+ \(re-verified\)/);
+});
+
+test('a red re-verify after a moved target still rolls the landing back', (t) => {
+  const { repo, storyWt, counter } = setup(t);
+  verifyStory(storyWt);
+  fs.writeFileSync(path.join(repo, 'break.txt'), 'breaks the combination\n');
+  commitAll(repo, 'target: breaks the validation');
+  const before = sh(repo, 'git', ['rev-parse', 'HEAD']).trim();
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.notEqual(code, 0, output);
+  assert.equal(runs(counter), 2);
+  assert.equal(sh(repo, 'git', ['rev-parse', 'HEAD']).trim(), before, 'the target is reset to its pre-merge commit');
+  assert.ok(fs.existsSync(storyWt), 'the story worktree is untouched');
+  assert.equal(fs.existsSync(path.join(repo, '.coding-flow', 'runs')) ? landRecords(repo).length : 0, 0, 'no land is recorded');
+});
+
+test('--reverify runs the re-verify even on a fast-forward', (t) => {
+  const { repo, storyWt, counter } = setup(t);
+  verifyStory(storyWt);
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01', '--reverify']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 2);
+  assert.doesNotMatch(output, /re-verify skipped/);
+  assert.equal(landRecords(repo)[0].provedBy.reused, false);
+});
+
+test('a policy change (harness.json) after the story verify makes it stale: land refuses, nothing runs', (t) => {
+  const { repo, storyWt, counter } = setup(t);
+  verifyStory(storyWt);
+  fs.writeFileSync(path.join(storyWt, '.coding-flow', 'harness.json'), JSON.stringify({ highRiskTerms: ['zzz-only'] }, null, 2));
+  commitAll(storyWt, 'policy: change the harness');
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.notEqual(code, 0, output);
+  assert.match(output, /stale/);
+  assert.equal(runs(counter), 1);
+  assert.ok(fs.existsSync(storyWt));
+});
+
+test('a target checkout under another policy than the proof re-verifies instead of reusing it', (t) => {
+  const { repo, storyWt, counter } = setup(t);
+  verifyStory(storyWt);
+  // Untracked in the target only: the story never saw it, so its proof does not
+  // describe this checkout's rules (and the tree token sees the file too).
+  fs.writeFileSync(path.join(repo, '.coding-flow', 'harness.json'), JSON.stringify({ highRiskTerms: ['zzz-only'] }, null, 2));
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 2);
+  assert.doesNotMatch(output, /re-verify skipped/);
+});
+
+test('land --dry-run says when the re-verify can be skipped', (t) => {
+  const { repo, storyWt } = setup(t);
+  verifyStory(storyWt);
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01', '--dry-run']);
+  assert.equal(code, 0, output);
+  assert.match(output, /skipped when the landed tree and policy are exactly what the story's verify proved \(--reverify runs it\)/);
+});

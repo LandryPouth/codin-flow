@@ -19,7 +19,7 @@ const fs = require("fs");
 const path = require("path");
 
 const { hasStoryContent } = require("./story");
-const { readJson, writeJson, canonicalPath, relativePath, samePath } = require("./util");
+const { readJson, writeJson, canonicalPath, relativePath, samePath, writeTimestampedEvidence } = require("./util");
 const { readConfig } = require("./config");
 const { baseBranchNames } = require("./diff-base");
 const { getStorage } = require("./storage");
@@ -824,7 +824,8 @@ function previewLand(root, match, branch, found) {
   const ahead = git(root, ["rev-list", "--count", `HEAD..${branch}`]).stdout.trim();
   const steps = [];
 
-  if (git(root, ["merge-base", "--is-ancestor", "HEAD", branch], { allowFail: true }).code === 0) {
+  const fastForward = git(root, ["merge-base", "--is-ancestor", "HEAD", branch], { allowFail: true }).code === 0;
+  if (fastForward) {
     steps.push(`fast-forward this checkout to "${branch}" (${ahead} commit(s))`);
   } else {
     const behind = git(root, ["rev-list", "--count", `${branch}..HEAD`]).stdout.trim();
@@ -851,7 +852,8 @@ function previewLand(root, match, branch, found) {
   }
   steps.push(
     `re-run the validation commands on the merged result (${commands.length ? commands.join(", ") : "the configured commands"}) ` +
-      "and reset this checkout if they fail",
+      "and reset this checkout if they fail" +
+      (fastForward ? " — skipped when the landed tree and policy are exactly what the story's verify proved (--reverify runs it)" : ""),
   );
   steps.push(`remove the worktree at ${match.path} and delete the branch "${branch}"`);
 
@@ -859,7 +861,7 @@ function previewLand(root, match, branch, found) {
   steps.forEach((step, index) => log(`  ${index + 1}. ${step}`));
 }
 
-function worktreeLand(name, { cwd, story, dryRun = false }) {
+function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
   const root = requireRepo(cwd);
   let lookupName = name;
 
@@ -1073,6 +1075,19 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
         // test exemption a landed story already earned. Judging the merged result on
         // whether its commands pass, not on a heuristic scoped to the wrong diff, is
         // what this re-verify is for; coverage stays a per-story concern.
+        //
+        // Story 19-11: on a fast-forward the landed tree is the tree the story's
+        // verify proved — skipped then, only on an exact match (see
+        // `reusableStoryProof`); `--reverify` always runs it.
+        const reused = !reverify && ffOnly.code === 0 ? reusableStoryProof(root, match.path, verifyEntry) : null;
+        if (reused) {
+          log(`re-verify skipped: tree ${reused.tree.slice(0, 12)} was proved by ${reused.file}`);
+          recordLand(root, found, branch, { reused, storyEntry: verifyEntry });
+          landCleanup(root, match, branch, found);
+          announceLanded(root, branch, found);
+          return;
+        }
+
         const evidence = verifyStoryOnce({ story: null, skipCoverage: true, unattended: true, runFix: false });
         const evidencePath = writeVerifyEvidence(evidence);
         printVerify(evidence, evidencePath);
@@ -1093,6 +1108,7 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
           );
         }
 
+        recordLand(root, found, branch, { evidencePath, storyEntry: verifyEntry });
         landCleanup(root, match, branch, found);
         announceLanded(root, branch, found);
       },
@@ -1100,6 +1116,65 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
     );
   } catch (err) {
     fail(err.message);
+  }
+}
+
+// Story 19-11: the story's proof, when it proves the tree this checkout now
+// holds — the same tree token and policy fingerprint, both recorded (evidence
+// from before either field is never reused), and every command the re-verify
+// would run among the commands it ran green. Anything else: null, and land
+// re-verifies as before. Read after the fast-forward, in this checkout, so a
+// local config or a dirty file here that the story never saw is a mismatch.
+function reusableStoryProof(root, storyRoot, verifyEntry) {
+  if (!verifyEntry.file || !verifyEntry.treeToken || !verifyEntry.policyFingerprint) {
+    return null;
+  }
+
+  const tree = currentTreeToken(root);
+  if (tree !== verifyEntry.treeToken || policyFingerprint(root) !== verifyEntry.policyFingerprint) {
+    return null;
+  }
+
+  try {
+    const source = path.join(storyRoot, verifyEntry.file);
+    const proof = JSON.parse(fs.readFileSync(source, "utf8"));
+    const ranGreen = new Set((proof.results || []).filter((item) => item.ok).map((item) => item.command));
+    const commands = resolveValidationCommands({ storyDir: null }).commands;
+
+    if (proof.ok !== true || commands.length === 0 || !commands.every((command) => ranGreen.has(command))) {
+      return null;
+    }
+    return { tree, file: verifyEntry.file, source };
+  } catch {
+    return null;
+  }
+}
+
+// Story 19-11: what proved the landed tree, written next to the target's other
+// run files (`<ts>-land.json`; `status` shows the latest per story). A reused
+// proof is copied here first when this checkout does not already have it (the
+// run files are often gitignored): the story worktree is about to be removed,
+// and a record naming a file that no longer exists is no proof chain.
+// The merge has landed by then: a failure to record it is said, never a failed land.
+function recordLand(root, found, branch, { reused = null, evidencePath = null, storyEntry }) {
+  try {
+    const evidence = reused ? reused.file : relativePath(root, evidencePath);
+
+    if (reused && !fs.existsSync(path.join(root, evidence))) {
+      fs.mkdirSync(path.dirname(path.join(root, evidence)), { recursive: true });
+      fs.copyFileSync(reused.source, path.join(root, evidence));
+    }
+
+    writeTimestampedEvidence(path.join(root, ".coding-flow", "runs"), "land", {
+      generatedAt: new Date().toISOString(),
+      story: found.story.path,
+      branch,
+      commit: git(root, ["rev-parse", "HEAD"], { allowFail: true }).stdout.trim() || null,
+      provedBy: { evidence, reused: Boolean(reused) },
+      storyEvidence: storyEntry.file || null,
+    });
+  } catch (err) {
+    log(`Landed, but recording which evidence proved it failed: ${err.message}`);
   }
 }
 
@@ -1181,7 +1256,7 @@ function refuseDryRun(sub, dryRun) {
   }
 }
 
-function worktreeCommand({ commandArgs, from, deps, dryRun, force, cwd, story }) {
+function worktreeCommand({ commandArgs, from, deps, dryRun, force, cwd, story, reverify = false }) {
   const sub = commandArgs[0];
   const name = positionalArgs(commandArgs.slice(1))[0];
 
@@ -1198,7 +1273,7 @@ function worktreeCommand({ commandArgs, from, deps, dryRun, force, cwd, story })
     refuseDryRun(sub, dryRun);
     worktreeUnlock({ cwd, story, force });
   } else if (sub === "land") {
-    worktreeLand(name, { cwd, story, dryRun });
+    worktreeLand(name, { cwd, story, dryRun, reverify });
   } else {
     fail(`unknown worktree subcommand: "${sub || ""}". Use add, list, remove, lock, unlock, land, place or autoland.`);
   }

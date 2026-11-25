@@ -1,0 +1,126 @@
+'use strict';
+
+// Story 19-11: this repository's `.githooks/pre-push` does not rerun the suite on
+// a tree a green verify already proved (same tree token, same policy
+// fingerprint); on any other tree it runs `npm test` as before. A throwaway
+// repository carries copies of the hook, its checker and the CLI; its `npm test`
+// appends one line to a counter file outside the repository per run, and a real
+// `git push` to a bare remote fires the hook.
+
+const { test } = require('node:test');
+const assert = require('node:assert');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const ROOT = path.join(__dirname, '..');
+
+function sh(cwd, cmd, args) {
+  return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+function push(repo) {
+  try {
+    return { code: 0, output: execFileSync('git', ['push', 'origin', 'HEAD:refs/heads/main'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) };
+  } catch (err) {
+    return { code: err.status ?? 1, output: `${err.stdout || ''}${err.stderr || ''}` };
+  }
+}
+
+function commitAll(cwd, message) {
+  sh(cwd, 'git', ['add', '-A']);
+  sh(cwd, 'git', ['commit', '-m', message]);
+}
+
+function setup(t, { testExit = 0 } = {}) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-pre-push-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const repo = path.join(base, 'repo');
+  const counter = path.join(base, 'count.txt').replace(/\\/g, '/');
+  fs.mkdirSync(repo);
+  sh(base, 'git', ['init', '--bare', '-q', 'remote.git']);
+  sh(repo, 'git', ['-c', 'init.defaultBranch=main', 'init', '-q']);
+  sh(repo, 'git', ['config', 'user.email', 'test@example.com']);
+  sh(repo, 'git', ['config', 'user.name', 'Test']);
+  sh(repo, 'git', ['config', 'core.hooksPath', '.githooks']);
+  sh(repo, 'git', ['remote', 'add', 'origin', path.join(base, 'remote.git')]);
+
+  fs.cpSync(path.join(ROOT, 'bin'), path.join(repo, 'bin'), { recursive: true });
+  fs.mkdirSync(path.join(repo, 'scripts'));
+  fs.copyFileSync(path.join(ROOT, 'scripts', 'tree-proved.js'), path.join(repo, 'scripts', 'tree-proved.js'));
+  fs.mkdirSync(path.join(repo, '.githooks'));
+  fs.copyFileSync(path.join(ROOT, '.githooks', 'pre-push'), path.join(repo, '.githooks', 'pre-push'));
+  fs.chmodSync(path.join(repo, '.githooks', 'pre-push'), 0o755);
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const testScript = `node -e "require('fs').appendFileSync('${counter}', 'run' + String.fromCharCode(10)); process.exit(${testExit})"`;
+  fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'fixture', version: pkg.version, private: true, scripts: { test: testScript } }, null, 2));
+  fs.mkdirSync(path.join(repo, '.coding-flow'));
+  fs.writeFileSync(path.join(repo, '.coding-flow', 'config.json'), JSON.stringify({ validation: { commands: ['npm test'] } }, null, 2));
+  fs.writeFileSync(path.join(repo, '.gitignore'), '.coding-flow/runs/\n');
+  fs.writeFileSync(path.join(repo, 'feature.txt'), 'v1\n');
+  commitAll(repo, 'init');
+  return { repo, counter };
+}
+
+const runs = (counter) => (fs.existsSync(counter) ? fs.readFileSync(counter, 'utf8').split('\n').filter(Boolean).length : 0);
+
+function verify(repo) {
+  sh(repo, process.execPath, [path.join(repo, 'bin', 'ai-flow.js'), 'verify']);
+}
+
+test('pre-push skips npm test on a tree a green verify already proved, and says so', (t) => {
+  const { repo, counter } = setup(t);
+  verify(repo);
+  assert.equal(runs(counter), 1);
+
+  const { code, output } = push(repo);
+  assert.equal(code, 0, output);
+  assert.match(output, /already proved/);
+  assert.equal(runs(counter), 1, 'npm test did not run again');
+});
+
+test('pre-push runs npm test on a commit made after the verify', (t) => {
+  const { repo, counter } = setup(t);
+  verify(repo);
+  fs.writeFileSync(path.join(repo, 'feature.txt'), 'v2\n');
+  commitAll(repo, 'change after the verify');
+
+  const { code, output } = push(repo);
+  assert.equal(code, 0, output);
+  assert.doesNotMatch(output, /already proved/);
+  assert.equal(runs(counter), 2);
+});
+
+test('pre-push runs npm test when no verify was recorded, and a red suite still blocks the push', (t) => {
+  const { repo, counter } = setup(t, { testExit: 1 });
+
+  const { code, output } = push(repo);
+  assert.notEqual(code, 0, output);
+  assert.doesNotMatch(output, /already proved/);
+  assert.equal(runs(counter), 1);
+});
+
+test('pre-push runs npm test when the working tree differs from the pushed commit', (t) => {
+  const { repo, counter } = setup(t);
+  fs.writeFileSync(path.join(repo, 'feature.txt'), 'uncommitted\n');
+  verify(repo);
+
+  const { code, output } = push(repo);
+  assert.equal(code, 0, output);
+  assert.doesNotMatch(output, /already proved/);
+  assert.equal(runs(counter), 2);
+});
+
+test('pre-push runs npm test when the policy changed since the verify', (t) => {
+  const { repo, counter } = setup(t);
+  verify(repo);
+  fs.writeFileSync(path.join(repo, '.coding-flow', 'harness.json'), JSON.stringify({ highRiskTerms: ['zzz-only'] }, null, 2));
+  commitAll(repo, 'policy change');
+
+  const { code, output } = push(repo);
+  assert.equal(code, 0, output);
+  assert.doesNotMatch(output, /already proved/);
+  assert.equal(runs(counter), 2);
+});

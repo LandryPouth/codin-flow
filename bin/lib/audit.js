@@ -380,7 +380,39 @@ function latestVerifyByStoryDir(root) {
         generatedAt: entry.generatedAt || "",
         treeToken: entry.treeToken || null,
         policyFingerprint: entry.policyFingerprint || null,
+        // Story 19-11: which run file is the proof, so `land` can name it.
+        file: entry.file || null,
       });
+    }
+  }
+
+  return byDir;
+}
+
+// Story 19-11: the latest `worktree land` record per story directory — which
+// evidence proved the tree that landed, and whether it was the story's own
+// verify reused on a fast-forward or a re-verify run on the merged result.
+// Read from `.coding-flow/runs/*-land.json`, written only by `worktree land`.
+function latestLandByStoryDir(root) {
+  const byDir = new Map();
+  const dir = runsDir(root);
+
+  if (!fs.existsSync(dir)) {
+    return byDir;
+  }
+
+  for (const name of fs.readdirSync(dir).sort()) {
+    if (!name.endsWith("-land.json")) {
+      continue;
+    }
+    try {
+      const record = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
+      const prev = record && record.story ? byDir.get(record.story) : null;
+      if (record && record.story && (!prev || (record.generatedAt || "") >= (prev.generatedAt || ""))) {
+        byDir.set(record.story, record);
+      }
+    } catch {
+      // An unreadable record says nothing.
     }
   }
 
@@ -761,6 +793,7 @@ module.exports = {
   isStale,
   staleReason,
   latestVerifyByStoryDir,
+  latestLandByStoryDir,
   latestReviewByStoryDir,
   reviewHistoryByStoryDir,
   summarizeReviews,
