@@ -259,6 +259,26 @@ function nextStoryNumber(names) {
   return String(highest + 1).padStart(width, "0");
 }
 
+function readArchivedRecords() {
+  try {
+    return archivedStories(cwd);
+  } catch {
+    return []; // an unreadable index hides no live story
+  }
+}
+
+function withArchiveFields(epics) {
+  const records = readArchivedRecords();
+  return epics.map((epic) => {
+    const archived = archivedOf(records, epic.name);
+    return {
+      ...epic,
+      archivedStories: archived,
+      nextStoryNumber: nextStoryNumber([...epic.stories.map((story) => story.name), ...archived.map((story) => story.name)]),
+    };
+  });
+}
+
 // The read model behind `status` — epics/stories enriched with their linked
 // worktree, loose worktrees, and the branch policy. Extracted so other reporting
 // commands (`next`) can read the exact same state without re-deriving it.
@@ -272,17 +292,8 @@ function buildStatusModel(config) {
   const scopeByRoot = new Map();
   const verifyByRoot = new Map();
 
-  let archivedRecords = [];
-  try {
-    archivedRecords = archivedStories(cwd);
-  } catch {
-    archivedRecords = []; // an unreadable index hides no live story
-  }
-
-  const epics = storage.listEpics().map((epic) => ({
+  const epics = withArchiveFields(storage.listEpics()).map((epic) => ({
     ...epic,
-    archivedStories: archivedOf(archivedRecords, epic.name),
-    nextStoryNumber: nextStoryNumber([...epic.stories.map((story) => story.name), ...archivedOf(archivedRecords, epic.name).map((story) => story.name)]),
     stories: epic.stories.map((listed) => {
       const wtEntry = wt.byBranch.get(listed.name) || null;
       const inWorktree = wtEntry && !samePath(wtEntry.fullPath, cwd) ? statusInWorktree(config, wtEntry.fullPath, listed, verifyByRoot) : null;
