@@ -29,7 +29,34 @@
 
 ## Decisions
 
-_(to fill during execution)_
+- **D1 — `@types/<name>` clears any import in a TypeScript file**, not only
+  `import type`. Measured on bethl: `import { Request } from "express"` (type use
+  only, `@types/express` declared, `express` reached through
+  `@nestjs/platform-express`) gave 4 false positives; TypeScript erases such an
+  import. Cost: a value import of an undeclared package with declared types is
+  missed.
+- **D2 — a lexer blanks strings, template literals, comments and regex
+  literals** before any rule reads a line. Without it this repository's own tests
+  (fixtures written as strings: `'it.only(…)'`, `` `import x from "y"` ``) would be
+  findings on every story that touches a test.
+- **D3 — a specifier that cannot be an npm package name is never a phantom**
+  (`@/x`, `~/x`, `#x`, `virtual:x`): it is an alias by construction. tsconfig
+  `paths` still matter for aliases that look like package names (`@app/x`).
+- **D4 — `fixture/`, `fixtures/`, `__fixtures__/` are skipped**, next to
+  `dist/`, `generated/`…: measured here, every finding over 400 commits was a
+  deliberately broken eval fixture.
+- **D5 — the bethl replay is a synthetic test, not a recorded diff.** bethl is a
+  private repository; its diff does not belong in this one. `test/scan.test.js`
+  rebuilds the two shapes that mattered (the root script's `@playwright/test`,
+  `@/` aliases in a workspace app) and the measurement is in tasks.md.
+- **D6 — the scan runs on every verify that is not refused** (red suite too), and
+  its findings join the contrary signals only on a green suite, like the others.
+- **D7 — the evidence field is `scan: { findings, suppressed }` or
+  `scan: { notExamined }`**; the policy fingerprint gains `scan` only when the
+  project declares it, so no existing proof goes stale.
+- **D8 — `--staged` and `--diff` read the new side from git** (`git cat-file
+  --batch`, one spawn: one `git show` per file cost 7 s of 16 s on 556 files) but
+  resolve imports against the working tree.
 
 ## Test plan
 
@@ -46,7 +73,15 @@ _(to fill during execution)_
 
 ## Acceptance Traceability
 
-_(to fill)_
+| # | Criterion | Proof |
+|---|---|---|
+| 1 | added not-implemented throw → one finding, exit 1 | `test/scan.test.js::an added not-implemented throw is one finding at its line, exit 1` |
+| 2 | same line at the merge base → nothing, exit 0 | `test/scan.test.js::the same throw already at the merge base and untouched is not reported, exit 0` |
+| 3 | phantom reported; installed but undeclared silent | `test/scan.test.js::an import of a package declared nowhere and installed nowhere is a phantom; installed but undeclared is silent` |
+| 4 | tsconfig `paths` alias silent; `/*` in strings parses | `test/scan.test.js::a tsconfig paths alias clears the import, and a tsconfig whose strings hold /* still parses` |
+| 5 | suppression with reason listed; without, finding stays | `test/scan.test.js::a suppression with a reason hides the finding and is listed; without a reason the finding stays` |
+| 6 | strict → NOT PROVEN `scan-finding`; default → unchanged, listed | `test/scan.test.js::verify: strict project → NOT PROVEN with scan-finding naming file and line`; `test/scan.test.js::verify: default project → verdict unchanged, the finding listed and in the evidence` |
+| 7 | `--json` holds `findings` and `suppressed` | `test/scan.test.js::--json parses and holds findings and suppressed` |
 
 ## Commands
 

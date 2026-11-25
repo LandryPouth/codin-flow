@@ -143,6 +143,9 @@ Daily (you run these):
   report       Collect what went wrong into one sendable file: guard denials, verify failures,
                risk and coverage distribution, install health. Redacted by default (--raw to keep
                absolute paths, --json for machines, --out FILE to write it).
+  scan         The defects a green suite and a linter both let through, on the lines a diff added only:
+               a not-implemented placeholder, a phantom package import, a broken relative import, a
+               focused test (.only). Exit 0 clean, 1 findings, 2 usage, 3 could not run. Read-only.
   rules        Every rule's value in force here and where it comes from (default, project file,
                auto with its reason, fixed). "rules <key>" for one; --json for machines.
   docs         check: the backticked repository paths, npm/pnpm script names and relative links

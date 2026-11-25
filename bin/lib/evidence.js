@@ -44,6 +44,7 @@ const {
   publicDiffBase,
 } = require("./diff-scope");
 const { scoreStoryRisk, scoreDiffRisk, combineRisk } = require("./risk");
+const { scanForVerify } = require("./scan");
 const {
   contraryPolicy,
   freshTestsRequired,
@@ -674,6 +675,17 @@ function extraProofs({ redAtBase, refused, cleaned, commandsOk, skipCoverage, st
   };
 }
 
+// The diff under proof is scanned whatever the suite said, so a red suite's
+// evidence still records what the scan found (story 29-01); the contrary
+// signals, the scan's among them, are judged on a green suite only.
+function judgeContrary({ refused, commandsOk, skipCoverage, storyDir, config, exemption, acceptanceCriteria, policyChange }) {
+  const scan = refused ? null : scanForVerify(cwd, currentDiffBase(cwd).mergeBase);
+  const contrary = commandsOk && !skipCoverage
+    ? evaluateContrarySignals({ storyDir, config, exemption, criteria: acceptanceCriteria, policyChange, scan })
+    : NO_CONTRARY;
+  return { scan, contrary };
+}
+
 function verifyStoryOnce({
   story = null,
   exemption = null,
@@ -714,9 +726,7 @@ function verifyStoryOnce({
   const acceptanceCriteria = readAcceptanceCriteria(storyDir);
   // Like coverage, these two are only judged on a green suite for a single story.
   const complexity = commandsOk && !skipCoverage ? evaluateComplexity({ root: cwd, config, since: startedAt }) : null;
-  const contrary = commandsOk && !skipCoverage
-    ? evaluateContrarySignals({ storyDir, config, exemption, criteria: acceptanceCriteria, policyChange })
-    : NO_CONTRARY;
+  const { scan, contrary } = judgeContrary({ refused, commandsOk, skipCoverage, storyDir, config, exemption, acceptanceCriteria, policyChange });
   const { red, mutation } = extraProofs({ redAtBase, refused, cleaned, commandsOk, skipCoverage, storyDir, config, claim });
   // A claim narrows the green: the commands passing is not yet "behavior held".
   // Evaluated even on a red suite so the evidence says which promise failed;
@@ -755,6 +765,7 @@ function verifyStoryOnce({
     // reason as `coverageFloor`: an edit to it must not leave a stale "ok".
     contraryPolicy: contraryPolicy(config),
     contrary,
+    ...(scan ? { scan } : {}),
     ...(claimResult ? { claim: claimResult } : {}), ...(red ? { redAtBase: red } : {}), ...(complexity ? { complexity } : {}), ...(mutation ? { mutation } : {}),
     ok: commandsOk && coverage.ok && contrary.ok && [claimResult, red, complexity, mutation].every((proof) => !proof || proof.ok),
     results,

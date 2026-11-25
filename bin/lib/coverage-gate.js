@@ -787,6 +787,7 @@ const NO_CONTRARY = Object.freeze({
     criteriaChanged: Object.freeze([]),
     specInDiff: false,
     policyChanged: Object.freeze([]),
+    scanFindings: Object.freeze([]),
   }),
 });
 
@@ -875,7 +876,9 @@ function contraryEnforced({ storyDir, config, policy, atBase = readBaseConfig(),
   return (risk || strictestRisk({ storyDir, config, atBase })) === "high";
 }
 
-function evaluateContrarySignals({ storyDir, config, exemption = null, criteria = null, policyChange = null }) {
+// `scan` is what `ai-flow scan` found on the diff under proof (story 29-01):
+// each finding a contrary signal `scan-finding`, named "file:line rule".
+function evaluateContrarySignals({ storyDir, config, exemption = null, criteria = null, policyChange = null, scan = null }) {
   const policy = contraryPolicy(config);
   const weakening = currentTreeToken(cwd) ? scanTestWeakening(config) : { findings: [] };
   const declared = [readTestExemption(storyDir), exemption && exemption.trim()].filter(Boolean).join("\n");
@@ -905,7 +908,12 @@ function evaluateContrarySignals({ storyDir, config, exemption = null, criteria 
   const policySection = storySection("Policy Change").replace(/<!--[\s\S]*?(?:-->|$)/g, "").trim();
   const declaredPolicy = [policySection, policyChange && policyChange.trim()].filter(Boolean).join("\n");
 
+  const scanFindings = scan && Array.isArray(scan.findings)
+    ? scan.findings.map((finding) => `${finding.file}:${finding.line} ${finding.rule}`)
+    : [];
+
   if (
+    scanFindings.length === 0 &&
     policyChanged.length === 0 &&
     deletedTests.length === 0 &&
     openCriteria.length === 0 &&
@@ -919,14 +927,14 @@ function evaluateContrarySignals({ storyDir, config, exemption = null, criteria 
   const enforced = contraryEnforced({ storyDir, config, policy });
   const drift = criteriaChanged.length > 0 || specInDiff;
   const failures = enforced
-    ? contraryFailures({ deletedTests, openCriteria, criteriaChanged, specInDiff, specChange, policyChanged, declaredPolicy })
+    ? contraryFailures({ deletedTests, openCriteria, criteriaChanged, specInDiff, specChange, policyChanged, declaredPolicy, scanFindings })
     : [];
 
   return {
     enforced,
     ok: failures.length === 0,
     failures,
-    warnings: { deletedTests, openCriteria, assertionsRemoved, criteriaChanged, specInDiff, policyChanged },
+    warnings: { deletedTests, openCriteria, assertionsRemoved, criteriaChanged, specInDiff, policyChanged, scanFindings },
     ...(drift && specChange ? { specChange } : {}),
     ...(policyChanged.length > 0 && declaredPolicy ? { policyChange: declaredPolicy } : {}),
   };
@@ -934,8 +942,20 @@ function evaluateContrarySignals({ storyDir, config, exemption = null, criteria 
 
 // The signals that fail an enforced run; each one a written section can lower
 // to a claim says which section.
-function contraryFailures({ deletedTests, openCriteria, criteriaChanged, specInDiff, specChange, policyChanged, declaredPolicy }) {
+function contraryFailures({ deletedTests, openCriteria, criteriaChanged, specInDiff, specChange, policyChanged, declaredPolicy, scanFindings = [] }) {
   const failures = [];
+
+  // No written reason lowers it: the reason lives in the code, on an
+  // `ai-flow-scan-ignore <rule> -- <reason>` comment the evidence copies.
+  if (scanFindings.length > 0) {
+    failures.push({
+      signal: "scan-finding",
+      detail:
+        `${scanFindings.length} scan finding(s) on the lines this diff added: ${scanFindings.slice(0, 5).join(", ")}` +
+        `${scanFindings.length > 5 ? ", …" : ""}. Fix each, or suppress it in the code with \`ai-flow-scan-ignore <rule> -- <reason>\``,
+      items: scanFindings,
+    });
+  }
 
   if (deletedTests.length > 0) {
     failures.push({

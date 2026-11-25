@@ -12,6 +12,7 @@ const { log, normalizePortable, printablePath } = require("./util");
 const { resultStatus } = require("./validation-run");
 const { NO_CONTRARY } = require("./coverage-gate");
 const { describeGrowth } = require("./complexity");
+const { formatFinding, formatSuppressed } = require("./scan");
 
 function printHarnessReport(report) {
   if (report.ok) {
@@ -203,7 +204,7 @@ function printRedAtBase(red) {
 // deserves a look (weakened tests, open criteria, warnings), and the claims.
 function printPassed(evidence, coverage, contrary) {
   const survivors = evidence.mutation && evidence.mutation.ran ? evidence.mutation.unexcused.length : 0;
-  const warnings = [describeNotExamined(evidence.results), describeContraryWarnings(contrary), describeGrew(evidence.complexity),
+  const warnings = [describeNotExamined(evidence.results), describeContraryWarnings(contrary), describeScanNotExamined(evidence.scan), describeGrew(evidence.complexity),
     survivors > 0 ? `${survivors} mutant(s) survived` : "", evidence.mutation && evidence.mutation.ran === false && !evidence.mutation.skipped ? "mutation not examined" : ""]
     .filter(Boolean).join(", ");
   log(warnings
@@ -242,6 +243,7 @@ function printPassed(evidence, coverage, contrary) {
   printMutation(evidence.mutation);
   printOpenCriteria(evidence);
   printContraryFailures(contrary);
+  printScan(evidence.scan);
   printClaimHeld(evidence.claim);
 }
 
@@ -287,6 +289,7 @@ function printVerify(evidence, outputPath) {
     // project's own strictness reading the story and the diff against the verdict.
     log(`Harness verify NOT PROVEN — ${evidence.results.length} command(s) passed, but the run contradicts itself.`);
     printContraryFailures(contrary);
+    printScan(evidence.scan);
     printTestDirection(coverage);
     printFailedProofs(evidence);
     printOpenCriteria(evidence);
@@ -581,6 +584,22 @@ function printContraryFailures(contrary) {
   }
 }
 
+// What `ai-flow scan` found on the diff under proof, one line each, and what
+// the code suppressed with its reason. Listed on every verdict that reads it.
+function printScan(scan) {
+  if (!scan || scan.notExamined) {
+    if (scan) log(`  Scan: not examined — ${scan.notExamined}`);
+    return;
+  }
+
+  for (const finding of scan.findings) log(`  Scan: ${formatFinding(finding)}`);
+  for (const entry of scan.suppressed) log(`  Scan: ${formatSuppressed(entry)}`);
+}
+
+function describeScanNotExamined(scan) {
+  return scan && scan.notExamined ? "scan not examined" : "";
+}
+
 // "3 deleted test files, 5 open criteria" — what a passing run still carries.
 // Only reached on a passing verdict, so these are the non-strict warnings.
 function describeNotExamined(results) {
@@ -622,6 +641,10 @@ function describeContraryWarnings(contrary) {
 
   if (w && w.specInDiff) {
     parts.push("spec born in this diff");
+  }
+
+  if (w && w.scanFindings && w.scanFindings.length > 0) {
+    parts.push(`${w.scanFindings.length} scan finding${w.scanFindings.length === 1 ? "" : "s"}`);
   }
 
   if (w && w.policyChanged && w.policyChanged.length > 0) {

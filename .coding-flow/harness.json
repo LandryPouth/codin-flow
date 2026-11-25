@@ -122,7 +122,9 @@
     "bin/lib/config.js",
     "bin/lib/rules-registry.js",
     "bin/lib/spec-drift.js",
-    "bin/lib/settings.js"
+    "bin/lib/settings.js",
+    "bin/lib/scan.js",
+    "bin/lib/scan-imports.js"
   ],
   "testGlobs": [
     "**/*.test.*",

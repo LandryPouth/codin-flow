@@ -44,13 +44,13 @@ to a file that does not exist, a `.only` — each with its file, line and fix.
 
 ## Acceptance Criteria
 
-- [ ] Given a diff that adds `throw new Error("not implemented")` in `src/a.ts`, when `ai-flow scan` runs, then it prints one `placeholder.not_implemented` at that line and exits 1.
-- [ ] Given the same line already present at the merge base and untouched, when `ai-flow scan` runs, then it reports nothing and exits 0.
-- [ ] Given an added `import x from "left-pad-ultra"` with no such dependency and no `node_modules/left-pad-ultra`, when the scan runs, then it reports `import.phantom_dependency`; given the package installed but not declared, then nothing is reported.
-- [ ] Given an added `import { y } from "@/lib/y"` and a tsconfig `paths` entry `"@/*"`, when the scan runs, then nothing is reported (and a tsconfig whose strings contain `/*` still parses).
-- [ ] Given `// ai-flow-scan-ignore test.only -- debugging the flaky suite` above an added `it.only(`, when the scan runs, then no finding is reported and the suppression is listed; without `-- reason`, the finding stays.
-- [ ] Given a story verified with a finding in a `mode: strict` project, when verify runs, then the verdict is NOT PROVEN with the contrary signal `scan-finding` naming the file and line; in a default project the verdict is unchanged and the finding is listed.
-- [ ] Given `--json`, then the output parses and holds `findings` and `suppressed`.
+- [x] Given a diff that adds `throw new Error("not implemented")` in `src/a.ts`, when `ai-flow scan` runs, then it prints one `placeholder.not_implemented` at that line and exits 1.
+- [x] Given the same line already present at the merge base and untouched, when `ai-flow scan` runs, then it reports nothing and exits 0.
+- [x] Given an added `import x from "left-pad-ultra"` with no such dependency and no `node_modules/left-pad-ultra`, when the scan runs, then it reports `import.phantom_dependency`; given the package installed but not declared, then nothing is reported.
+- [x] Given an added `import { y } from "@/lib/y"` and a tsconfig `paths` entry `"@/*"`, when the scan runs, then nothing is reported (and a tsconfig whose strings contain `/*` still parses).
+- [x] Given `// ai-flow-scan-ignore test.only -- debugging the flaky suite` above an added `it.only(`, when the scan runs, then no finding is reported and the suppression is listed; without `-- reason`, the finding stays.
+- [x] Given a story verified with a finding in a `mode: strict` project, when verify runs, then the verdict is NOT PROVEN with the contrary signal `scan-finding` naming the file and line; in a default project the verdict is unchanged and the finding is listed.
+- [x] Given `--json`, then the output parses and holds `findings` and `suppressed`.
 
 ## Edge Cases
 

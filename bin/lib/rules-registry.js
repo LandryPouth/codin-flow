@@ -44,6 +44,7 @@ const RULES = [
   { key: "validation.timeoutMs", file: "config", scope: "project", default: 600000, unit: "ms", cap: "a non-positive value is dropped", doc: "Time limit per validation command." },
   { key: "docs.check.include", file: "config", scope: "project", default: ["docs/**/*.md", "README.md", "RULES.md"], noun: "globs", story: "26-03", cap: "a list of non-empty strings, else the default", doc: "The docs `ai-flow docs check` reads." },
   { key: "docs.check.exclude", file: "config", scope: "project", default: [], noun: "globs", story: "26-03", doc: "Docs left out of `docs check`." },
+  { key: "scan.exclude", file: "config", scope: "project", default: [], noun: "globs", story: "29-01", doc: "Paths `ai-flow scan` and verify's scan leave out." },
   { key: "docs.check.ignorePaths", file: "config", scope: "project", default: [], noun: "globs", story: "26-03", doc: "Missing paths `docs check` never reports." },
 
   // .coding-flow/harness.json
