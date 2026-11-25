@@ -126,3 +126,15 @@ both clones left with an empty `git status`):
   ~5 git calls per story, 1,670 of the 1,886 git processes); archive's own share is
   one `git grep` per archived story.
 
+
+## Review findings
+
+### Round 1 — FAIL (data safety and the dependents, on real repositories)
+
+- [ ] P1 bin/lib/archive.js:671 (storyGate) + test/archive-stories.test.js:377 — a `done` story whose latest verify is red is archived; its red then stops counting (`audit --check` exit 0; `chainIsFinished` worktree-plan.js:301 treats it as finished though it blocked its chain). Real: bethl 35-01 and 40-05 (`done (written; last verify failed)`) archived; `audit --check` named them before, not after — fix: refuse a story whose status is contradicted ("last verify failed", "no verify captured"); flip the test at :377 to expect the refusal, with the reason printed.
+- [ ] P2 story-links.js `archivedLine`: on a multi-line `## Stories` entry the mark lands inside the open parenthetical (`*(STANDARD — split *(archived)*`; 26-08 here, bethl epic 28) — put it after the entry's last line/closing parenthesis.
+- [ ] P2 no test for the dirty-directory refusal (removing `if (dirty.length > 0)` passes 12/12) — add one (untracked file, edited spec.md).
+- [ ] P2 after the recorded restore, `status` still shows the story archived, doctor flags its `../INDEX.md#` links, `--stories` refuses — the restore must bring it back fully: provide `ai-flow archive restore <epic>/<NN>` (with `--dry-run`) that restores the files, the index line and removes the INDEX.md record; the recorded command points to it; test byte-identical round trip.
+- [ ] P2 merge develop (CHANGELOG conflict only).
+
+Held: real runs (coding-flow clone 13 stories; bethl clone 195, ~57 s); index rewrites one line per story, hand text and trees intact; 13 restores byte-identical; `archive show` every id form; status/next numbering/doctor/next/worktree add/place unchanged for dependents; `--dry-run` writes nothing; a story missing from main refused; chain check and worktree gate tested.
