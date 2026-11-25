@@ -21,11 +21,26 @@ function archivedTarget(dir) {
   return `../INDEX.md#${dir}`;
 }
 
-// The entry line rewritten as archived: the canonical link to the record, the
-// rest of the text kept, the mark added once.
-function archivedLine(text, entry) {
-  const line = canonicalLine(text, entry, archivedTarget(entry.dir));
-  return line.includes(ARCHIVED_MARK) ? line : `${line}${ARCHIVED_MARK}`;
+// The index of an entry's last line: its own, or the last indented line that
+// continues it (`/flow-plan` wraps a long `*(MODE — why)*` over several lines).
+function entryEnd(lines, entry) {
+  let last = entry.line;
+  for (let i = entry.line + 1; i < lines.length; i += 1) {
+    if (!/^\s+\S/.test(lines[i]) || /^\s*(?:\d+\.|[-*])\s/.test(lines[i])) break;
+    last = i;
+  }
+  return last;
+}
+
+// The entry rewritten as archived, in place in `lines`: the canonical link to
+// the record on its first line, the rest of its text kept, the mark added once
+// after its last line — never inside a parenthetical that wraps.
+function markArchived(lines, entry) {
+  const last = entryEnd(lines, entry);
+  const marked = lines.slice(entry.line, last + 1).some((line) => line.includes(ARCHIVED_MARK.trim()));
+  lines[entry.line] = canonicalLine(lines[entry.line], entry, archivedTarget(entry.dir));
+  if (!marked) lines[last] = `${lines[last]}${ARCHIVED_MARK}`;
+  return lines;
 }
 
 // A spec link right after an old-style name: `**story-x** ([spec](story-x/spec.md))`.
@@ -100,11 +115,15 @@ function storyLinkIssues(epicDir, indexText, archived = new Set()) {
     if (!expected && archived.has(entry.dir)) {
       const target = archivedTarget(entry.dir);
       if (entry.link && entry.link.text === entry.dir && entry.link.target === target) continue;
+      const marked = markArchived(lines.slice(), entry);
+      const last = entryEnd(lines, entry);
       issues.push({
         line,
         dir: entry.dir,
         message: `${entry.dir} is archived — link [${entry.dir}](${target})`,
-        fixed: archivedLine(lines[entry.line], entry),
+        fixed: marked[entry.line],
+        // The mark may land on a continuation line.
+        ...(last !== entry.line ? { also: { line: last + 1, text: marked[last] } } : {}),
       });
       continue;
     }
@@ -142,6 +161,7 @@ function fixStoryLinks(epicDir, archived = new Set()) {
   for (const issue of storyLinkIssues(epicDir, text, archived)) {
     if (issue.fixed !== null) {
       lines[issue.line - 1] = issue.fixed;
+      if (issue.also) lines[issue.also.line - 1] = issue.also.text;
       count += 1;
     }
   }
@@ -150,4 +170,4 @@ function fixStoryLinks(epicDir, archived = new Set()) {
   return count;
 }
 
-module.exports = { storyLinkIssues, fixStoryLinks, archivedLine };
+module.exports = { storyLinkIssues, fixStoryLinks, markArchived, entryEnd, ARCHIVED_MARK };

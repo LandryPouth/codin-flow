@@ -61,8 +61,16 @@ function storyFile(name, status) {
   return `# Story ${name.slice(6, 11)} — ${name.slice(12).replace(/-/g, ' ')}\n\n## Acceptance Criteria\n\n- [x] it works\n\n## Status: ${status}\n`;
 }
 
+// A green verify run on record for a story, older than any a test writes.
+function greenRun(dir, story) {
+  const name = story.split('/').pop();
+  write(dir, `.coding-flow/runs/proof-${name}-verify.json`, `${JSON.stringify({ ok: true, story, generatedAt: '2026-10-01T00:00:00.000Z', commandSource: 'config', results: [] })}\n`);
+}
+
 // A repository on `main`, committed and clean: one epic whose stories carry the
-// given written statuses. `.coding-flow/runs/` is ignored, as in a real install.
+// given written statuses, each `done` one backed by a green run (a `done` the
+// proof contradicts is refused). `.coding-flow/runs/` is ignored, as in a real
+// install.
 function repo(t, statuses, { tree = null, command = null } = {}) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-archive-stories-')));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -82,6 +90,7 @@ function repo(t, statuses, { tree = null, command = null } = {}) {
   });
   write(dir, 'README.md', '# Project\n');
   commit(dir, 'init');
+  names.forEach((name, i) => statuses[i] === 'done' && greenRun(dir, `${EPIC}/${name}`));
   return { base, dir };
 }
 
@@ -148,7 +157,8 @@ test('two finished, merged stories are staged for deletion; the planned one is u
   const record = index(dir);
   for (const name of [S1, S2]) {
     assert.ok(record.includes(`<a id="${name}"></a>`), `${name} has an anchor the epic line links to`);
-    assert.ok(record.includes(`git checkout ${sha} -- ${EPIC}/${name}`), `${name} has its restore command`);
+    assert.ok(record.includes(`ai-flow archive restore ${EPIC}/${name}`), `${name} has its restore command`);
+    assert.ok(record.includes(`git checkout ${sha} -- ${EPIC}/${name}`), `${name} has its files-only recovery`);
     assert.match(record, new RegExp(`coding-flow:archived-story ${EPIC}/${name} ${sha} done `), `${name}'s proof state as it stood`);
   }
   assert.doesNotMatch(record, new RegExp(`archived-story [^\\n]*${S3}`), 'the planned story is not recorded');
@@ -366,6 +376,7 @@ test('archive --stories with no epic does every live epic', (t) => {
   write(dir, 'epics/epic-09-other/index.md', '# Epic 09 — Other\n\n## Stories\n\n1. [story-09-01-x](story-09-01-x/story.md) — x\n');
   write(dir, 'epics/epic-09-other/story-09-01-x/story.md', storyFile('story-09-01-x', 'done'));
   commit(dir, 'epic 09');
+  greenRun(dir, 'epics/epic-09-other/story-09-01-x');
 
   const res = run(dir, ['archive', '--stories', '--json']);
 
@@ -374,19 +385,114 @@ test('archive --stories with no epic does every live epic', (t) => {
   assert.ok(fs.existsSync(path.join(dir, EPIC, S2)));
 });
 
-test("an archived story's old red evidence does not fail audit --check", (t) => {
-  const { dir } = repo(t, ['done', 'planned']);
+test('a done story its proof contradicts is refused with the reason; its red still fails audit --check', (t) => {
+  // 08-01: done, last verify red. 08-02: done, no verify ever captured. 08-03: done, green.
+  const { dir } = repo(t, ['done', 'done', 'done']);
   const runs = path.join(dir, '.coding-flow', 'runs');
-  const evidence = (story, ok, name) => write(dir, `.coding-flow/runs/${name}-verify.json`, `${JSON.stringify({ ok, story, generatedAt: `2026-11-01T00:00:0${name.slice(-1)}.000Z`, commandSource: 'config', results: [] })}\n`);
-  evidence(`${EPIC}/${S1}`, false, 'run-1');
-  evidence(`${EPIC}/${S2}`, true, 'run-2');
+  for (const file of fs.readdirSync(runs)) if (file.includes(S2)) fs.unlinkSync(path.join(runs, file));
+  write(dir, '.coding-flow/runs/run-1-verify.json', `${JSON.stringify({ ok: false, story: `${EPIC}/${S1}`, generatedAt: '2026-11-01T00:00:01.000Z', commandSource: 'config', results: [] })}\n`);
   assert.notEqual(run(dir, ['audit', '--check']).code, 0, 'the red run fails the gate while the story is on disk');
 
+  const res = run(dir, ['archive', '--stories', EPIC]);
+
+  assert.equal(res.code, 0, res.output);
+  assert.match(res.output, new RegExp(`${S1}[^\\n]*contradicted \\(written; last verify failed\\)`), 'the red story is refused, with the reason');
+  assert.match(res.output, new RegExp(`${S2}[^\\n]*contradicted \\(written; no verify captured\\)`), 'the unverified story is refused, with the reason');
+  assert.ok(fs.existsSync(path.join(dir, EPIC, S1, 'story.md')), 'the red story stays');
+  assert.ok(fs.existsSync(path.join(dir, EPIC, S2, 'story.md')), 'the unverified story stays');
+  assert.equal(fs.existsSync(path.join(dir, EPIC, S3)), false, 'the green one proceeds');
+  commit(dir, 'archive 08-03');
+
+  const audit = run(dir, ['audit', '--check']);
+  assert.notEqual(audit.code, 0, 'the red still counts');
+  assert.match(audit.output, new RegExp(S1), 'and audit still names it');
+  assert.ok(fs.existsSync(runs), 'the evidence itself is kept');
+});
+
+test('a story with uncommitted, untracked or ignored files is refused by name; the others proceed', (t) => {
+  const { dir } = repo(t, ['done', 'done', 'done']);
+  write(dir, `${EPIC}/${S2}/spec.md`, '# Spec\n\nAs committed.\n');
+  commit(dir, 'spec for 08-02');
+  write(dir, `${EPIC}/${S1}/draft.md`, 'untracked work\n');
+  write(dir, `${EPIC}/${S2}/spec.md`, '# Spec\n\nEdited, not committed.\n');
+
+  const res = run(dir, ['archive', '--stories', EPIC]);
+
+  assert.equal(res.code, 0, res.output);
+  assert.match(res.output, new RegExp(`${S1}[^\\n]*uncommitted, untracked or ignored files: ${EPIC}/${S1}/draft\\.md`), 'the untracked file is named');
+  assert.match(res.output, new RegExp(`${S2}[^\\n]*uncommitted, untracked or ignored files: ${EPIC}/${S2}/spec\\.md`), 'the edited spec is named');
+  assert.equal(fs.readFileSync(path.join(dir, EPIC, S1, 'draft.md'), 'utf8'), 'untracked work\n', 'the untracked file is kept');
+  assert.match(fs.readFileSync(path.join(dir, EPIC, S2, 'spec.md'), 'utf8'), /Edited, not committed/, 'the edit is kept');
+  assert.equal(fs.existsSync(path.join(dir, EPIC, S3)), false, 'the clean one proceeds');
+});
+
+test('a multi-line entry gets its archived mark after its last line, not inside its parenthetical', (t) => {
+  const { dir } = repo(t, ['done', 'planned']);
+  const file = path.join(dir, EPIC, 'index.md');
+  const wrapped = fs.readFileSync(file, 'utf8').replace(`1. [${S1}](${S1}/story.md) — outcome 1 *(LIGHT)*`, `1. [${S1}](${S1}/story.md) *(STANDARD — split\n   from 08-00 at its review cap; it writes\n   the floor)*`);
+  fs.writeFileSync(file, wrapped);
+  commit(dir, 'wrapped entry');
+  greenRun(dir, `${EPIC}/${S1}`);
+
+  assert.equal(run(dir, ['archive', '--stories', EPIC]).code, 0);
+
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(text.includes(`1. [${S1}](../INDEX.md#${S1}) *(STANDARD — split\n   from 08-00 at its review cap; it writes\n   the floor)* *(archived)*`), text);
+  assert.equal(text.split('*(archived)*').length - 1, 1, 'marked once');
+  const warnings = doctorWarnings(dir).filter((w) => w.code === 'story_entry_not_linked');
+  assert.deepEqual(warnings, [], 'doctor reads the wrapped archived entry as linked');
+});
+
+test('archive restore brings a story back whole: files, epic line and INDEX.md as before, status and doctor clean', (t) => {
+  const { dir } = repo(t, ['done', 'planned'], { tree: 's1 ── s2' });
+  const file = path.join(dir, EPIC, 'index.md');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(`1. [${S1}](${S1}/story.md) — outcome 1 *(LIGHT)*`, `1. [${S1}](${S1}/story.md) — outcome 1 *(STANDARD —\n   wrapped)*`));
+  assert.equal(run(dir, ['archive', '--refresh']).code, 0);
+  commit(dir, 'index');
+  greenRun(dir, `${EPIC}/${S1}`);
+  const paths = [`${EPIC}/${S1}`, `${EPIC}/index.md`, 'epics/INDEX.md'];
+  const statusBefore = JSON.parse(run(dir, ['status', '--json']).stdout).epics.find((e) => e.name === 'epic-08-evidence-levels');
+
+  assert.equal(run(dir, ['archive', '--stories', EPIC]).code, 0);
+  assert.notEqual(git(dir, ['diff', 'HEAD', '--', ...paths]), '', 'the archive changed them');
+
+  const before = snapshot(dir);
+  const dry = run(dir, ['archive', 'restore', `epic-08-evidence-levels/01`, '--dry-run']);
+  assert.equal(dry.code, 0, dry.output);
+  assert.match(dry.output, /Dry run/);
+  assert.match(dry.output, new RegExp(`${EPIC}/${S1}/story\\.md`), 'the dry run lists the files');
+  assert.deepEqual(snapshot(dir), before, '--dry-run writes and stages nothing');
+
+  const res = run(dir, ['archive', 'restore', `epic-08-evidence-levels/01`]);
+
+  assert.equal(res.code, 0, res.output);
+  assert.equal(git(dir, ['diff', 'HEAD', '--', ...paths]), '', 'working tree: byte-identical to before the archive');
+  assert.equal(git(dir, ['diff', '--cached', 'HEAD', '--', ...paths]), '', 'index: the deletion is unstaged too');
+  assert.equal(git(dir, ['status', '--porcelain']), '', 'nothing else changed');
+
+  const statusAfter = JSON.parse(run(dir, ['status', '--json']).stdout).epics.find((e) => e.name === 'epic-08-evidence-levels');
+  assert.deepEqual(statusAfter.archivedStories || [], [], 'status sees no archived story');
+  assert.deepEqual(statusAfter.stories.map((s) => s.name), statusBefore.stories.map((s) => s.name), 'the story is live again');
+  for (const code of ['story_entry_not_linked', 'duplicate_story_number', 'epic_index_stale']) {
+    assert.ok(!doctorWarnings(dir).some((w) => w.code === code), code);
+  }
+  const again = run(dir, ['archive', '--stories', EPIC, '--dry-run', '--json']);
+  assert.deepEqual(JSON.parse(again.stdout).archived.map((s) => s.rel), [`${EPIC}/${S1}`], 'archive --stories takes it again');
+
+  const twice = run(dir, ['archive', 'restore', `epic-08-evidence-levels/01`]);
+  assert.notEqual(twice.code, 0, 'a story that is no longer archived is refused');
+});
+
+test('archive restore never overwrites a story directory already on disk', (t) => {
+  const { dir } = repo(t, ['done', 'planned']);
   assert.equal(run(dir, ['archive', '--stories', EPIC]).code, 0);
   commit(dir, 'archive 08-01');
+  write(dir, `${EPIC}/${S1}/story.md`, 'someone else wrote this\n');
 
-  const res = run(dir, ['audit', '--check']);
-  assert.equal(res.code, 0, res.output);
-  assert.doesNotMatch(res.output, new RegExp(S1));
-  assert.ok(fs.existsSync(runs), 'the evidence itself is kept');
+  const res = run(dir, ['archive', 'restore', '08-01']);
+
+  assert.notEqual(res.code, 0, res.output);
+  assert.match(res.output, /already on disk/);
+  assert.equal(fs.readFileSync(path.join(dir, EPIC, S1, 'story.md'), 'utf8'), 'someone else wrote this\n');
+  assert.match(index(dir), new RegExp(`archived-story ${EPIC}/${S1} `), 'the record stays');
 });

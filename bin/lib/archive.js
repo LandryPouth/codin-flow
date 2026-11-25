@@ -40,7 +40,7 @@ const {
   withoutStoryGroup,
 } = require("./epic-index");
 const { parseStoryEntries } = require("./backbone");
-const { archivedLine } = require("./story-links");
+const { markArchived } = require("./story-links");
 const { epicNumbers } = require("./epic-numbers");
 const { FINISHED_STATUSES } = require("./story");
 
@@ -624,11 +624,19 @@ function epicsSnapshot() {
 
 const under = (rel) => (file) => file === rel || file.startsWith(`${rel}/`);
 
+// A written `done` the proof contradicts: once archived, its red run or its
+// missing one would stop counting (`audit --check`, autoland's chain), so it
+// stays until a green verify backs it. A stale proof is still a finished story.
+const CONTRADICTED = /last verify failed|no verify captured/;
+
 // The epic gate, per story, read from the snapshot: the same reasons as
 // `refusals` and `mergeCheck`, named without the story's path.
 function storyGate(story, epicIndexDirty, snap) {
   const rel = story.path.replace(/\/+$/, "");
   const reasons = [];
+  if (story.contradicted && CONTRADICTED.test(story.contradicted)) {
+    reasons.push(`its status is contradicted (${story.contradicted}): run a green verify first`);
+  }
   if (story.worktree) reasons.push(`has a linked worktree at ${story.worktree} (land or remove it first)`);
   const dirty = snap.dirty.filter(under(rel));
   if (dirty.length > 0) reasons.push(`has uncommitted, untracked or ignored files: ${dirty.join(", ")}`);
@@ -693,7 +701,7 @@ function rewrittenEpicIndex(epicName, dirs) {
   let changed = false;
   for (const entry of parseStoryEntries(text)) {
     if (!dirs.has(entry.dir)) continue;
-    lines[entry.line] = archivedLine(lines[entry.line], entry);
+    markArchived(lines, entry);
     changed = true;
   }
   return changed ? lines.join(eol) : null;
@@ -914,7 +922,7 @@ function archiveShow({ target, json = false } = {}) {
     return;
   }
   log(`${record.rel} — archived (${record.status}), shown from ${record.sha.slice(0, 7)}; nothing restored.`);
-  log(`Restore: git checkout ${record.sha} -- ${record.rel}`);
+  log(`Restore: ai-flow archive restore ${record.rel}`);
   for (const file of contents) {
     log("");
     log(`==> ${file.path} <==`);
@@ -932,6 +940,11 @@ function archiveCommand({ commandArgs, flags }) {
     archiveShow({ target: positional[1], json: flags.has("--json") });
     return;
   }
+  if (positional[0] === "restore") {
+    // Required here: archive-restore reads the records through this module.
+    require("./archive-restore").archiveRestore({ target: positional[1], dryRun: flags.has("--dry-run"), json: flags.has("--json") });
+    return;
+  }
   if (flags.has("--stories")) {
     archiveStories({ target: positional[0] || null, dryRun: flags.has("--dry-run"), json: flags.has("--json") });
     return;
@@ -941,6 +954,7 @@ function archiveCommand({ commandArgs, flags }) {
     log("Usage: ai-flow archive <epic-dir | NN> [--dry-run] [--json]");
     log("       ai-flow archive --stories [<epic-dir | NN>] [--dry-run] [--json]");
     log("       ai-flow archive show <epic>/<NN> | <NN-MM> | <story-dir> [--json]");
+    log("       ai-flow archive restore <epic>/<NN> | <NN-MM> | <story-dir> [--dry-run] [--json]");
     log("       ai-flow archive --refresh [--dry-run] [--json]");
     process.exitCode = 1;
     return;
@@ -948,4 +962,4 @@ function archiveCommand({ commandArgs, flags }) {
   archive({ target, dryRun: flags.has("--dry-run"), json: flags.has("--json") });
 }
 
-module.exports = { archive, archiveStories, archiveShow, archiveCommand, resolveEpic, refreshIndex, indexFreshness };
+module.exports = { archive, archiveStories, archiveShow, archiveCommand, resolveEpic, refreshIndex, indexFreshness, matchArchivedStory, liveEpics, git };

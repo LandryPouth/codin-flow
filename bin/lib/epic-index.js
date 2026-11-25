@@ -145,7 +145,7 @@ function storyRecord({ rel, number, title, status, contradicted }, { sha, date }
   return [
     `<!-- coding-flow:archived-story ${rel} ${sha} ${status} -->`,
     `- <a id="${dir}"></a>**${number}** · ${inert(title)} · ${status}${contradicted ? ` (${inert(contradicted)})` : ""} · ` +
-      `archived ${date} at \`${sha.slice(0, 7)}\` · recover: \`git checkout ${sha} -- ${rel}\``,
+      `archived ${date} at \`${sha.slice(0, 7)}\` · restore: \`ai-flow archive restore ${rel}\` (files only: \`git checkout ${sha} -- ${rel}\`)`,
   ].join("\n");
 }
 
@@ -198,6 +198,34 @@ function withoutStoryGroup(original, epicName) {
   const before = text.slice(0, bounds.start).replace(/\n+$/, "\n");
   const after = text.slice(bounds.end);
   return { text: inLineEndingsOf(original, after ? `${before}\n${after}` : before), records };
+}
+
+// The file content without one story's record (`ai-flow archive restore`),
+// or null when its epic's group does not hold it (never recorded, or absorbed
+// by the epic's own archive entry). A group left empty goes, then an archived
+// section left empty that this group had opened: the file reads as it did
+// before the story was archived. Pure.
+function withoutStoryRecord(original, rel) {
+  if (original === null) return null;
+  const epicName = rel.split("/").slice(-2)[0];
+  const text = lf(original);
+  const bounds = storyGroupBounds(text, epicName);
+  const marker = `<!-- coding-flow:archived-story ${rel} `;
+  const at = bounds ? text.lastIndexOf(marker, bounds.end - 1) : -1;
+  if (!bounds || at < bounds.start) return null;
+  const markerEnd = text.indexOf("\n", at);
+  const humanEnd = markerEnd < 0 ? -1 : text.indexOf("\n", markerEnd + 1);
+  let next = text.slice(0, at) + (humanEnd < 0 ? "" : text.slice(humanEnd + 1));
+  const group = storyGroupBounds(next, epicName);
+  if (!/<!-- coding-flow:archived-story /.test(next.slice(group.start, group.end))) {
+    next = lf(withoutStoryGroup(next, epicName).text);
+  }
+  const section = next.indexOf(SECTION_MARKER);
+  const emptySection = `\n${SECTION_HEADER}`;
+  if (section >= 0 && !/<!-- coding-flow:archived(?:-stories)? /.test(next.slice(section)) && next.endsWith(emptySection)) {
+    next = next.slice(0, -emptySection.length);
+  }
+  return inLineEndingsOf(original, next);
 }
 
 // The live section (story 17-02): every epic on disk and every story's written
@@ -293,6 +321,7 @@ module.exports = {
   storyRecord,
   withArchivedStories,
   withoutStoryGroup,
+  withoutStoryRecord,
   renderLiveSection,
   liveSectionOf,
   liveSectionBroken,

@@ -28,6 +28,7 @@ const USAGE = `  ai-flow init [--target claude|codex|gemini|opencode|antigravity
   ai-flow archive <epic-dir | NN> [--dry-run] [--json]   (a finished, merged epic leaves the checkout)
   ai-flow archive --stories [<epic-dir | NN>] [--dry-run] [--json]   (finished, merged stories leave the checkout; the epic stays)
   ai-flow archive show <epic>/<NN> | <NN-MM> | <story-dir> [--json]   (print an archived story from its commit, without restoring it)
+  ai-flow archive restore <epic>/<NN> | <NN-MM> | <story-dir> [--dry-run] [--json]   (bring an archived story back: files, epic line, INDEX.md record)
   ai-flow archive --refresh [--dry-run] [--json]   (rewrite epics/INDEX.md's live section: every epic, every story's written status)
   ai-flow report [--raw] [--json] [--out file]
   ai-flow rules [<key>] [--json]   (every rule's value in this project and where it comes from)
