@@ -23,42 +23,27 @@ function git(root, args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 }
 
-function notProved(reason) {
-  console.log(`pre-push: not proved yet (${reason})`);
-  process.exit(1);
-}
-
-function main() {
-  let root;
-  try {
-    root = git(process.cwd(), ["rev-parse", "--show-toplevel"]);
-  } catch {
-    notProved("not a git checkout");
-  }
-
+// The verdict on `root` for the pre-push lines in `input`: `{ proved, reason }`,
+// where `reason` is what the hook prints after "already proved — " or "not
+// proved yet (…)". Exported for the tests; `main` is the hook's entry point.
+function judgeTree(root, input) {
   const head = git(root, ["rev-parse", "HEAD"]);
-  let input = "";
-  try {
-    input = fs.readFileSync(0, "utf8");
-  } catch {
-    // No stdin: judge HEAD alone.
-  }
   const pushed = input
     .split(/\r?\n/)
     .map((line) => line.trim().split(/\s+/)[1])
     .filter((sha) => sha && !ZERO.test(sha));
 
   if (pushed.some((sha) => sha !== head)) {
-    notProved("a pushed commit is not HEAD");
+    return { proved: false, reason: "a pushed commit is not HEAD" };
   }
   if (git(root, ["status", "--porcelain"]) !== "") {
-    notProved("the working tree has changes HEAD does not");
+    return { proved: false, reason: "the working tree has changes HEAD does not" };
   }
 
   const tree = currentTreeToken(root);
   const policy = policyFingerprint(root);
   if (!tree) {
-    notProved("no tree token");
+    return { proved: false, reason: "no tree token" };
   }
 
   // The LAST verify of this tree under this policy decides, green or red: a red
@@ -70,14 +55,37 @@ function main() {
     .pop();
 
   if (!proof) {
-    notProved(`no verify of tree ${tree.slice(0, 12)} under this policy`);
+    return { proved: false, reason: `no verify of tree ${tree.slice(0, 12)} under this policy` };
   }
   if (proof.ok !== true) {
-    notProved(`the last verify of tree ${tree.slice(0, 12)} is red: ${proof.file || proof.id}`);
+    return { proved: false, reason: `the last verify of tree ${tree.slice(0, 12)} is red: ${proof.file || proof.id}` };
   }
-
-  console.log(`pre-push: already proved — tree ${tree.slice(0, 12)} by ${proof.file || proof.id}`);
-  process.exit(0);
+  return { proved: true, reason: `tree ${tree.slice(0, 12)} by ${proof.file || proof.id}` };
 }
 
-main();
+function main() {
+  let root;
+  try {
+    root = git(process.cwd(), ["rev-parse", "--show-toplevel"]);
+  } catch {
+    console.log("pre-push: not proved yet (not a git checkout)");
+    process.exit(1);
+  }
+
+  let input = "";
+  try {
+    input = fs.readFileSync(0, "utf8");
+  } catch {
+    // No stdin: judge HEAD alone.
+  }
+
+  const { proved, reason } = judgeTree(root, input);
+  console.log(proved ? `pre-push: already proved — ${reason}` : `pre-push: not proved yet (${reason})`);
+  process.exit(proved ? 0 : 1);
+}
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = { judgeTree };

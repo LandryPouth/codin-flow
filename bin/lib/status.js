@@ -203,6 +203,18 @@ function landedFields(record) {
   return { at: record.generatedAt || null, evidence: provedBy.evidence || null, reused: provedBy.reused === true };
 }
 
+// Story 19-11: what proved each landed story's tree, from land's records in this
+// checkout — only for a story no worktree holds any more.
+function withLanded(epics) {
+  const landByStory = latestLandByStoryDir(cwd);
+  return epics.map((epic) => ({
+    ...epic,
+    stories: epic.stories.map((story) =>
+      !story.worktree && landByStory.has(story.path) ? { ...story, landed: landedFields(landByStory.get(story.path)) } : story,
+    ),
+  }));
+}
+
 const PLANS_DIR = "docs/plans";
 
 // A design doc under docs/plans/ that no epic's index.md references yet — a
@@ -260,10 +272,8 @@ function buildStatusModel(config) {
   // One scan of the run files per worktree root, not one per story.
   const scopeByRoot = new Map();
   const verifyByRoot = new Map();
-  // Story 19-11: what proved each landed story's tree, from land's records here.
-  const landByStory = latestLandByStoryDir(cwd);
 
-  const epics = storage.listEpics().map((epic) => ({
+  const epics = withLanded(storage.listEpics().map((epic) => ({
     ...epic,
     stories: epic.stories.map((listed) => {
       const wtEntry = wt.byBranch.get(listed.name) || null;
@@ -332,10 +342,9 @@ function buildStatusModel(config) {
         ...(review !== "none" && reviewEntry ? reviewFields(reviewEntry) : {}),
         ...(scope ? { scope, coverage: proof.tier } : {}),
         ...(claimsDone ? { reviewRequired } : {}),
-        ...(!wtEntry && landByStory.has(story.path) ? { landed: landedFields(landByStory.get(story.path)) } : {}),
       };
     }),
-  }));
+  })));
 
   const looseWorktrees = looseWorktreeList(wt.entries, mappedBranches);
 

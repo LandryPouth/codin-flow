@@ -1076,19 +1076,7 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
         // test exemption a landed story already earned. Judging the merged result on
         // whether its commands pass, not on a heuristic scoped to the wrong diff, is
         // what this re-verify is for; coverage stays a per-story concern.
-        //
-        // Story 19-11: on a fast-forward the landed tree is the tree the story's
-        // verify proved — skipped then, only on an exact match (see
-        // `reusableStoryProof`); `--reverify` always runs it.
-        const reused = !reverify && ffOnly.code === 0 ? reusableStoryProof(root, match.path, verifyEntry, found.story.path) : null;
-        if (reused) {
-          log(`re-verify skipped: tree ${reused.tree.slice(0, 12)} was proved by ${reused.file}`);
-          recordLand(root, found, branch, { reused, storyEntry: verifyEntry });
-          landCleanup(root, match, branch, found);
-          announceLanded(root, branch, found);
-          return;
-        }
-
+        if (!reverify && ffOnly.code === 0 && landOnStoryProof(root, match, branch, found, verifyEntry)) return;
         const evidence = verifyStoryOnce({ story: null, skipCoverage: true, unattended: true, runFix: false });
         const evidencePath = writeVerifyEvidence(evidence);
         printVerify(evidence, evidencePath);
@@ -1109,15 +1097,33 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
           );
         }
 
-        recordLand(root, found, branch, { evidencePath, storyEntry: verifyEntry });
-        landCleanup(root, match, branch, found);
-        announceLanded(root, branch, found);
+        finishLand(root, match, branch, found, { evidencePath, storyEntry: verifyEntry });
       },
       { waitTimeoutMs, staleMs },
     );
   } catch (err) {
     fail(err.message);
   }
+}
+
+// Story 19-11: on a fast-forward the landed tree is the tree the story's verify
+// proved — the re-verify is skipped then, only on an exact match (see
+// `reusableStoryProof`); `--reverify` always runs it. True when the land is done.
+function landOnStoryProof(root, match, branch, found, verifyEntry) {
+  const reused = reusableStoryProof(root, match.path, verifyEntry, found.story.path);
+  if (!reused) {
+    return false;
+  }
+  log(`re-verify skipped: tree ${reused.tree.slice(0, 12)} was proved by ${reused.file}`);
+  finishLand(root, match, branch, found, { reused, storyEntry: verifyEntry });
+  return true;
+}
+
+// The landed merge stays: say what proved it, clean the story worktree up, say so.
+function finishLand(root, match, branch, found, proof) {
+  recordLand(root, found, branch, proof);
+  landCleanup(root, match, branch, found);
+  announceLanded(root, branch, found);
 }
 
 // Story 19-11: the story's proof, when it proves the tree this checkout now
@@ -1302,4 +1308,6 @@ module.exports = {
   requireRepo,
   resolveStory,
   landLockTimeouts,
+  reusableStoryProof,
+  recordLand,
 };
