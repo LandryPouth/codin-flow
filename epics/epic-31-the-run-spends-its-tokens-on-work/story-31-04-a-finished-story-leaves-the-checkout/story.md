@@ -158,3 +158,10 @@ Held: real runs (coding-flow clone 13 stories; bethl clone 195, ~57 s); index re
 - [x] P2 most real `done` stories are refused "no verify captured" because their evidence stays in worktrees (coding-flow clone: 12 refused, 3 archived) — state it in the docs and make the refusal name the next step (verify the story on this checkout).
 
 Held: refusals with reasons (red, no verify; bethl 35-01, 40-05); stale proofs archive as allowed; `--dry-run` writes nothing; unedited round trips byte-identical (17-xx, 26-08, bethl epic 28); status/doctor/next clean after; restore twice/unknown/dir present refused, nothing lost; multi-line mark after the entry and removed exactly; 6/6 new tests fail under mutation.
+
+### Round 3 — PASS (a newcomer archiving their project, end to end) — lands
+
+- [ ] P2 after a real archive, the closing line names `archive show` but not `archive restore` (nor `git restore --staged` before committing) — follow-up: name `ai-flow archive restore <story>` there.
+- [ ] P2 a fresh clone has no `.coding-flow/runs`: every finished story is refused, each with its own next step; "Nothing to archive" could say why in one line — follow-up, optional.
+
+Held: coding-flow clone 3 archived / 12 refused with reasons and next steps; bethl clone 192 / 3 (contradicted); index lines rewritten with link and mark; status/next/doctor/docs check/audit consistent; restore byte-identical when unchanged, user notes (committed or unstaged) kept; an unstaged INDEX.md edit refuses the archive; round-2 tests fail under mutation; README, CHANGELOG, design-decisions and `--help` match the code.
