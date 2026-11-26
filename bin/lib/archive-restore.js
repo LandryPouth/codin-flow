@@ -3,7 +3,8 @@
 // `ai-flow archive restore <epic>/<NN> | <NN-MM> | <story-dir>` (story 31-04):
 // the way back from `archive --stories`, whole. The story's files come back from
 // the commit its record names, its `## Stories` entry in the epic's `index.md`
-// reads as it did on that commit, and its record leaves `epics/INDEX.md` — so
+// links to the story again (its text kept, the archived mark dropped), and its
+// record leaves `epics/INDEX.md` — so
 // `status`, `doctor` and a later `archive --stories` see a live story again, not
 // a half-restored one. Like the archive, it stages and never commits; nothing on
 // disk is overwritten (a story directory already there is refused).
@@ -15,7 +16,7 @@ const { cwd } = require("./context");
 const { log, toPortable } = require("./util");
 const { INDEX_FILE, indexPath, indexKind, readIndex, withoutStoryRecord, liveSectionOf, withLiveSection, renderLiveSection } = require("./epic-index");
 const { parseStoryEntries } = require("./backbone");
-const { entryEnd, ARCHIVED_MARK } = require("./story-links");
+const { entryEnd, markArchived, ARCHIVED_MARK } = require("./story-links");
 const { matchArchivedStory, liveEpics, git } = require("./archive");
 
 // The lines of the entry naming `dir` in an index.md text, or null.
@@ -25,18 +26,29 @@ function entryLines(text, dir) {
   return entry ? { lines, entry, last: entryEnd(lines, entry) } : null;
 }
 
-// The entry as it was before the archive: taken from the index.md of the
-// commit the record names; when that commit has no line for it, the archived
-// line with its link pointed back at the story's file and its mark dropped.
+// The entry as it was before the archive. When the current entry is exactly
+// what the archive made of the line on the recorded commit, that line comes
+// back byte for byte. Otherwise the current entry is the truth (a note added
+// on develop, or after the archive, is the user's text): it is kept, with only
+// its link pointed back at the story and the `*(archived)*` mark dropped.
 function originalEntry(record, files, current) {
+  const now = current.lines.slice(current.entry.line, current.last + 1);
   const atCommit = git(["show", `${record.sha}:epics/${record.epic}/index.md`], { allowFail: true });
   const found = atCommit === null ? null : entryLines(atCommit, record.dir);
-  if (found) return found.lines.slice(found.entry.line, found.last + 1);
+  if (found) {
+    const original = found.lines.slice(found.entry.line, found.last + 1);
+    const archived = markArchived(found.lines.slice(), found.entry).slice(found.entry.line, found.last + 1);
+    if (archived.join("\n") === now.join("\n")) return original;
+  }
   const target = ["spec.md", "story.md"].map((name) => `${record.rel}/${name}`).find((file) => files.includes(file));
-  const link = target ? `${record.dir}/${path.basename(target)}` : `${record.dir}/`;
-  return current.lines
-    .slice(current.entry.line, current.last + 1)
-    .map((line) => line.replace(`(../INDEX.md#${record.dir})`, `(${link})`).replace(ARCHIVED_MARK, ""));
+  const link = found && found.entry.link ? found.entry.link.target : target ? `${record.dir}/${path.basename(target)}` : `${record.dir}/`;
+  let marked = false;
+  return now.map((line) => {
+    const back = line.replace(`(../INDEX.md#${record.dir})`, `(${link})`);
+    if (marked || !back.includes(ARCHIVED_MARK)) return back;
+    marked = true;
+    return back.replace(ARCHIVED_MARK, "");
+  });
 }
 
 // The epic's index.md with the story's entry restored, or null when it has no
@@ -119,8 +131,7 @@ function report(state, { json, dryRun }) {
   const what = `${state.story} (${state.files.length} file(s)) from ${state.commit.slice(0, 7)}`;
   log(dryRun ? `Dry run — nothing was written or staged. restore would bring back ${what}:` : `Restored ${what}:`);
   for (const file of state.files) log(`  - ${file}`);
-  const verb = dryRun ? "would read" : "reads";
-  if (state.epicIndex) log(`  ${state.epicIndex}: its entry ${verb} as on ${state.commit.slice(0, 7)}.`);
+  if (state.epicIndex) log(`  ${state.epicIndex}: its entry ${dryRun ? "would link" : "links"} to the story again, the archived mark dropped (its text is kept).`);
   log(`  ${toPortable(INDEX_FILE)}: its record ${dryRun ? "would be" : "is"} removed.`);
   if (!dryRun) log("  Nothing is committed: review `git status`, then commit.");
 }

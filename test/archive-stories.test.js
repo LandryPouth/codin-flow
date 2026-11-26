@@ -483,6 +483,54 @@ test('archive restore brings a story back whole: files, epic line and INDEX.md a
   assert.notEqual(twice.code, 0, 'a story that is no longer archived is refused');
 });
 
+test('archive restore keeps a note the branch has on the line that the recorded commit lacks', (t) => {
+  const { dir } = repo(t, ['done', 'planned']);
+  git(dir, ['checkout', '-q', '-b', 'develop']);
+  const file = path.join(dir, EPIC, 'index.md');
+  const noted = `1. [${S1}](${S1}/story.md) — outcome 1 *(LIGHT)* — develop note: the floor is 80%`;
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(`1. [${S1}](${S1}/story.md) — outcome 1 *(LIGHT)*`, noted));
+  commit(dir, 'develop-only note');
+  greenRun(dir, `${EPIC}/${S1}`);
+  assert.equal(run(dir, ['archive', '--stories', EPIC]).code, 0);
+  commit(dir, 'archive 08-01');
+  assert.ok(fs.readFileSync(file, 'utf8').includes('develop note: the floor is 80% *(archived)*'));
+
+  const res = run(dir, ['archive', 'restore', '08-01']);
+
+  assert.equal(res.code, 0, res.output);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(text.split('\n').includes(noted), text);
+  assert.doesNotMatch(text, /\*\(archived\)\*/, 'the mark is dropped');
+});
+
+test('archive restore keeps an archived line edited after the archive, only its link and mark change', (t) => {
+  const { dir } = repo(t, ['done', 'planned']);
+  assert.equal(run(dir, ['archive', '--stories', EPIC]).code, 0);
+  commit(dir, 'archive 08-01');
+  const file = path.join(dir, EPIC, 'index.md');
+  const archived = `1. [${S1}](../INDEX.md#${S1}) — outcome 1 *(LIGHT)* *(archived)*`;
+  assert.ok(fs.readFileSync(file, 'utf8').includes(archived));
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(archived, `${archived} — superseded by 08-04, kept for its history`));
+  commit(dir, 'note on the archived line');
+
+  const res = run(dir, ['archive', 'restore', '08-01']);
+
+  assert.equal(res.code, 0, res.output);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(text.split('\n').includes(`1. [${S1}](${S1}/story.md) — outcome 1 *(LIGHT)* — superseded by 08-04, kept for its history`), text);
+  assert.ok(fs.existsSync(path.join(dir, EPIC, S1, 'story.md')), 'the files are back');
+});
+
+test('a story with no verify on this checkout is refused with the verify to run here', (t) => {
+  const { dir } = repo(t, ['done', 'planned']);
+  fs.rmSync(path.join(dir, '.coding-flow', 'runs'), { recursive: true, force: true });
+
+  const res = run(dir, ['archive', '--stories', EPIC]);
+
+  assert.match(res.output, new RegExp(`${S1}[^\\n]*run \`ai-flow verify --story ${EPIC}/${S1}\` on this checkout first`), res.output);
+  assert.ok(fs.existsSync(path.join(dir, EPIC, S1, 'story.md')), 'the story stays');
+});
+
 test('archive restore never overwrites a story directory already on disk', (t) => {
   const { dir } = repo(t, ['done', 'planned']);
   assert.equal(run(dir, ['archive', '--stories', EPIC]).code, 0);

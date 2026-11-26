@@ -635,7 +635,9 @@ function storyGate(story, epicIndexDirty, snap) {
   const rel = story.path.replace(/\/+$/, "");
   const reasons = [];
   if (story.contradicted && CONTRADICTED.test(story.contradicted)) {
-    reasons.push(`its status is contradicted (${story.contradicted}): run a green verify first`);
+    // Evidence lives where verify ran: a story verified in a worktree that was
+    // then removed has none on this checkout, so the next step names it here.
+    reasons.push(`its status is contradicted (${story.contradicted}): run \`ai-flow verify --story ${rel}\` on this checkout first (evidence captured in a worktree stays there)`);
   }
   if (story.worktree) reasons.push(`has a linked worktree at ${story.worktree} (land or remove it first)`);
   const dirty = snap.dirty.filter(under(rel));
