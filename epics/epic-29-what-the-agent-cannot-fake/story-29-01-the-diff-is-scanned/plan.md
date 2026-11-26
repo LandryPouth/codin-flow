@@ -102,3 +102,12 @@ npm run lint
 - [x] P2 this repo: 16 `broken_relative_path` warnings in `evals/benchmark/tasks/*/accept.spec.js` — add `scan.exclude` support and exclude them here (policy fingerprint changes: say so in `## Policy Change`). — fixed: `scan.exclude` already existed; this repo's config.json excludes `evals/benchmark/tasks/*/accept.spec.js` (`scan --diff HEAD~400..HEAD`: 16 → 0); `## Policy Change` in tasks.md says so.
 
 Held: scoped/subpath packages, `export *`/`export {}`, `require`, dynamic `import()`, `import type`, multi-line import, builtins with/without `node:`, pnpm workspace names, templates with `${}`; Policy Change justified; scan in try/catch never breaks verify (~21 s on 1,446 files); M1–M9 each fail a test.
+
+### Round 2 — PASS from the reviewer; one P2 raised to P1 by the orchestrator (STRICT: a verify must not pass on unscanned content)
+
+- [ ] P1 (raised) bin/lib/scan.js:148 — an untracked code file the scan cannot read is skipped silently ("no finding in 0 file(s)", exit 0, verify records a clean scan) — fix: a read error is `notExamined`, not `continue`; test with a chmod 000 untracked file (skip on Windows/root).
+- [ ] P2 `ONLY` misses `test.describe.parallel.only(`, `test.describe.serial.only(`, `` it.only.each`table` `` — accept a `(parallel|serial).` segment and a backtick after `.each`; tests.
+- [ ] P2 `PLACEHOLDER_CLASS` flags real HTTP 501 errors (`NotImplementedException("x")`, `HttpNotImplementedError()`) — name it in docs/rules-and-limits.md.
+- [ ] P2 `.coding-flow/config.json` exclude hides every rule in `accept.spec.js`, not only broken relative paths — say so in tasks.md `## Policy Change`.
+
+Held: a broken `scan` config → strict NOT PROVEN (`scan-not-examined` + `policy-changed`), standard exits 0 and says so; an unexamined proof is not replayed; `scan.exclude` `**`/`src/**` raise `policy-changed` (scan in the fingerprint); every claimed catch caught, near-misses not flagged; docs rows true; 8 mutations each fail one test.
