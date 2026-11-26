@@ -83,3 +83,7 @@
 npm test
 npm run lint
 ```
+
+## Verify gate (orchestrator, 2026-11-26)
+
+- [ ] verify NOT PROVEN on function size only (commands green): `bin/lib/next.js:164` `rankQueue` 89 lines > 80 (evidence .coding-flow/runs/2026-11-26T00-50-25-512Z-verify.json) — extract the ideas step out of `rankQueue`, behaviour unchanged; then one verify. Review round 1 follows.
