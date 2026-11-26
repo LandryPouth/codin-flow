@@ -4,7 +4,8 @@
     "positive": [
       { "prompt": "what should I do next", "top_k": 1 },
       { "prompt": "I don't know what to pick up, choose for me", "top_k": 2 },
-      { "prompt": "give me the one command worth running right now", "top_k": 2 }
+      { "prompt": "give me the one command worth running right now", "top_k": 2 },
+      { "prompt": "everything is done, what could we build next", "top_k": 2 }
     ],
     "negative": [
       { "prompt": "list all the epics and every story under them", "owner": "flow-status" },

@@ -906,6 +906,12 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
   } else {
     todoCommand({ json: flags.has("--json"), all: flags.has("--all") });
   }
+} else if (command === "ideas" || command === "idea") {
+  try {
+    require("./lib/ideas").ideasCli(cwd, command, commandArgs);
+  } catch (error) {
+    fail(error.message);
+  }
 } else if (command === "bootstrap") {
   if (!flags.has("--scan")) {
     fail("bootstrap currently requires --scan");

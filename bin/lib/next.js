@@ -18,6 +18,8 @@
 //   6. ready-to-ship — proven green, and its branch has commits or a dirty tree
 //                       ship would push.
 //   7. planned       — nothing started yet, no worktree.
+// With no command in any tier, an Ideas block (story 28-01) says what the
+// repository itself names as next: three sourced lines at most.
 // "in-progress" stories are not surfaced: they are not blocked on a command, they
 // are blocked on the work itself.
 
@@ -35,6 +37,7 @@ const { defaultOf } = require("./rules-registry");
 const { defaultBranch, currentBranch } = require("./policy");
 const { resolveDiffBase } = require("./diff-base");
 const { collectNeedsYou } = require("./todo");
+const { shownIdeas, printIdeasBlock } = require("./ideas");
 
 const TIER_LABELS = {
   1: "blocked",
@@ -156,7 +159,9 @@ function recoveryItems(model) {
   return items;
 }
 
-function buildQueue() {
+// The ranked items, and the epics they were read from (the Ideas block reuses
+// them rather than listing the stories a second time).
+function rankQueue() {
   const config = readConfig(cwd);
   const model = buildStatusModel(config);
   // Proof is read where the story's work is: a story with a linked worktree
@@ -243,7 +248,11 @@ function buildQueue() {
   }
 
   items.sort((a, b) => a.tier - b.tier);
-  return items;
+  return { items, epics: model.epics };
+}
+
+function buildQueue() {
+  return rankQueue().items;
 }
 
 function printItem(item, index) {
@@ -299,11 +308,13 @@ function printNeedsYouLines(entries) {
 }
 
 function next({ all = false, json = false } = {}) {
-  const items = buildQueue();
+  const { items, epics } = rankQueue();
   const needsYou = collectNeedsYou(cwd);
+  // story-28-01: ideas only when no tier has a command — they never outrank work.
+  const ideas = items.length === 0 ? shownIdeas(cwd, { epics }) : [];
 
   if (json) {
-    log(JSON.stringify({ items: all ? items : items.slice(0, 1), needsYou }, null, 2));
+    log(JSON.stringify({ items: all ? items : items.slice(0, 1), needsYou, ideas }, null, 2));
     return;
   }
 
@@ -314,6 +325,7 @@ function next({ all = false, json = false } = {}) {
       log("No command to run — but we need you:");
       printNeedsYouLines(needsYou);
     }
+    printIdeasBlock(ideas);
     return;
   }
 

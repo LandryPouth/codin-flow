@@ -23,7 +23,41 @@
 
 ## Decisions
 
-_(to fill during execution)_
+- **`next` never writes.** It shows the ledger's `proposed` ideas plus the
+  candidates the scan would add, computed in memory; only `ideas scan` and
+  `idea plan|park|kill` write `docs/ideas.md`. A `next` that dirtied the tree
+  would change what `ship` and the tiers read. `idea plan <id>` accepts an id
+  `next` showed that is not in the ledger yet (it is appended with its status).
+- **`planned`, not `planned → <epic>`.** When `idea plan` runs, the epic does
+  not exist yet (`/flow-plan` writes it). The parser reads any status text, so a
+  hand-written `planned → epics/…` is kept and read as `planned`.
+- **Ids are 6 hex characters of sha1(kind, file, item text)**, normalized
+  (lowercase, whitespace collapsed); the line number is in `source:` only, so an
+  edit above the item keeps the id. An assumption's file is its epic path (the
+  same line in a story and in `## Readiness` is one idea).
+- **A hand-kept ledger is first-class** (bethl's, written by the epic-run
+  workflow, has slug ids, `## sections` and extra fields such as `— plan: …`):
+  any `- [status] … — id: <id>` line is read and kept byte for byte; `idea
+  park|plan|kill` rewrites only the text inside its brackets. A candidate whose
+  normalized wording starts like an existing line (12 characters at least) is
+  not added (the hand line already names it). Its kinds rank with the scan kind
+  they mean (`criterion` → deferred, `out-of-scope` → later, `code`/`comment` →
+  marker); other kinds (`user`, `repo-observed`) rank last.
+- **Stale** applies only to lines the scan wrote (a scan kind and a 6-hex id)
+  whose id the scan no longer finds; a hand-written line is never stale.
+- **Sizes:** a roadmap line is `epic`, everything else `story` — no model to
+  judge better; 28-02's judge may.
+- **"Landed" epic** = at least one story and every story finished (done,
+  verified, stale) — what the storage reads, archived epics excluded (they left
+  the checkout). A bold line (`**Out of scope**`) counts as a heading: this
+  repository's and many epic templates write it that way.
+- **Markers:** `git grep -F` on tracked files, at most 50 lines; skipped:
+  `testGlobs`, Markdown (prose has its own readers), generated/vendored/
+  minified/lock files, and the workflow's own files (`epics/`, `.coding-flow/`
+  — the marker list itself lives in `config.json` and matched itself in the
+  first run — `.claude/`, `.opencode/`).
+- **Kill reason** is positional (`idea kill <id> "<reason>"`, as the spec
+  writes it), one line without brackets (it lives inside them).
 
 ## Test plan
 
@@ -33,7 +67,15 @@ _(to fill during execution)_
 
 ## Acceptance Traceability
 
-_(to fill)_
+- 1 → `test/ideas.test.js::the scan writes one proposed line per signal, each with its source and id`
+- 2 → `test/ideas.test.js::a second scan leaves the ledger byte for byte unchanged` (and `an id follows the source, not the line number or the ledger wording`)
+- 3 → `test/ideas.test.js::a killed idea is never re-added and never shown by next`
+- 4 → `test/ideas.test.js::a story with a command to run means no Ideas block`
+- 5 → `test/ideas.test.js::with nothing to run, next prints three ideas, roadmap first, and the plan command` (and `next orders ideas roadmap, then deferred, then assumption`)
+- 6 → `test/ideas.test.js::kill without a reason exits non-zero and changes nothing`
+- 7 → `test/ideas.test.js::a declared marker in code is an idea at its file:line; the same text in a test is not`
+- 8 → `test/ideas.test.js::next --json lists the ideas it shows with id, what, size and source`
+- Edge cases → `ideas lists every idea with its status, and a vanished source as stale`, `the scan creates docs/ when missing, and --dry-run writes nothing`, `a hand-written ledger is kept: …`, `later items of a landed epic are ideas; …`, `idea plan marks it planned and prints the /flow-plan prompt with its source`, `idea park parks it; an unknown id is refused`
 
 ## Commands
 

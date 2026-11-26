@@ -12,6 +12,8 @@ const USAGE = `  ai-flow init [--target claude|codex|gemini|opencode|antigravity
   ai-flow todo [--all] [--json]   (read-only: counts first, before-deploy items, the rest summarised)
   ai-flow todo done <id> [--dry-run]  (ticks that one checkbox, nothing else)
   ai-flow todo drop <id> --reason "why" [--dry-run]  (sets it aside: ticked, dated, the reason kept)
+  ai-flow ideas [scan] [--json] [--dry-run]  (what the repo names as next; scan appends it to docs/ideas.md)
+  ai-flow idea plan|park <id> [--dry-run]; ai-flow idea kill <id> "why" [--dry-run]  (changes one idea's status)
   ai-flow run [--story path | --epic name] [--driver none] [--dry-run] [--json]
   ai-flow verify --story path [--json] [--dry-run] [--claim refactor] [--test-exemption "reason"]
                [--policy-change "reason"] [--allow-plan-commands] [--clean-env] [--red-at-base]
@@ -82,6 +84,8 @@ const FLAGS = {
   uninstall: ["--global", "--dry-run", "--force", "--json", "--target", "--help", "-h"],
   // Read-only, but its one flag is easy to mistype into an empty-looking answer.
   todo: ["--json", "--all", "--dry-run", "--reason", "--help", "-h"],
+  ideas: ["--json", "--dry-run", "--help", "-h"],
+  idea: ["--dry-run", "--help", "-h"],
 };
 
 function unknownFlags(command, argv) {
