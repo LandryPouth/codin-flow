@@ -137,7 +137,7 @@ Lane B: 19-05 fixers before the checks → 26-02 `ai-flow todo` (reader half) �
 - [x] 34-01 the to-do list reads at a glance (maintainer, 2026-11-25: 50 items on bethl in one block) — NEXT free agent slot, ahead of 19-11 — PR #65, auto-merged 2026-11-25
 - [x] 34-02 `next` answers in seconds (bethl: >110 s) — in parallel with 34-01 (disjoint files) — PR #68, auto-merged 2026-11-26 (bethl `next` 124 s → ~3 s)
 - [ ] **Remote work and notifications (maintainer, 2026-11-28): NEXT free agent slots, ahead of 19-11, one at a time** — the maintainer now drives agents from the herdr TUI on Linux and from herdr-mobile (Android) over Tailscale SSH, and wants unattended work to reach the phone. All three touch `bin/lib/worktree.js` (land/remove path): never in parallel with each other, nor with another story touching `releaseWorktree` or `worktreeLand`.
-   - [ ] 35-01 worktrees show in Herdr — done on its branch and merged into the local `develop` (not pushed): ship it under the PR rule first, then remove its worktree
+   - [x] 35-01 worktrees show in Herdr — PR #70, auto-merged 2026-11-28 (5 fake-herdr tests skipped on Windows: the fake is a POSIX script)
    - [ ] 26-10 notifications reach you before the factory (STANDARD; split from 26-02, creates `machine-config.js`, `ai-flow notify`, `story.landed`)
    - [ ] 35-02 a served app has an address (STRICT; `ai-flow serve` pulled out of 24-01)
    - [ ] 35-03 the address reaches your tailnet (after 26-10 and 35-02; opt-in, never Funnel)
