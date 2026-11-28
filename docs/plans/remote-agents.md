@@ -18,9 +18,9 @@ to Ubuntu. A French copy for the maintainer lives in their personal docs
  ┌─────────── Main machine (native Ubuntu) ───────┴─────────────────┐
  │ herdr server (TUI)  ← every agent (Claude Code, Codex) runs here │
  │   └ herdr-host (dropped by herdr-mobile on first connection)     │
- │ herdr-ntfy watch  ← listens to agent states → ntfy               │
+ │ flow-ntfy watch  ← listens to agent states → ntfy                │
  │ ntfy (127.0.0.1:2586) ← published on the tailnet at :8443        │
- │ ai-flow (Coding Flow) → notify.command = herdr-ntfy send          │
+ │ ai-flow (Coding Flow) → notify.command = flow-ntfy send          │
  │ dev servers: ai-flow serve → 127.0.0.1:<worktree port>           │
  │   └ --tailnet option → https://<machine>.<tailnet>.ts.net:<port> │
  │ ufw: deny all incoming except on tailscale0                      │
@@ -37,7 +37,7 @@ agents. Nothing is published on the Internet.
 | herdr-mobile (tuan3w) | Android app: agents by state, one-tap answers, real terminal, files, open ports; over SSH |
 | Tailscale | Private network between the maintainer's devices; SSH without managed keys; private HTTPS |
 | ntfy (self-hosted) | Push notifications on the phone, even with the app closed |
-| herdr-ntfy (to write, Go) | Listens to agent states in herdr and receives Coding Flow events, then pushes to ntfy |
+| flow-ntfy (to write, Go, open source) | Companion of Coding Flow, kept apart from it: turns Coding Flow events, Claude Code hooks and herdr or `hc` agent states into ntfy pushes |
 | Coding Flow (`ai-flow`) | Stories, proof, worktrees; calls the notifier and serves dev apps |
 
 ## Prerequisites
@@ -98,13 +98,13 @@ itself.
 #   /etc/ntfy/server.yml: listen-http: "127.0.0.1:2586", auth-default-access: "deny-all"
 tailscale serve --bg --https=8443 http://127.0.0.1:2586
 # then the Android ntfy app subscribes to https://<machine>.<tailnet>.ts.net:8443/agents
-systemctl --user enable --now herdr-ntfy.service   # once herdr-ntfy exists
+systemctl --user enable --now flow-ntfy.service   # once flow-ntfy exists
 ```
 
 The user's Coding Flow config (`~/.config/coding-flow/config.json`):
 
 ```json
-{ "notify": { "command": ["herdr-ntfy", "send"] } }
+{ "notify": { "command": ["flow-ntfy", "send"] } }
 ```
 
 ## Day to day
@@ -114,8 +114,8 @@ The user's Coding Flow config (`~/.config/coding-flow/config.json`):
 | Working on the main machine | `herdr` in the terminal, as usual |
 | On another Linux machine | `herdr --remote lp` (same agents, local keybindings) |
 | Away | herdr-mobile: agents by state, one-tap answer or terminal |
-| An agent waits or finishes | `herdr-ntfy watch` sees it and pushes an ntfy notification |
-| A story lands (`worktree land`) | Coding Flow sends `story.landed` to `herdr-ntfy send` |
+| An agent waits or finishes | `flow-ntfy watch` sees it and pushes an ntfy notification |
+| A story lands (`worktree land`) | Coding Flow sends `story.landed` to `flow-ntfy send` |
 | The autonomous run blocks or ends | It calls `ai-flow notify needs-you / blocked / run.end` |
 | Open a story's app | `ai-flow serve -- pnpm dev` in the worktree, then herdr-mobile's Ports view |
 | Show it to someone | `ai-flow serve --tailnet -- …` plus a Tailscale grant limited to that port |
@@ -141,9 +141,11 @@ Unchanged:
 - 24-02 adds `run.maxAgents` to the same global config. The cap stays 2 agents
   while the maintainer works on another project, 4 when the machine is free.
 
-The Go notifier has its own plan, in the plans folder of its own repository
-(`~/dev/tools/herdr-ntfy`): 5 stories (`send`, `watch`, filtering, systemd
-service, install).
+The Go notifier is its own repository, `~/dev/tools/flow-ntfy`: its README
+presents it, its `docs/setup.md` is the full setup guide (ntfy, phone, each
+source), and its epic 01 holds 7 stories (`send`, Claude Code hooks, herdr
+watch, `hc` watch, quiet hours, install and doctor, releases). It stays out of
+Coding Flow: Go, a resident `watch`, and tied to herdr, `hc` and ntfy.
 
 ## Rejected, and why
 
