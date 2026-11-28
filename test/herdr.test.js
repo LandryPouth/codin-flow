@@ -37,6 +37,10 @@ process.stdout.write(typeof reply === 'string' ? reply : JSON.stringify(reply));
   return { env: { PATH: process.env.PATH, HERDR_ENV: '1', HERDR_BIN_PATH: bin }, calls };
 }
 
+// The fake herdr is a script with a shebang: Windows cannot run it (herdr has no
+// Windows build either).
+const POSIX_FAKE = process.platform === 'win32' && 'the fake herdr is a POSIX script';
+
 const root = '/repo';
 const dest = '/repo-worktrees/story-02-01-sign-in';
 
@@ -49,7 +53,7 @@ test('outside Herdr, or with AI_FLOW_HERDR=0, herdr is never called', (t) => {
   assert.deepStrictEqual(calls(), []);
 });
 
-test('a new worktree opens in the sidebar under its story number, without the focus', (t) => {
+test('a new worktree opens in the sidebar under its story number, without the focus', { skip: POSIX_FAKE }, (t) => {
   const { env, calls } = fakeHerdr(t, { 'worktree open': { result: { workspace: { workspace_id: 'wF' } } } });
   assert.strictEqual(herdrOpenWorktree({ root, dest, env }), 'wF');
   assert.deepStrictEqual(calls(), [
@@ -69,7 +73,7 @@ test('a missing, failing or garbled herdr is silent: null, never a throw', (t) =
 
 const listed = (id) => ({ result: { worktrees: [{ path: root, open_workspace_id: 'w1' }, { path: dest, open_workspace_id: id }] } });
 
-test('a removed worktree closes its workspace', (t) => {
+test('a removed worktree closes its workspace', { skip: POSIX_FAKE }, (t) => {
   const { env, calls } = fakeHerdr(t, {
     'worktree list': listed('wF'),
     'pane list': { result: { panes: [{ workspace_id: 'wF', pane_id: 'wF:p1' }] } },
@@ -79,7 +83,7 @@ test('a removed worktree closes its workspace', (t) => {
   assert.deepStrictEqual(calls().at(-1), ['workspace', 'close', 'wF']);
 });
 
-test('a workspace an agent runs in, or this command runs from, is left open', (t) => {
+test('a workspace an agent runs in, or this command runs from, is left open', { skip: POSIX_FAKE }, (t) => {
   const busy = fakeHerdr(t, {
     'worktree list': listed('wF'),
     'pane list': { result: { panes: [{ workspace_id: 'wF', agent: 'claude' }] } },
@@ -96,13 +100,13 @@ test('a workspace an agent runs in, or this command runs from, is left open', (t
   assert.ok(!self.calls().some((c) => c[1] === 'close'));
 });
 
-test('a worktree with no open workspace closes nothing', (t) => {
+test('a worktree with no open workspace closes nothing', { skip: POSIX_FAKE }, (t) => {
   const { env, calls } = fakeHerdr(t, { 'worktree list': { result: { worktrees: [{ path: dest }] } } });
   assert.strictEqual(herdrCloseWorktree({ root, dest, env }), null);
   assert.deepStrictEqual(calls().map((c) => c.slice(0, 2).join(' ')), ['worktree list']);
 });
 
-test('worktree add opens it in Herdr, worktree remove closes it', (t) => {
+test('worktree add opens it in Herdr, worktree remove closes it', { skip: POSIX_FAKE }, (t) => {
   const { execFileSync } = require('node:child_process');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-herdr-repo-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
