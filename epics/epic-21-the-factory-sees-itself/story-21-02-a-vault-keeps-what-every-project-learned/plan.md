@@ -94,3 +94,19 @@ Temp folders for init/refusals; sanitizer table tests with hostile payloads
 ```bash
 npm test
 ```
+
+## Review rounds
+
+### Round 1 — FAIL (fresh reviewer; lens: what leaves the machine, what the vault owner can lose)
+
+- [ ] P1 — A vault git hook can block a land with no bound while the land lock is held. `vault.js` `git()` spawns with no timeout, and `recordLand` runs inside `worktreeLand`'s `withFileLock`. A push hook that goes offline, an ssh or pinentry prompt, or a gpg sign can hang forever, and a second land then steals the stale lock. Fix: a timeout and killSignal on every vault git call, `GIT_TERMINAL_PROMPT=0`, stdio ignored for the commit, `recordLand` after the lock is released (only `landPayload` inside it), and a test with a post-commit hook that sleeps.
+- [ ] P2 — A project's own repository is accepted as a vault (`vault init <project root> --adopt`), and every land then commits onto the project's branch. Refuse a folder holding `.coding-flow/`, or one that has project files and no vault marker.
+- [ ] P2 — `AI_FLOW_VAULT` can point at any git root, and the env can come from a repository's `.claude/settings.json` or from direnv. `openVault` must require the `coding-flow/README.md` marker (`type: coding-flow-index`) before it writes or commits.
+- [ ] P2 — A repository can switch off the secret check: the project's `secretPatterns` replace the defaults (`secretPatternsOf`). Always scan with the defaults plus the project's patterns.
+- [ ] P2 — Sanitizer gaps. Kept today: `file:///home/x/y`, `postgres://u:p@host:5432/x`, `see /etc for x`, `Users\bob\file`. The `story`, `epic`, `project`, `files` and `metrics` fields are never checked against the user's identity. Reject `scheme://` and `user:pass@`, check identity on every string field, and add a URL-credential pattern.
+- [ ] P2 — The commit message is built from the raw `payload.story` before sanitizing. A story that fails SLUG still commits under its raw name after `claimProject`. Build the message from the sanitized entry.
+- [ ] P2 — Concurrent writes. `vault export` takes no land lock, two clones have different land locks, and the month file is read, modified and written with no vault lock, so a row is lost or duplicated. Two projects committing at once collide on `index.lock` with no retry. Fix: `withFileLock` on `<vault>/coding-flow/.lock` around the read, the write and the commit.
+- [ ] P2 — Vault git calls inherit `GIT_DIR`, `GIT_INDEX_FILE` and `GIT_WORK_TREE`. Under a hook they would hit the project repository. Strip them, as `red-at-base.js:51` does.
+- [ ] P3 — If the landed row is written but the event write fails, the next export never writes that event.
+- [ ] P3 — Titles keep Obsidian embeds (`![[x]]`) and U+2028.
+- [ ] Coverage gaps — no test covers the autoland path (vault lines passed through, exit code unchanged with the vault on), a blocking hook or timeout, concurrent writes, or a project root used as the vault.
