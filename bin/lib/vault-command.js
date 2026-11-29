@@ -12,8 +12,9 @@ function printInit(result) {
   log(`Vault: ${result.path}${result.dryRun ? " (dry run, nothing written)" : ""}`);
   log(result.created.length ? `  ${verb}: ${result.created.join(", ")}` : "  layout: already there, nothing added");
   if (result.readme) log(`  ${verb}: coding-flow/README.md`);
+  if (result.ignore) log(`  ${verb}: coding-flow/.gitignore (the vault lock and temp files)`);
   log(result.recorded ? `  ${result.dryRun ? "would record" : "recorded"} vault.path in ${result.configFile}` : `  already recorded in ${result.configFile}`);
-  if (result.committed) log("  committed coding-flow/README.md in the vault (nothing pushed)");
+  if (result.committed) log("  committed what it added under coding-flow/ in the vault (nothing pushed)");
 }
 
 function printStatus(status) {

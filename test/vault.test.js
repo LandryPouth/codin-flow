@@ -167,7 +167,12 @@ test('init --adopt on a scaffolded vault changes no file and adds only what is m
 
   for (const entry of before) assert.ok(after.includes(entry), `kept unchanged: ${entry.split(':')[0]}`);
   const added = after.filter((entry) => !before.includes(entry));
-  assert.deepEqual(added.sort(), ['coding-flow/experiments/', 'coding-flow/patterns/', 'coding-flow/playbooks/', 'coding-flow/proposals/']);
+  // The folders that were missing, and the .gitignore that keeps the vault
+  // lock and temp files out of the owner's commits (review round 2).
+  const ignore = added.find((entry) => entry.startsWith('coding-flow/.gitignore:'));
+  assert.ok(ignore, 'coding-flow/.gitignore is added');
+  assert.match(ignore, /^coding-flow\/\.gitignore:#[^\n]*\n\.lock\n\*\.tmp\n$/);
+  assert.deepEqual(added.filter((entry) => entry !== ignore).sort(), ['coding-flow/experiments/', 'coding-flow/patterns/', 'coding-flow/playbooks/', 'coding-flow/proposals/']);
 });
 
 test('init never overwrites a global config it cannot parse', (t) => {

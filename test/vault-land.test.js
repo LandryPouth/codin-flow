@@ -13,7 +13,8 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { currentTreeToken } = require('../bin/lib/identity');
-const { readmeText, exportLanded, recordLand } = require('../bin/lib/vault');
+const { readmeText, exportLanded, recordLand, commitOwnFiles, vaultLockTimes } = require('../bin/lib/vault');
+const { identityOf } = require('../bin/lib/vault-sanitize');
 
 const CLI = path.join(__dirname, '..', 'bin', 'ai-flow.js');
 const STORY = 'epics/epic-01/story-01';
@@ -296,7 +297,9 @@ function hook(vault, name, body) {
 test('a vault hook that hangs never holds the land: every vault git call is bounded, the land exits 0', { skip: process.platform === 'win32' && 'a sh hook' }, (t) => {
   const { base, repo, wt } = landable(t);
   const vault = initVault(base);
-  setGlobalVault(base, { gitTimeoutSec: 1 });
+  // 3 s, not 1: under load the bounded calls that succeed must still finish.
+  setGlobalVault(base, { gitTimeoutSec: 3 });
+  const before = Number(sh(vault, 'git', ['rev-list', '--count', 'HEAD']));
   // A push hook gone offline: well past the bound, and its child keeps the
   // hook's stdout and stderr open.
   hook(vault, 'post-commit', 'sleep 20 &\nsleep 20');
@@ -305,13 +308,34 @@ test('a vault hook that hangs never holds the land: every vault git call is boun
   const res = cli(repo, ['worktree', 'land', 'story-01'], envOf(base));
   const elapsed = Date.now() - started;
   assert.equal(res.code, 0, res.stderr);
-  assert.ok(elapsed < 12000, `the land took ${elapsed} ms`);
+  assert.ok(elapsed < 20000, `the land took ${elapsed} ms`);
   assert.equal(fs.existsSync(wt), false, 'the land went through');
   const lines = vaultLines(res.stderr);
   assert.equal(lines.length, 1, res.stderr);
-  assert.match(lines[0], /vault commit did not finish within 1s/);
+  // The commit was made before post-commit ran: HEAD says so, not the timeout.
+  assert.match(lines[0], /vault: committed, but the vault's hook did not finish within 3s/);
+  assert.match(res.stdout, /vault: story-01 recorded in .* \(committed\)/);
+  assert.equal(Number(sh(vault, 'git', ['rev-list', '--count', 'HEAD'])), before + 1);
   assert.equal(landedRows(vault).length, 1);
   assert.equal(fs.existsSync(path.join(vault, '.git', 'index.lock')), false, 'no index.lock is left behind');
+});
+
+test('a pre-commit hook that hangs: nothing is committed, nothing left staged, no index.lock', { skip: process.platform === 'win32' && 'a sh hook' }, (t) => {
+  const { base, repo } = landable(t);
+  const vault = initVault(base);
+  setGlobalVault(base, { gitTimeoutSec: 3 });
+  const head = sh(vault, 'git', ['rev-parse', 'HEAD']).trim();
+  hook(vault, 'pre-commit', 'exec sleep 20');
+
+  const res = cli(repo, ['worktree', 'land', 'story-01'], envOf(base));
+  assert.equal(res.code, 0, res.stderr);
+  const lines = vaultLines(res.stderr);
+  assert.equal(lines.length, 1, res.stderr);
+  assert.match(lines[0], /vault commit did not finish within 3s.*not committed/);
+  assert.equal(sh(vault, 'git', ['rev-parse', 'HEAD']).trim(), head);
+  assert.equal(sh(vault, 'git', ['diff', '--cached', '--name-only']).trim(), '');
+  assert.equal(fs.existsSync(path.join(vault, '.git', 'index.lock')), false);
+  assert.equal(landedRows(vault).length, 1);
 });
 
 test("the land lock is released before the vault's commit runs", { skip: process.platform === 'win32' && 'a sh hook' }, (t) => {
@@ -441,4 +465,122 @@ test('writers running at once, from any project or clone, lose no row and never 
   assert.equal(events.length, stories.length);
   assert.equal(sh(vault, 'git', ['status', '--porcelain', '--', 'coding-flow']).trim(), '', 'every writer committed its files');
   assert.equal(fs.existsSync(path.join(vault, 'coding-flow', '.lock')), false);
+});
+
+// --- review round 2 ---------------------------------------------------------------
+
+function capturingStderr(fn) {
+  const write = process.stderr.write;
+  let text = '';
+  process.stderr.write = (chunk) => {
+    text += chunk;
+    return true;
+  };
+  try {
+    return { result: fn(), stderr: text };
+  } catch (error) {
+    return { error, stderr: text };
+  } finally {
+    process.stderr.write = write;
+  }
+}
+
+function vaultFile(vault, rel, text) {
+  fs.mkdirSync(path.dirname(path.join(vault, rel)), { recursive: true });
+  fs.writeFileSync(path.join(vault, rel), text);
+}
+
+// On Windows a timeout is TerminateProcess: git cannot remove the index.lock it
+// holds. SIGKILL does the same here, so the cleanup is proven on Linux too.
+test("a commit killed at its timeout the way Windows kills it leaves no index.lock: the lock it left is removed and named", { skip: process.platform === 'win32' && 'a sh hook' }, (t) => {
+  const { base, vault, env } = projectAndVault(t);
+  setGlobalVault(base, { gitTimeoutSec: 3 });
+  hook(vault, 'pre-commit', 'exec sleep 20');
+  vaultFile(vault, 'coding-flow/a.md', 'a\n');
+  const lock = path.join(vault, '.git', 'index.lock');
+
+  const killed = capturingStderr(() => commitOwnFiles(vault, ['coding-flow/a.md'], 'vault: a', env, { platform: 'win32' }));
+  assert.match(String(killed.error && killed.error.message), /vault commit did not finish within 3s/);
+  assert.equal(fs.existsSync(lock), false, 'the index.lock the killed commit left is removed');
+  assert.ok(killed.stderr.includes(`vault: removed ${lock}`), killed.stderr);
+
+  fs.rmSync(path.join(vault, '.git', 'hooks', 'pre-commit'));
+  assert.equal(commitOwnFiles(vault, ['coding-flow/a.md'], 'vault: a', env), true, 'the next commit goes through');
+});
+
+test('an index.lock that was there before the call is never removed', { skip: process.platform === 'win32' && 'a sh hook' }, (t) => {
+  const { vault, env } = projectAndVault(t);
+  const lock = path.join(vault, '.git', 'index.lock');
+  fs.writeFileSync(lock, '');
+  vaultFile(vault, 'coding-flow/a.md', 'a\n');
+  const run = capturingStderr(() => commitOwnFiles(vault, ['coding-flow/a.md'], 'vault: a', env, { platform: 'win32' }));
+  assert.match(String(run.error && run.error.message), /git add failed/);
+  assert.equal(fs.existsSync(lock), true);
+  assert.doesNotMatch(run.stderr, /removed/);
+});
+
+test('a git rev-parse that times out is an error, never "the vault is not a repository"', { skip: process.platform === 'win32' && 'a sh shim' }, (t) => {
+  const { base, repo, vault, env } = projectAndVault(t);
+  setGlobalVault(base, { gitTimeoutSec: 3 });
+  // A git that hangs on rev-parse --show-toplevel inside the vault only.
+  const bin = path.join(base, 'bin');
+  fs.mkdirSync(bin);
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  fs.writeFileSync(
+    path.join(bin, 'git'),
+    `#!/bin/sh\nif [ "$1" = rev-parse ] && [ "$2" = --show-toplevel ] && [ "$(pwd -P)" = "${vault}" ]; then exec sleep 20; fi\nexec "${real}" "$@"\n`,
+  );
+  fs.chmodSync(path.join(bin, 'git'), 0o755);
+  const slow = { ...env, PATH: `${bin}${path.delimiter}${env.PATH}` };
+  vaultFile(vault, 'coding-flow/a.md', 'a\n');
+
+  assert.throws(() => commitOwnFiles(vault, ['coding-flow/a.md'], 'vault: a', slow), /git rev-parse did not finish within 3s/);
+  assert.throws(() => exportLanded([{ ...ROW, story: 'story-01-01-a' }], { root: repo, env: slow }), /git rev-parse did not finish within 3s/);
+});
+
+test('a story dropped by the sanitizer writes no row, and one line says so', (t) => {
+  const { repo, vault, env } = projectAndVault(t);
+  const who = identityOf().find((word) => /^[a-z0-9][a-z0-9._-]*$/.test(word));
+  if (!who) return t.skip('no user or host name a slug can hold');
+  const run = capturingStderr(() => recordLand({ ...ROW, story: `story-01-01-${who}` }, { root: repo, env }));
+  assert.equal(run.result.rows, 0);
+  assert.match(run.stderr, /^vault: no row written \(the field "story" was dropped/m);
+  assert.equal(fs.existsSync(path.join(vault, 'coding-flow', 'projects', 'app', 'landed')), false);
+});
+
+test("a vault lock left by a killed writer: the next one says it waits, then takes it over", (t) => {
+  const { repo, vault, env } = projectAndVault(t);
+  const lock = path.join(vault, 'coding-flow', '.lock');
+  fs.writeFileSync(lock, 'a killed writer');
+  const old = new Date(Date.now() - 24 * 3600 * 1000);
+  fs.utimesSync(lock, old, old);
+
+  const run = capturingStderr(() => exportLanded([{ ...ROW, story: 'story-01-01-a' }], { root: repo, env }));
+  assert.equal(run.error, undefined, run.error && run.error.message);
+  assert.equal(run.result.rows, 1);
+  assert.match(run.stderr, /^vault: waiting for the vault lock/m);
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test("the vault lock's stale age outlasts every bounded call it holds over: at least 8 times the git timeout", (t) => {
+  const { base, env } = projectAndVault(t);
+  assert.ok(vaultLockTimes(env).staleMs >= 8 * 30000);
+  setGlobalVault(base, { gitTimeoutSec: 3 });
+  const { staleMs, waitTimeoutMs } = vaultLockTimes(env);
+  assert.ok(staleMs >= 8 * 3000, `${staleMs}`);
+  assert.ok(waitTimeoutMs > staleMs);
+});
+
+test("the vault's lock and temp files are ignored by its git: init writes coding-flow/.gitignore, an export adds a missing one", (t) => {
+  const { repo, vault, env } = projectAndVault(t);
+  assert.match(sh(vault, 'git', ['show', '--name-only', '--format=', 'HEAD']), /coding-flow\/\.gitignore/);
+  for (const rel of ['coding-flow/.lock', 'coding-flow/projects/app/landed/2026-11.md.123.abc.tmp']) {
+    assert.equal(spawnSync('git', ['check-ignore', '-q', rel], { cwd: vault }).status, 0, `${rel} is ignored`);
+  }
+  assert.equal(spawnSync('git', ['check-ignore', '-q', 'coding-flow/projects/app/landed/2026-11.md'], { cwd: vault }).status, 1);
+
+  sh(vault, 'git', ['rm', '-q', 'coding-flow/.gitignore']);
+  sh(vault, 'git', ['commit', '-q', '-m', 'drop it']);
+  assert.equal(exportLanded([{ ...ROW, story: 'story-01-01-a' }], { root: repo, env }).committed, true);
+  assert.match(sh(vault, 'git', ['show', '--name-only', '--format=', 'HEAD']), /coding-flow\/\.gitignore/);
 });

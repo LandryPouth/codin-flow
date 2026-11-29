@@ -20,6 +20,8 @@
 // is bounded (`vault.gitTimeoutSec`, 30 s by default), never prompts, and never
 // follows a GIT_DIR inherited from a hook; the read, the write and the commit
 // hold the vault's own lock (`coding-flow/.lock`), shared by every project.
+// `coding-flow/.gitignore` keeps that lock and the temp files out of the
+// owner's own commits (Obsidian Git, `git add -A`).
 //
 // Zero dependencies; `git` is an optional shell-out.
 
@@ -123,8 +125,11 @@ function nearestDir(dir) {
   return current;
 }
 
+// A timed-out rev-parse is an error, never "not in a repository": that would
+// let a folder inside another repository pass as a vault.
 function repoTopLevel(dir, env = process.env) {
   const res = git(nearestDir(dir), ["rev-parse", "--show-toplevel"], env);
+  if (timedOut(res)) throw new Error(`git rev-parse did not finish within ${gitTimeoutMs(env) / 1000}s in ${nearestDir(dir)}`);
   return res.status === 0 && res.stdout.trim() ? res.stdout.trim() : null;
 }
 
@@ -213,6 +218,13 @@ function readmeText() {
   ].join("\n");
 }
 
+const IGNORE_TEXT = [
+  "# Written by ai-flow: the vault lock and half-written temp files are never committed.",
+  ".lock",
+  "*.tmp",
+  "",
+].join("\n");
+
 function landedNote(alias, month) {
   return [
     "---",
@@ -270,6 +282,7 @@ const KINDS = {
   landed: (alias, month) => `coding-flow/projects/${alias}/landed/${month}.md`,
   event: (alias, month) => `coding-flow/projects/${alias}/events/${month}.jsonl`,
   project: (alias) => `coding-flow/projects/${alias}/${alias}.md`,
+  ignore: () => "coding-flow/.gitignore",
 };
 
 // The file's next content for this kind, or null when there is nothing to add.
@@ -284,7 +297,7 @@ function nextContent(kind, before, { alias, subject, content }) {
 
 function writeKind(vault, alias, kind, subject, content, dryRun) {
   if (!KINDS[kind]) throw new Error(`unknown vault kind "${kind}"`);
-  if (kind !== "project" && !MONTH.test(subject)) throw new Error(`a ${kind} note needs a yyyy-mm month, got "${subject}"`);
+  if ((kind === "landed" || kind === "event") && !MONTH.test(subject)) throw new Error(`a ${kind} note needs a yyyy-mm month, got "${subject}"`);
   const rel = KINDS[kind](alias, subject);
   const file = path.join(vault, ...rel.split("/"));
   const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
@@ -314,11 +327,16 @@ function gitTimeoutMs(env = process.env) {
 }
 
 // Every git call of the vault (and of vault-land.js on the project): bounded,
-// with no prompt and no inherited repository. SIGTERM, not SIGKILL: git
-// removes its own lock files on SIGTERM, so a killed commit leaves no
-// index.lock behind.
-function git(cwd, args, env = process.env, { stdio = ["ignore", "pipe", "pipe"] } = {}) {
-  return spawnSync("git", args, { cwd, encoding: "utf8", env: gitEnvironment(env), stdio, timeout: gitTimeoutMs(env), killSignal: "SIGTERM" });
+// with no prompt and no inherited repository. On POSIX, SIGTERM, not SIGKILL:
+// git removes its own lock files on SIGTERM. On Windows any kill is
+// TerminateProcess, which gives git no such chance (SIGKILL here is the same
+// thing, and is how a test plays it): `releasingLock` cleans up after it.
+function killSignalFor(platform) {
+  return platform === "win32" ? "SIGKILL" : "SIGTERM";
+}
+
+function git(cwd, args, env = process.env, { stdio = ["ignore", "pipe", "pipe"], platform = process.platform } = {}) {
+  return spawnSync("git", args, { cwd, encoding: "utf8", env: gitEnvironment(env), stdio, timeout: gitTimeoutMs(env), killSignal: killSignalFor(platform) });
 }
 
 function timedOut(res) {
@@ -404,11 +422,11 @@ function firstLine(text) {
 // `git commit` with no pipe a hook's children could hold open (a push left
 // running in the background would keep a pipe, and so the land, waiting): its
 // stdout is ignored, its stderr goes to a temp file read afterwards.
-function commitQuietly(vaultPath, files, message, env) {
+function commitQuietly(vaultPath, files, message, env, opts) {
   const errFile = path.join(os.tmpdir(), `coding-flow-vault-commit-${process.pid}-${crypto.randomBytes(4).toString("hex")}.err`);
   const fd = fs.openSync(errFile, "w");
   try {
-    const res = git(vaultPath, ["commit", "-q", "-m", message, "--", ...files], env, { stdio: ["ignore", "ignore", fd] });
+    const res = git(vaultPath, ["commit", "-q", "-m", message, "--", ...files], env, { ...opts, stdio: ["ignore", "ignore", fd] });
     return { ...res, stderr: fs.readFileSync(errFile, "utf8") };
   } finally {
     fs.closeSync(fd);
@@ -421,30 +439,76 @@ function commitFailure(commit, env) {
   return `the vault commit failed: ${firstLine(commit.stderr)}`;
 }
 
-function commitOwnFiles(vaultPath, files, message, env = process.env) {
+// A git call that only reads the vault: a timeout is an error, never an
+// answer (a slow rev-parse is not "not a repository").
+function askVault(vaultPath, args, env, opts) {
+  const res = git(vaultPath, args, env, opts);
+  if (timedOut(res)) throw new Error(`git ${args[0]} did not finish within ${gitTimeoutMs(env) / 1000}s in the vault; its files are written, not committed`);
+  return res;
+}
+
+function headOf(vaultPath, env, opts) {
+  const res = askVault(vaultPath, ["rev-parse", "-q", "--verify", "HEAD"], env, opts);
+  return res.status === 0 ? res.stdout.trim() : null;
+}
+
+// Runs a git call that writes the vault's index. An `index.lock` that was not
+// there before and is there after a timeout was left by the killed git (on
+// Windows); it is removed and named, or every later vault commit would fail.
+// One that was there before is someone else's and is never touched.
+function releasingLock(vaultPath, run) {
+  const lock = path.join(vaultPath, ".git", "index.lock");
+  const before = fs.existsSync(lock);
+  const res = run();
+  if (timedOut(res) && !before && fs.existsSync(lock)) {
+    fs.rmSync(lock, { force: true });
+    process.stderr.write(`vault: removed ${lock}, left by a git call killed at its timeout\n`);
+  }
+  return res;
+}
+
+function commitOwnFiles(vaultPath, files, message, env = process.env, { platform = process.platform } = {}) {
   if (files.length === 0 || vaultSettings(env).commit === false) return false;
-  const top = git(vaultPath, ["rev-parse", "--show-toplevel"], env);
+  const opts = { platform };
+  const top = askVault(vaultPath, ["rev-parse", "--show-toplevel"], env, opts);
   if (top.status !== 0 || !samePath(top.stdout.trim(), vaultPath)) return false;
-  const staged = git(vaultPath, ["diff", "--cached", "--name-only"], env);
+  const staged = askVault(vaultPath, ["diff", "--cached", "--name-only"], env, opts);
   if (staged.status === 0 && staged.stdout.trim()) {
     throw new Error("the vault's index already holds staged changes ai-flow did not make; its files are written, not committed");
   }
-  const add = git(vaultPath, ["add", "--", ...files], env);
+  const head = headOf(vaultPath, env, opts);
+  const add = releasingLock(vaultPath, () => git(vaultPath, ["add", "--", ...files], env, opts));
   if (add.status !== 0) throw new Error(`git add failed in the vault: ${timedOut(add) ? "timed out" : firstLine(add.stderr)}`);
-  const commit = commitQuietly(vaultPath, files, message, env);
-  if (commit.status !== 0) {
-    git(vaultPath, ["reset", "-q", "--", ...files], env);
-    throw new Error(`${commitFailure(commit, env)}; its files are written, not committed`);
+  const commit = releasingLock(vaultPath, () => commitQuietly(vaultPath, files, message, env, opts));
+  if (commit.status === 0) return true;
+  // A post-commit hook that hangs or fails comes after the commit: HEAD says
+  // whether it was made, not git's exit.
+  if (headOf(vaultPath, env, opts) !== head) {
+    process.stderr.write(`vault: committed, but the vault's hook did not finish${timedOut(commit) ? ` within ${gitTimeoutMs(env) / 1000}s` : ` (${firstLine(commit.stderr)})`}\n`);
+    return true;
   }
-  return true;
+  releasingLock(vaultPath, () => git(vaultPath, ["reset", "-q", "--", ...files], env, opts));
+  throw new Error(`${commitFailure(commit, env)}; its files are written, not committed`);
+}
+
+// The vault lock's stale age outlasts every bounded git call it can hold over
+// (about seven: rev-parse, diff, HEAD, add, commit, HEAD, reset, and the
+// project's rev-list), and a writer waits a little longer than that.
+function vaultLockTimes(env = process.env) {
+  const staleMs = 8 * gitTimeoutMs(env) + 10000;
+  return { staleMs, waitTimeoutMs: staleMs + 5000 };
 }
 
 // The vault's own lock, shared by every project and clone writing to it: held
-// over the read of what is there, the writes and the commit. Its stale age
-// outlasts the bounded git calls it can hold over.
+// over the read of what is there, the writes and the commit. A writer that
+// finds it taken says so before it waits.
 function withVaultLock(vaultPath, env, fn) {
-  const staleMs = 4 * gitTimeoutMs(env) + 10000;
-  return withFileLock(path.join(vaultPath, "coding-flow", ".lock"), fn, { waitTimeoutMs: staleMs + 5000, staleMs });
+  const lock = path.join(vaultPath, "coding-flow", ".lock");
+  const times = vaultLockTimes(env);
+  if (fs.existsSync(lock)) {
+    process.stderr.write(`vault: waiting for the vault lock ${lock} (another writer, or one killed: taken over after ${Math.round(times.staleMs / 1000)}s)\n`);
+  }
+  return withFileLock(lock, fn, times);
 }
 
 // --- exporting -------------------------------------------------------------------
@@ -535,6 +599,7 @@ function writeAndCommit(vault, root, entries, { env, dryRun }) {
   let stories = [];
   let failure = null;
   try {
+    vault.write("ignore", null, IGNORE_TEXT, { dryRun });
     claimProject(vault, root, dryRun);
     stories = writeEntries(vault, entries, dryRun);
   } catch (err) {
@@ -558,7 +623,8 @@ function exportLanded(payloads, { root, env = process.env, dryRun = false }) {
   const run = () => writeAndCommit(vault, root, entries, { env, dryRun });
   const { stories, committed } = dryRun ? run() : withVaultLock(vault.path, env, run);
   const rows = stories.length;
-  return { vault: vault.path, alias: vault.alias, rows, skipped: payloads.length - rows, files: vault.written, committed, dryRun };
+  const unwritable = entries.filter((entry) => !entry.story || !entry.month).map((entry) => (entry.story ? "month" : "story"));
+  return { vault: vault.path, alias: vault.alias, rows, skipped: payloads.length - rows, unwritable, files: vault.written, committed, dryRun };
 }
 
 // The land's export point: one row for the story just landed. Never throws and
@@ -570,6 +636,9 @@ function recordLand(payload, { root, env = process.env } = {}) {
     const result = exportLanded([payload], { root, env });
     if (result && result.rows > 0) {
       log(`vault: ${payload.story} recorded in ${result.files.find((file) => file.includes("/landed/"))}${result.committed ? " (committed)" : ""}`);
+    }
+    if (result && result.unwritable.length > 0) {
+      process.stderr.write(`vault: no row written (the field "${result.unwritable[0]}" was dropped: not its shape, or it names the user or the host)\n`);
     }
     return result;
   } catch (err) {
@@ -589,6 +658,9 @@ function vaultInit(target, { adopt = false, dryRun = false, env = process.env } 
   const created = LAYOUT.filter((rel) => !isDir(path.join(vaultPath, ...rel.split("/"))));
   const readme = path.join(vaultPath, "coding-flow", "README.md");
   const writesReadme = !fs.existsSync(readme);
+  const ignore = path.join(vaultPath, "coding-flow", ".gitignore");
+  const writesIgnore = !fs.existsSync(ignore);
+  const own = [writesReadme && "coding-flow/README.md", writesIgnore && "coding-flow/.gitignore"].filter(Boolean);
   const records = vaultSettings(env).path !== vaultPath;
   if (records) readGlobalConfig(env, { strict: true });
 
@@ -596,10 +668,11 @@ function vaultInit(target, { adopt = false, dryRun = false, env = process.env } 
   if (!dryRun) {
     for (const rel of created) fs.mkdirSync(path.join(vaultPath, ...rel.split("/")), { recursive: true });
     if (writesReadme) atomicWrite(readme, readmeText());
+    if (writesIgnore) atomicWrite(ignore, IGNORE_TEXT);
     if (records) recordVaultPath(env, vaultPath);
-    if (writesReadme) committed = withVaultLock(vaultPath, env, () => commitOwnFiles(vaultPath, ["coding-flow/README.md"], "vault: ai-flow init", env));
+    if (own.length) committed = withVaultLock(vaultPath, env, () => commitOwnFiles(vaultPath, own, "vault: ai-flow init", env));
   }
-  return { path: vaultPath, created, readme: writesReadme, configFile: globalConfigPath(env), recorded: records, committed, dryRun };
+  return { path: vaultPath, created, readme: writesReadme, ignore: writesIgnore, configFile: globalConfigPath(env), recorded: records, committed, dryRun };
 }
 
 function countLines(dir, suffix, keep) {
@@ -652,6 +725,7 @@ module.exports = {
   openVault,
   projectAlias,
   commitOwnFiles,
+  vaultLockTimes,
   landedStories,
   exportLanded,
   recordLand,
