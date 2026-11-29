@@ -34,6 +34,9 @@ const { commandTimeoutDefault } = require("./validation-run");
 const { parseBackbone, labelForDir } = require("./backbone");
 const { clearChainPlacement, gitCommonDir, withFileLock } = require("./placement-store");
 const { herdrOpenWorktree, herdrCloseWorktree } = require("./herdr");
+// Optional, like Herdr: off and silent unless a vault is provided (vault.js).
+const { recordLand } = require("./vault");
+const { landPayload } = require("./vault-land");
 
 function log(message) {
   process.stdout.write(`${message}\n`);
@@ -623,6 +626,17 @@ function conflictingFiles(wtPath) {
     .map((line) => line.slice(3).replace(/^"|"$/g, ""));
 }
 
+// Story 21-02: `landCleanup`, with the vault's row for the story read from its
+// worktree before the cleanup removes it, then written. Off (no vault
+// provided), nothing is read or written. `proof` is "fresh" when the land
+// re-verified the merged result, "reused" when the target already held the
+// story (a land after a merged PR). A vault failure is one stderr line.
+function landCleanupAndRecord(root, match, branch, found, proof) {
+  const landed = landPayload({ root, worktree: match.path, branch, found, proof });
+  landCleanup(root, match, branch, found);
+  recordLand(landed, { root });
+}
+
 // Clears the story's lock (if any), removes the worktree, and deletes its
 // branch — mirrors `worktreeRemove`'s cleanup sequence, plus the lock. The
 // lock lives inside the story worktree's own checkout, so it must be cleared
@@ -1005,7 +1019,7 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
           git(root, ["merge-base", "--is-ancestor", branch, "HEAD"], { allowFail: true }).code === 0;
 
         if (alreadyLanded) {
-          landCleanup(root, match, branch, found);
+          landCleanupAndRecord(root, match, branch, found, "reused");
           log(`Already landed: "${branch}" had nothing new for this branch. Worktree and branch cleaned up.`);
           return;
         }
@@ -1114,7 +1128,7 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
           );
         }
 
-        landCleanup(root, match, branch, found);
+        landCleanupAndRecord(root, match, branch, found, "fresh");
         announceLanded(root, branch, found);
       },
       { waitTimeoutMs, staleMs },

@@ -16,7 +16,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { execFileSync } = require("child_process");
+const { execFileSync, spawnSync } = require("child_process");
 
 const { parseBackbone, labelForDir, dirForLabel } = require("./backbone");
 const { worktreeAdd, requireRepo } = require("./worktree");
@@ -322,6 +322,29 @@ function chainIsFinished(cwd, epicPath, chainIdOf, storyDirs, chainId) {
   return { finished: true, reason: null };
 }
 
+// `worktree land` as its own process, from the main checkout (see above why
+// not in-process).
+function runLand(cliPath, worktreeName, mainRoot) {
+  const land = spawnSync(process.execPath, [cliPath, "worktree", "land", worktreeName], {
+    cwd: mainRoot,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (land.status !== 0) {
+    // Bubble land's own message up unchanged — nothing new invented on the
+    // failure path, per spec.md. `landCleanup` never ran, so the chain's
+    // placement entry, worktree, and branch are exactly as `land` itself
+    // already guarantees on a failed attempt.
+    const message = `${land.stdout || ""}${land.stderr || ""}`.trim() || (land.error ? land.error.message : `worktree land exited ${land.status}`);
+    throw new Error(message);
+  }
+  // Story 21-02: a vault write that failed is said, not swallowed with the
+  // child's output (it never fails the land).
+  for (const line of (land.stderr || "").split(/\r?\n/).filter((l) => l.startsWith("vault: "))) {
+    process.stderr.write(`${line}\n`);
+  }
+}
+
 // After a story reaches the derived "verified" state, decide whether that
 // finishes its whole chain and, if the chain is running in its own worktree
 // (not the primary checkout), land it automatically via the existing
@@ -498,20 +521,7 @@ function autoLandIfChainFinished({ cwd, epicPath, storyPath }) {
     }
   }
 
-  try {
-    execFileSync(process.execPath, [cliPath, "worktree", "land", worktreeName], {
-      cwd: mainRoot,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (err) {
-    // Bubble land's own message up unchanged — nothing new invented on the
-    // failure path, per spec.md. `landCleanup` never ran, so the chain's
-    // placement entry, worktree, and branch are exactly as `land` itself
-    // already guarantees on a failed attempt.
-    const message = `${err.stdout || ""}${err.stderr || ""}`.trim() || err.message;
-    throw new Error(message);
-  }
+  runLand(cliPath, worktreeName, mainRoot);
 
   return { landed: true, chainId, worktreeName };
 }
