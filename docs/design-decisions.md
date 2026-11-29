@@ -679,6 +679,22 @@ at MVP stage, read by every agent glob and every `listEpics` walk.
   17-03) would let one number name two epics. Hence the command, with
   collision detection in the same epic.
 
+**Extended 2026-11-25 by the maintainer** (story 31-04): epics are
+long-lived, and 14 finished stories (~190 KB) sat in epics that still held open
+ones. `ai-flow archive --stories` applies the same gate per story and writes
+the same kind of record, filed under the epic in `epics/INDEX.md`; the epic's
+`## Stories` line stays, linked to that record and marked archived, because
+the dependency tree's `s<N>` labels are positions in that list. An archived
+story reads as finished everywhere a tree is read (placement, autoland), its
+number stays reserved, and `ai-flow archive show` prints it from its commit
+without restoring it — an agent building on it reads what it promised. The
+epic's later archive absorbs the records, so each story is named once.
+A written `done` with no verify on the checkout is refused, and most real ones
+are (12 of 15 on a clone of this repository): evidence stays where verify ran,
+usually a worktree since removed. The refusal names the next step — `ai-flow
+verify --story <dir>` on this checkout — rather than trusting the written
+status, because once archived a missing or red proof would stop counting.
+
 **Refused in the same decision**: a `restore` command (the recovery line is a
 plain `git checkout` of a commit on the default branch, so a clone must fetch
 that branch first), a `--force` past the gate (none found a real case),

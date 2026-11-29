@@ -42,6 +42,7 @@ const { inspectOpenCodeInstructions, inspectGlobalCommands, globalOpenCodeDir } 
 const { storyLinkIssues, fixStoryLinks } = require("./story-links");
 const { indexFreshness, refreshIndex } = require("./archive");
 const { epicNumberCollisions } = require("./epic-numbers");
+const { archivedStories } = require("./epic-index");
 
 // Past this many stories, an epic is no longer one shippable capability (see
 // the WIP-limit heuristic in `/flow-plan`) — it also sits open longer before
@@ -407,8 +408,11 @@ function checkDuplicateNumbering(warnings) {
   for (const epic of epics) {
     const storiesByNumber = new Map();
 
-    for (const story of epic.stories) {
-      const match = story.name.match(/^story-\d+-(\d+)-/);
+    // An archived story keeps its number (story 31-04): a story written under
+    // it collides. Restored, it is both on disk and recorded: counted once.
+    const names = new Set([...epic.stories.map((story) => story.name), ...archivedDirsOf(epic.name)]);
+    for (const name of names) {
+      const match = name.match(/^story-\d+-(\d+)-/);
 
       if (!match) {
         continue;
@@ -420,7 +424,7 @@ function checkDuplicateNumbering(warnings) {
         storiesByNumber.set(number, []);
       }
 
-      storiesByNumber.get(number).push(story.name);
+      storiesByNumber.get(number).push(name);
     }
 
     for (const [number, names] of storiesByNumber) {
@@ -434,6 +438,16 @@ function checkDuplicateNumbering(warnings) {
         });
       }
     }
+  }
+}
+
+// The story directories `epics/INDEX.md` records as archived for one epic
+// (story 31-04). Best-effort: an unreadable index reads as none.
+function archivedDirsOf(epicName) {
+  try {
+    return new Set(archivedStories(cwd).filter((record) => record.epic === epicName).map((record) => record.dir));
+  } catch {
+    return new Set();
   }
 }
 
@@ -473,7 +487,7 @@ function checkStoryLinks(warnings) {
     if (!fs.existsSync(indexPath)) continue;
 
     const file = `${epic.path}/index.md`;
-    for (const issue of storyLinkIssues(epicDir, fs.readFileSync(indexPath, "utf8"))) {
+    for (const issue of storyLinkIssues(epicDir, fs.readFileSync(indexPath, "utf8"), archivedDirsOf(epic.name))) {
       warnings.push({ code: "story_entry_not_linked", file, line: issue.line, message: `${file}:${issue.line}: ${issue.message}` });
     }
   }
@@ -568,7 +582,7 @@ function checkStaleDocs(warnings) {
 function fixAllStoryLinks() {
   let count = 0;
   for (const epic of listEpicsQuietly()) {
-    count += fixStoryLinks(path.join(cwd, epic.path));
+    count += fixStoryLinks(path.join(cwd, epic.path), archivedDirsOf(epic.name));
   }
   if (count > 0) log(`Rewrote ${count} \`## Stories\` entr${count === 1 ? "y" : "ies"} to link to the story spec.`);
 }
