@@ -307,8 +307,9 @@ function canStandIn(evidence, { redAtBase }) {
     return false;
   }
 
-  // Likewise the diff scan (story 29-01): one that could not run may run next time.
-  if (evidence.scan && evidence.scan.notExamined) {
+  // Likewise the diff scan (story 29-01): one that could not run may run next
+  // time, and a run that was not refused yet carries no scan was never scanned.
+  if ((evidence.scan && evidence.scan.notExamined) || (!evidence.refused && !evidence.scan)) {
     return false;
   }
 

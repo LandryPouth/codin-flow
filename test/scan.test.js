@@ -288,8 +288,10 @@ test('a source line the secret heuristic flags is masked in the finding', (t) =>
 
 // --- verify -----------------------------------------------------------------
 
-function verifyRepo(t, harness = {}) {
-  const dir = repo(t);
+// `base` is committed with the install; `change` is the story's work (by
+// default an added placeholder in src/pay.ts).
+function verifyRepo(t, harness = {}, { base = {}, change = (dir) => write(dir, 'src/pay.ts', PLACEHOLDER) } = {}) {
+  const dir = repo(t, base);
   assert.equal(run(dir, ['init', '--minimal']).code, 0);
   const configPath = path.join(dir, '.coding-flow', 'config.json');
   const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
@@ -302,7 +304,7 @@ function verifyRepo(t, harness = {}) {
   git(dir, ['add', '-A']);
   git(dir, ['commit', '-q', '-m', 'install']);
   git(dir, ['branch', '-f', 'main', 'HEAD']);
-  write(dir, 'src/pay.ts', PLACEHOLDER);
+  change(dir);
   commit(dir);
   return dir;
 }
@@ -429,4 +431,85 @@ test('test.only: test.describe.parallel.only, test.describe.serial.only and it.o
     ['e2e/a.spec.ts', 2, 'test.only'],
     ['src/b.test.ts', 1, 'test.only'],
   ]);
+});
+
+// Review round 3: a rename from a path the scan skips brings its whole file in.
+for (const from of ['src/pay.txt', 'fixtures/pay.ts']) {
+  test(`a rename from ${from} (not scanned) to src/pay.ts counts every line as added; STRICT is NOT PROVEN`, (t) => {
+    const dir = verifyRepo(t, { mode: 'strict' }, { base: { [from]: PLACEHOLDER }, change: (d) => { fs.mkdirSync(path.join(d, 'src'), { recursive: true }); git(d, ['mv', from, 'src/pay.ts']); } });
+
+    const res = scanJson(dir);
+    assert.equal(res.code, 1, res.out);
+    assert.deepEqual(res.json.findings.map((f) => [f.file, f.line, f.rule]), [['src/pay.ts', 2, 'placeholder.not_implemented']]);
+
+    const v = verify(dir);
+    assert.equal(v.json.ok, false, v.out);
+    assert.ok(v.json.contrary.failures.find((f) => f.signal === 'scan-finding'), JSON.stringify(v.json.contrary));
+  });
+}
+
+test('a rename between two scanned code paths still counts only the lines it changed', (t) => {
+  const dir = repo(t, { 'src/old.ts': PLACEHOLDER });
+  git(dir, ['mv', 'src/old.ts', 'src/new.ts']);
+  commit(dir);
+
+  const res = scanJson(dir);
+  assert.equal(res.code, 0, res.out);
+  assert.deepEqual(res.json.findings, []);
+});
+
+// Review round 3: git calls a file with a NUL binary and lists no line of it.
+test('a tracked code file git calls binary (a NUL in a string) is scanned whole', (t) => {
+  const dir = repo(t);
+  write(dir, 'src/bin.ts', 'export const z = "a\0b";\nthrow new Error("not implemented");\n');
+  commit(dir);
+
+  const res = scanJson(dir);
+  assert.equal(res.code, 1, res.out);
+  assert.deepEqual(res.json.findings.map((f) => [f.file, f.line, f.rule]), [['src/bin.ts', 2, 'placeholder.not_implemented']]);
+});
+
+// Review round 3: the base the scan read from is recorded and printed.
+test('verify: the scan base is in the evidence and on the Scan: line', (t) => {
+  const dir = verifyRepo(t);
+
+  const res = verify(dir);
+  assert.match(res.json.scan.base, /^[0-9a-f]{40}$/, res.out);
+  assert.equal(res.json.scan.base, res.json.diffBase.mergeBase || res.json.scan.base);
+  const text = verify(dir, false);
+  assert.match(text.out, new RegExp(`Scan: 1 finding on the diff since ${res.json.scan.base}`));
+});
+
+// Review round 3: an added symlink is read as its target: not examined, never clean.
+test('an added symlink with a code name is not examined: scan exits 3, verify records it', { skip: process.platform === 'win32' && 'symlinks need privileges on Windows' }, (t) => {
+  const dir = verifyRepo(t, { mode: 'strict' }, {
+    base: { 'src/real.txt': PLACEHOLDER },
+    change: (d) => fs.symlinkSync('real.txt', path.join(d, 'src/pay.ts')),
+  });
+
+  const res = run(dir, ['scan']);
+  assert.equal(res.code, 3, res.out);
+  assert.match(res.out, /could not run — .*src\/pay\.ts \(a symlink/);
+  const v = verify(dir);
+  assert.equal(v.json.ok, false, v.out);
+  assert.match(v.json.scan.notExamined, /src\/pay\.ts/);
+
+  fs.symlinkSync('real.txt', path.join(dir, 'src/untracked.ts'));
+  assert.match(run(dir, ['scan']).out, /src\/untracked\.ts \(a symlink/);
+});
+
+// Review round 3: a green proof that carries no scan was never scanned.
+test('verify: a green proof with no scan field is not replayed', (t) => {
+  const dir = verifyRepo(t);
+  const args = ['verify', '--story', STORY, '--test-exemption', 'scan fixture'];
+  assert.equal(run(dir, args).code, 0);
+  assert.match(run(dir, args).out, /already proved/);
+
+  const runs = path.join(dir, '.coding-flow', 'runs');
+  for (const name of fs.readdirSync(runs).filter((n) => n.endsWith('-verify.json'))) {
+    const evidence = JSON.parse(fs.readFileSync(path.join(runs, name), 'utf8'));
+    delete evidence.scan;
+    fs.writeFileSync(path.join(runs, name), JSON.stringify(evidence));
+  }
+  assert.doesNotMatch(run(dir, args).out, /already proved/);
 });

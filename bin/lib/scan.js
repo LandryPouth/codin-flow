@@ -101,7 +101,10 @@ function git(root, args) {
 const DIFF_ARGS = ["diff", "-U0", "--no-color", "--no-ext-diff", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/"];
 
 // Added lines per file, from `git diff -U0`: `{ file: [{ line, text }] }`.
-// A deleted file has none; a pure rename has none.
+// A deleted file has none; a pure rename has none. Three entries carry a mark
+// the scan acts on: `renamedFrom` (the old path: a rename from a path the scan
+// skips brings its whole file in), `wholeFile` (git called the file binary, so
+// no line was listed), `symlink` (an added link: its target is not examined).
 function parseDiff(text) {
   const byFile = new Map();
   let current = null;
@@ -109,13 +112,20 @@ function parseDiff(text) {
   // `+++ ` is a header only before the file's first hunk: inside one it is an
   // added line whose text begins `++ `.
   let inHeader = false;
+  let marks = {};
+  const open = (target) => {
+    current = target === "/dev/null" ? null : normalizePortable(target.replace(/^b\//, ""));
+    if (current && !byFile.has(current)) byFile.set(current, []);
+  };
 
   for (const line of text.split("\n")) {
-    if (line.startsWith("diff --git ")) { current = null; inHeader = true; continue; }
-    if (inHeader && line.startsWith("+++ ")) {
-      const target = line.slice(4).replace(/\t$/, "");
-      current = target === "/dev/null" ? null : normalizePortable(target.replace(/^b\//, ""));
-      if (current && !byFile.has(current)) byFile.set(current, []);
+    if (line.startsWith("diff --git ")) { current = null; inHeader = true; marks = {}; continue; }
+    const header = inHeader ? diffHeader(line) : null;
+    if (header) {
+      const { open: target, ...mark } = header;
+      Object.assign(marks, mark);
+      if (target !== undefined) open(target);
+      if (current) Object.assign(byFile.get(current), marks);
       continue;
     }
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
@@ -129,6 +139,18 @@ function parseDiff(text) {
   return byFile;
 }
 
+// One header line of a file's diff: the path it opens (`+++`, `rename to`,
+// `Binary files … and b/<path> differ`), or a mark for the file.
+function diffHeader(line) {
+  if (line.startsWith("+++ ")) return { open: line.slice(4).replace(/\t$/, "") };
+  if (line.startsWith("rename from ")) return { renamedFrom: normalizePortable(line.slice(12)) };
+  if (line.startsWith("rename to ")) return { open: line.slice(10) };
+  if (/^(?:new (?:file )?mode 120000|index \S+ 120000)$/.test(line)) return { symlink: true };
+  const binary = /^Binary files (?:a\/.*|\/dev\/null) and (b\/.*|\/dev\/null) differ$/.exec(line);
+  if (binary) return binary[1] === "/dev/null" ? { open: "/dev/null" } : { wholeFile: true, open: binary[1] };
+  return null;
+}
+
 // The diff a mode names, and how to read a file's new content for it.
 // `--changed` (default): the merge base of the diff base to the working tree,
 // untracked files included. `--staged`: HEAD to the index. `--diff <range>`:
@@ -140,8 +162,8 @@ function collectDiff(root, { mode = "changed", range = null, mergeBase } = {}) {
 
   if (mode === "range") return collectRange(root, range);
 
-  const base = mergeBase;
-  const byFile = parseDiff(git(root, [...DIFF_ARGS, base || headOrEmpty(root)]));
+  const against = mergeBase || headOrEmpty(root);
+  const byFile = parseDiff(git(root, [...DIFF_ARGS, against]));
   // An untracked file that cannot be read is named, not skipped: the scan
   // decides whether it was one to look at (`scanDiff` throws for it then).
   const unreadable = [];
@@ -150,6 +172,8 @@ function collectDiff(root, { mode = "changed", range = null, mergeBase } = {}) {
     if (!CODE.test(portable)) continue;
     let content;
     try {
+      // A link is read as its target: named as one, the scan does not examine it.
+      if (fs.lstatSync(path.join(root, portable)).isSymbolicLink()) { byFile.set(portable, Object.assign([], { symlink: true })); continue; }
       content = fs.readFileSync(path.join(root, portable), "utf8");
     } catch (error) {
       unreadable.push({ file: portable, reason: (error && error.code) || String(error) });
@@ -157,7 +181,9 @@ function collectDiff(root, { mode = "changed", range = null, mergeBase } = {}) {
     }
     byFile.set(portable, content.split("\n").map((text, i) => ({ line: i + 1, text: text.replace(/\r$/, "") })));
   }
-  return { base: base || "HEAD", byFile, unreadable, read: (file) => fs.readFileSync(path.join(root, file), "utf8") };
+  // With no diff base, only what the working tree changed since HEAD is read: said.
+  const base = mergeBase || `${against === "HEAD" ? "HEAD" : "an empty tree"} (no diff base resolved)`;
+  return { base, byFile, unreadable, read: (file) => fs.readFileSync(path.join(root, file), "utf8") };
 }
 
 function gitTop(root) {
@@ -318,6 +344,24 @@ function scanFile({ root, file, added, diff, judge, scanConfig, mask }) {
   return { findings, suppressed };
 }
 
+// The files whose every line is new to the scan, made so: a rename from a path
+// it skips (`src/pay.txt`, `fixtures/`, an excluded or ignored path) and a
+// file git calls binary (a NUL in a string). Not `--text`: that would also pour
+// every image of the diff into the buffer. Returns what cannot be examined: an
+// added symlink (its target is not the diff), a whole file that cannot be read.
+function widenWholeFiles(diff, examined) {
+  const cannot = [];
+  for (const [file, added] of diff.byFile) {
+    if (added.symlink) { cannot.push({ file, reason: "a symlink: its target is not examined" }); continue; }
+    const unseen = added.wholeFile || (added.renamedFrom !== undefined && !examined(added.renamedFrom));
+    if (!unseen || !examined(file)) continue;
+    let content;
+    try { content = diff.read(file); } catch (error) { cannot.push({ file, reason: String((error && error.message) || error) }); continue; }
+    diff.byFile.set(file, content.split("\n").map((text, i) => ({ line: i + 1, text: text.replace(/\r$/, "") })));
+  }
+  return cannot;
+}
+
 const byPosition = (a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0));
 
 // The scan of one diff: `{ base, scanned, findings, suppressed }`. Throws a
@@ -339,11 +383,12 @@ function scanDiff(projectRoot, options = {}) {
   const suppressed = [];
   let scanned = 0;
 
-  const files = [...diff.byFile.entries()]
-    .filter(([file, added]) => added.length > 0 && scannedFile(fromProject(file), scanConfig, harness))
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const unread = (diff.unreadable || []).filter(({ file }) => scannedFile(fromProject(file), scanConfig, harness));
+  const examined = (file) => scannedFile(fromProject(file), scanConfig, harness);
+  const unread = [...(diff.unreadable || []), ...widenWholeFiles(diff, examined)].filter(({ file }) => examined(file));
   if (unread.length > 0) throw new Error(`cannot read ${unread.map(({ file, reason }) => `${file} (${reason})`).join(", ")}`);
+  const files = [...diff.byFile.entries()]
+    .filter(([file, added]) => added.length > 0 && examined(file))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   if (diff.read.prefetch) diff.read.prefetch(files.map(([file]) => file));
 
   for (const [file, added] of files) {
@@ -369,8 +414,8 @@ function maskSecretsIn(text, patterns) {
 // `{ notExamined }` with the reason when it could not run — never clean.
 function scanForVerify(root, mergeBase) {
   try {
-    const { findings, suppressed } = scanDiff(root, { mode: "changed", mergeBase });
-    return { findings, suppressed };
+    const { base, findings, suppressed } = scanDiff(root, { mode: "changed", mergeBase });
+    return { base, findings, suppressed };
   } catch (error) {
     return { notExamined: String((error && error.message) || error).split("\n")[0] };
   }

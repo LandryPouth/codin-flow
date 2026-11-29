@@ -63,6 +63,23 @@
   silence would be a false pass. `test/security-commands.test.js` (non-git
   fixture) now accepts other warnings around `1 security command not examined`
   but still fails if that warning disappears.
+- **D10 — a rename from a path the scan skips counts whole.** `parseDiff` reads
+  `rename from`/`rename to` (a pure rename has no `+++` line); when the old path
+  would not have been scanned (extension, `SKIPPED`, `scan.exclude`, harness
+  `ignoredPaths`), every line of the new file is added, like an untracked file.
+  A code-to-code rename still counts only the lines it changed.
+- **D11 — a code file git calls binary is read whole, not `--text`.** `--text`
+  would also pour every image of the diff into the 256 MB buffer; `Binary files
+  … and b/<code file> differ` marks the file, and the scan reads its new content
+  and counts every line (stronger than `notExamined`, which would fail every
+  STRICT verify of such a file for good).
+- **D12 — an added or changed symlink with a code name is not examined.** Its
+  diff line is the target path, while reading it follows the link, so skipping
+  would let `src/pay.ts -> real.txt` carry unscanned code (Node loads it).
+  The scan throws like an unreadable file: exit 3, verify `notExamined`.
+- **D13 — `evidence.scan.base`** is the merge base read, or
+  `HEAD (no diff base resolved)`; the `Scan:` line prints it on every verdict
+  that has a scan. `canStandIn` refuses a non-refused proof with no `scan`.
 
 ## Test plan
 
@@ -120,10 +137,10 @@ Held: a broken `scan` config → strict NOT PROVEN (`scan-not-examined` + `polic
 
 ### Round 3 — FAIL (fresh reviewer, lens: what counts as proved)
 
-- [ ] P1 bin/lib/scan.js:94 `parseDiff` — a rename from a path the scan skips (`src/pay.txt` → `src/pay.ts`, `fixtures/` → `src/`, an excluded or ignored path) carries the whole file in unread: STRICT PROVEN with a clean scan — fix: read `rename from <old>`; when the old path was not scanned, count every line of the new file as added; tests for both; docs row on renames.
-- [ ] P1 bin/lib/scan.js `DIFF_ARGS` — a tracked code file git calls binary (a NUL in a string) never reaches the scan: clean scan — fix: `--text`, or a `Binary files … differ` code file is `notExamined`; test.
-- [ ] P2 no base resolves → only the working tree is scanned and `evidence.scan` records no base — fix: store `base` in `evidence.scan` and print it on the `Scan:` line.
-- [ ] P3 an added symlink is read as its target with only line 1 as added — treat a symlink as not examined (or skip and document).
-- [ ] P3 bin/lib/evidence.js:310 `canStandIn` — a green proof with no `scan` field can stand in — refuse when `!evidence.scan` on a non-refused run.
+- [x] P1 bin/lib/scan.js:94 `parseDiff` — a rename from a path the scan skips (`src/pay.txt` → `src/pay.ts`, `fixtures/` → `src/`, an excluded or ignored path) carries the whole file in unread: STRICT PROVEN with a clean scan — fix: read `rename from <old>`; when the old path was not scanned, count every line of the new file as added; tests for both; docs row on renames. — fixed (D10): `rename from` read; tests for `src/pay.txt` and `fixtures/pay.ts` → `src/pay.ts` (scan finding, STRICT NOT PROVEN) and a code→code rename that stays at its changed lines.
+- [x] P1 bin/lib/scan.js `DIFF_ARGS` — a tracked code file git calls binary (a NUL in a string) never reaches the scan: clean scan — fix: `--text`, or a `Binary files … differ` code file is `notExamined`; test. — fixed (D11): a binary code file is read whole; test with a NUL in a string literal.
+- [x] P2 no base resolves → only the working tree is scanned and `evidence.scan` records no base — fix: store `base` in `evidence.scan` and print it on the `Scan:` line. — fixed (D13): `scan.base` in the evidence, `Scan: … on the diff since <base>`; test.
+- [x] P3 an added symlink is read as its target with only line 1 as added — treat a symlink as not examined (or skip and document). — fixed (D12): not examined (tracked and untracked); test.
+- [x] P3 bin/lib/evidence.js:310 `canStandIn` — a green proof with no `scan` field can stand in — refuse when `!evidence.scan` on a non-refused run. — fixed: test deletes `scan` from the evidence, no replay.
 
 Held: 90763b1 test change is faithful (mutations caught); scan config in the fingerprint; `scan.exclude` widening raises policy-changed; land skips the scan like the other signals; deletions and merges correct.

@@ -592,6 +592,8 @@ function printScan(scan) {
     return;
   }
 
+  const n = scan.findings.length;
+  if (scan.base) log(`  Scan: ${n === 0 ? "no finding" : `${n} finding${n === 1 ? "" : "s"}`} on the diff since ${scan.base}`);
   for (const finding of scan.findings) log(`  Scan: ${formatFinding(finding)}`);
   for (const entry of scan.suppressed) log(`  Scan: ${formatSuppressed(entry)}`);
 }
