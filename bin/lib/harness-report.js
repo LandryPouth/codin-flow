@@ -305,9 +305,7 @@ function printVerify(evidence, outputPath) {
   // never found to whatever package.json happened to hold is exactly how a verify
   // ends up proving less than it claims; naming the source makes the drift visible
   // on the line above the results instead of only inside the JSON.
-  if (evidence.commandsFound > 0) {
-    log(`Commands from: ${evidence.commandSource}`);
-  }
+  if (evidence.commandsFound > 0) log(`Commands from: ${evidence.commandSource}`);
 
   // Which diff the coverage and risk verdicts above were measured on. "82 test
   // files" means one thing against the epic branch and another against main.
