@@ -86,6 +86,29 @@ test('init: refuses a folder inside another repository, accepts the root of its 
   assert.ok(fs.existsSync(path.join(own, 'coding-flow', 'README.md')));
 });
 
+test("init: a project's own repository is refused, even with --adopt: .coding-flow/, or project files and no vault marker", (t) => {
+  const dir = scratch(t);
+  const project = path.join(dir, 'project');
+  gitInit(project);
+  fs.mkdirSync(path.join(project, '.coding-flow'));
+  fs.writeFileSync(path.join(project, '.coding-flow', 'config.json'), '{}\n');
+  const before = snapshot(project);
+  const coding = vault(dir, ['init', project, '--adopt']);
+  assert.equal(coding.code, 1);
+  assert.match(coding.stderr, /holds \.coding-flow\/: a project's own repository is never a vault/);
+  assert.deepEqual(snapshot(project), before);
+  assert.equal(configOf(dir), null);
+
+  const node = path.join(dir, 'node-app');
+  gitInit(node);
+  fs.writeFileSync(path.join(node, 'package.json'), '{ "name": "node-app" }\n');
+  const refused = vault(dir, ['init', node, '--adopt']);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /holds package\.json: a project's own repository is never a vault/);
+  assert.equal(fs.existsSync(path.join(node, 'coding-flow')), false);
+  assert.equal(configOf(dir), null);
+});
+
 test('init: a Windows path is refused with the /mnt equivalent', (t) => {
   const dir = scratch(t);
   const res = vault(dir, ['init', 'C:\\Users\\me\\vault']);

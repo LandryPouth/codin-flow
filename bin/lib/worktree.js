@@ -627,14 +627,15 @@ function conflictingFiles(wtPath) {
 }
 
 // Story 21-02: `landCleanup`, with the vault's row for the story read from its
-// worktree before the cleanup removes it, then written. Off (no vault
-// provided), nothing is read or written. `proof` is "fresh" when the land
+// worktree before the cleanup removes it, and returned. Off (no vault
+// provided), nothing is read (null). `proof` is "fresh" when the land
 // re-verified the merged result, "reused" when the target already held the
-// story (a land after a merged PR). A vault failure is one stderr line.
-function landCleanupAndRecord(root, match, branch, found, proof) {
+// story (a land after a merged PR). The row is written by `worktreeLand` once
+// the land lock is released: a vault commit (its hooks, a push) never holds it.
+function landCleanupAndRead(root, match, branch, found, proof) {
   const landed = landPayload({ root, worktree: match.path, branch, found, proof });
   landCleanup(root, match, branch, found);
-  recordLand(landed, { root });
+  return landed;
 }
 
 // Clears the story's lock (if any), removes the worktree, and deletes its
@@ -894,6 +895,28 @@ function previewLand(root, match, branch, found) {
   steps.forEach((step, index) => log(`  ${index + 1}. ${step}`));
 }
 
+// Command count resolved the same way the re-verify call inside the lock
+// resolves its own (`verifyStoryOnce({ story: null, ... })` → `storyDir:
+// null`) — a mismatch here would size the lock's timeouts for a different
+// set of commands than the ones actually about to run. Best-effort: an
+// unreadable config must not block land over sizing a lock, so this falls
+// back to the fixed floors in `landLockTimeouts` rather than throwing.
+function landLockTimeoutsForProject() {
+  let landCommandCount = 0;
+  let landWorstCaseMs = 0;
+  try {
+    const landResolution = resolveValidationCommands({ storyDir: null });
+    landCommandCount = landResolution.commands.length;
+    landWorstCaseMs = landResolution.commands.reduce(
+      (total, command) => total + ((landResolution.timeouts && landResolution.timeouts[command]) || commandTimeoutDefault()),
+      0,
+    );
+  } catch {
+    // Falls back to the fixed floors below.
+  }
+  return landLockTimeouts(landCommandCount, landWorstCaseMs);
+}
+
 function worktreeLand(name, { cwd, story, dryRun = false }) {
   const root = requireRepo(cwd);
   let lookupName = name;
@@ -988,29 +1011,11 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
   // itself is broken on a repo already proven valid moments earlier, at
   // which point a stuck lock is the least of the problem (the stale-timeout
   // reclaim below still recovers it, just not immediately).
-  //
-  // Command count resolved the same way the re-verify call inside the lock
-  // resolves its own (`verifyStoryOnce({ story: null, ... })` → `storyDir:
-  // null`) — a mismatch here would size the lock's timeouts for a different
-  // set of commands than the ones actually about to run. Best-effort: an
-  // unreadable config must not block land over sizing a lock, so this falls
-  // back to the fixed floors in `landLockTimeouts` rather than throwing.
-  let landCommandCount = 0;
-  let landWorstCaseMs = 0;
-  try {
-    const landResolution = resolveValidationCommands({ storyDir: null });
-    landCommandCount = landResolution.commands.length;
-    landWorstCaseMs = landResolution.commands.reduce(
-      (total, command) => total + ((landResolution.timeouts && landResolution.timeouts[command]) || commandTimeoutDefault()),
-      0,
-    );
-  } catch {
-    // Falls back to the fixed floors below.
-  }
-  const { waitTimeoutMs, staleMs } = landLockTimeouts(landCommandCount, landWorstCaseMs);
+  const { waitTimeoutMs, staleMs } = landLockTimeoutsForProject();
 
+  let landed = null;
   try {
-    withFileLock(
+    landed = withFileLock(
       path.join(gitCommonDir(root), "coding-flow", "land.lock"),
       () => {
         // Already landed: the target has nothing new from this story. Skip
@@ -1019,9 +1024,9 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
           git(root, ["merge-base", "--is-ancestor", branch, "HEAD"], { allowFail: true }).code === 0;
 
         if (alreadyLanded) {
-          landCleanupAndRecord(root, match, branch, found, "reused");
+          const reused = landCleanupAndRead(root, match, branch, found, "reused");
           log(`Already landed: "${branch}" had nothing new for this branch. Worktree and branch cleaned up.`);
-          return;
+          return reused;
         }
 
         if (!found) {
@@ -1128,14 +1133,16 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
           );
         }
 
-        landCleanupAndRecord(root, match, branch, found, "fresh");
+        const fresh = landCleanupAndRead(root, match, branch, found, "fresh");
         announceLanded(root, branch, found);
+        return fresh;
       },
       { waitTimeoutMs, staleMs },
     );
   } catch (err) {
     fail(err.message);
   }
+  recordLand(landed, { root });
 }
 
 function announceLanded(root, branch, found) {

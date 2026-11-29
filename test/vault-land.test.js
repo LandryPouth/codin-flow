@@ -7,12 +7,13 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
 const { currentTreeToken } = require('../bin/lib/identity');
+const { readmeText, exportLanded, recordLand } = require('../bin/lib/vault');
 
 const CLI = path.join(__dirname, '..', 'bin', 'ai-flow.js');
 const STORY = 'epics/epic-01/story-01';
@@ -87,6 +88,12 @@ function landedRows(vault, alias = 'app') {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter((line) => /^\| \d{4}-/.test(line)) : [];
 }
 
+// A folder marked as a vault the way `vault init` marks it, recorded nowhere.
+function markVault(vault) {
+  fs.mkdirSync(path.join(vault, 'coding-flow'), { recursive: true });
+  fs.writeFileSync(path.join(vault, 'coding-flow', 'README.md'), readmeText());
+}
+
 // A vault that is its own git repository, recorded with `vault init`.
 function initVault(base, { repo = true } = {}) {
   const vault = path.join(base, 'vault');
@@ -155,7 +162,7 @@ test('a configured vault gets one row per landed story, and that commit holds on
 test('AI_FLOW_VAULT names a vault for one shell; a land after a merged PR records the PR, proof reused', (t) => {
   const { base, repo } = landable(t, { reviews: false });
   const vault = path.join(base, 'shell-vault');
-  fs.mkdirSync(vault);
+  markVault(vault);
   sh(repo, 'git', ['merge', '--no-ff', '-q', '-m', 'Merge pull request #42 from someone/story-01', 'story-01']);
 
   const res = cli(repo, ['worktree', 'land', 'story-01'], envOf(base, { AI_FLOW_VAULT: vault }));
@@ -266,4 +273,172 @@ test('changes already staged in the vault are never committed with its files', (
   assert.equal(sh(vault, 'git', ['rev-parse', 'HEAD']).trim(), before);
   assert.equal(sh(vault, 'git', ['diff', '--cached', '--name-only']).trim(), 'Home.md');
   assert.equal(landedRows(vault).length, 1);
+});
+
+// --- review round 1: what a vault's git, or another writer, can do to a land ----
+
+function vaultLines(stderr) {
+  return stderr.split('\n').filter((line) => line.startsWith('vault: '));
+}
+
+function setGlobalVault(base, extra) {
+  const file = path.join(base, 'xdg', 'coding-flow', 'config.json');
+  const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...config, vault: { ...config.vault, ...extra } }));
+}
+
+function hook(vault, name, body) {
+  const file = path.join(vault, '.git', 'hooks', name);
+  fs.writeFileSync(file, `#!/bin/sh\n${body}\n`);
+  fs.chmodSync(file, 0o755);
+}
+
+test('a vault hook that hangs never holds the land: every vault git call is bounded, the land exits 0', { skip: process.platform === 'win32' && 'a sh hook' }, (t) => {
+  const { base, repo, wt } = landable(t);
+  const vault = initVault(base);
+  setGlobalVault(base, { gitTimeoutSec: 1 });
+  // A push hook gone offline: well past the bound, and its child keeps the
+  // hook's stdout and stderr open.
+  hook(vault, 'post-commit', 'sleep 20 &\nsleep 20');
+
+  const started = Date.now();
+  const res = cli(repo, ['worktree', 'land', 'story-01'], envOf(base));
+  const elapsed = Date.now() - started;
+  assert.equal(res.code, 0, res.stderr);
+  assert.ok(elapsed < 12000, `the land took ${elapsed} ms`);
+  assert.equal(fs.existsSync(wt), false, 'the land went through');
+  const lines = vaultLines(res.stderr);
+  assert.equal(lines.length, 1, res.stderr);
+  assert.match(lines[0], /vault commit did not finish within 1s/);
+  assert.equal(landedRows(vault).length, 1);
+  assert.equal(fs.existsSync(path.join(vault, '.git', 'index.lock')), false, 'no index.lock is left behind');
+});
+
+test("the land lock is released before the vault's commit runs", { skip: process.platform === 'win32' && 'a sh hook' }, (t) => {
+  const { base, repo } = landable(t);
+  const vault = initVault(base);
+  const lock = path.join(repo, '.git', 'coding-flow', 'land.lock');
+  const seen = path.join(base, 'seen');
+  hook(vault, 'pre-commit', `if [ -e "${lock}" ]; then echo held > "${seen}"; else echo free > "${seen}"; fi`);
+
+  const res = cli(repo, ['worktree', 'land', 'story-01'], envOf(base));
+  assert.equal(res.code, 0, res.stderr);
+  assert.equal(fs.readFileSync(seen, 'utf8').trim(), 'free');
+  assert.equal(landedRows(vault).length, 1);
+});
+
+test("AI_FLOW_VAULT naming the project's own repository writes nothing there and commits nothing onto its branch", (t) => {
+  const { base, repo } = landable(t);
+  const res = cli(repo, ['worktree', 'land', 'story-01'], envOf(base, { AI_FLOW_VAULT: repo }));
+  assert.equal(res.code, 0, res.stderr);
+  const lines = vaultLines(res.stderr);
+  assert.equal(lines.length, 1, res.stderr);
+  assert.match(lines[0], /holds \.coding-flow\/: a project's own repository is never a vault/);
+  assert.equal(fs.existsSync(path.join(repo, 'coding-flow')), false);
+  assert.doesNotMatch(sh(repo, 'git', ['log', '--format=%s']), /^vault:/m);
+});
+
+test('AI_FLOW_VAULT naming a folder that is not a vault yet (no marker README) writes and commits nothing', (t) => {
+  const { base, repo } = landable(t);
+  const other = path.join(base, 'some-repo');
+  gitRepo(other);
+  fs.writeFileSync(path.join(other, 'notes.md'), 'mine\n');
+  commitAll(other, 'mine');
+
+  const res = cli(repo, ['worktree', 'land', 'story-01'], envOf(base, { AI_FLOW_VAULT: other }));
+  assert.equal(res.code, 0, res.stderr);
+  const lines = vaultLines(res.stderr);
+  assert.equal(lines.length, 1, res.stderr);
+  assert.match(lines[0], /is not a vault yet \(no coding-flow\/README\.md of type coding-flow-index\)/);
+  assert.equal(fs.existsSync(path.join(other, 'coding-flow')), false);
+  assert.equal(sh(other, 'git', ['rev-list', '--count', 'HEAD']).trim(), '1');
+});
+
+// A project repository with one commit and a git vault, for the module calls.
+function projectAndVault(t) {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-vault-calls-')));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const repo = path.join(base, 'app');
+  gitRepo(repo);
+  fs.writeFileSync(path.join(repo, 'README.md'), '# app\n');
+  commitAll(repo, 'init');
+  return { base, repo, vault: initVault(base), env: envOf(base) };
+}
+
+const ROW = { kind: 'landed', date: '2026-11-29', month: '2026-11', title: 'A row' };
+
+test("GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE inherited from a project's hook never reach the vault's git", (t) => {
+  const { repo, vault, env } = projectAndVault(t);
+  const projectHead = sh(repo, 'git', ['rev-parse', 'HEAD']).trim();
+  const hookEnv = { ...env, GIT_DIR: path.join(repo, '.git'), GIT_WORK_TREE: repo, GIT_INDEX_FILE: path.join(repo, '.git', 'index') };
+
+  const result = exportLanded([{ ...ROW, story: 'story-01-01-a' }], { root: repo, env: hookEnv });
+  assert.equal(result.rows, 1);
+  assert.equal(result.committed, true);
+  assert.equal(sh(vault, 'git', ['log', '-1', '--format=%s']).trim(), 'vault: ai-flow app story-01-01-a');
+  assert.equal(sh(repo, 'git', ['rev-parse', 'HEAD']).trim(), projectHead, 'nothing is committed in the project');
+  assert.equal(sh(repo, 'git', ['diff', '--cached', '--name-only']).trim(), '', "nothing is staged in the project's index");
+});
+
+test('the vault commit message is built from the sanitized entry, never from a raw story name', (t) => {
+  const { repo, vault, env } = projectAndVault(t);
+  const raw = 'story; $(touch pwned) by hand';
+  const result = recordLand({ ...ROW, story: raw }, { root: repo, env });
+  assert.equal(result.rows, 0, 'a story that is not a slug writes no row');
+  const subjects = sh(vault, 'git', ['log', '--format=%s']);
+  assert.doesNotMatch(subjects, /pwned|by hand/);
+  assert.match(subjects, /^vault: ai-flow app export$/m);
+});
+
+test('a row written while its event failed gets that event on the next export, and no second row', (t) => {
+  const { repo, vault, env } = projectAndVault(t);
+  const project = path.join(vault, 'coding-flow', 'projects', 'app');
+  const eventFile = path.join(project, 'events', '2026-11.jsonl');
+  // The event write fails (a folder where its file goes): the row may be in.
+  fs.mkdirSync(eventFile, { recursive: true });
+  assert.throws(() => exportLanded([{ ...ROW, story: 'story-01-01-a' }], { root: repo, env }));
+  fs.rmSync(eventFile, { recursive: true });
+  // Or the row went in by an earlier export and the event never did.
+  assert.equal(exportLanded([{ ...ROW, story: 'story-01-01-b' }], { root: repo, env }).rows, 1);
+  fs.writeFileSync(eventFile, fs.readFileSync(eventFile, 'utf8').split('\n').filter((line) => !line.includes('story-01-01-b')).join('\n'));
+
+  exportLanded([{ ...ROW, story: 'story-01-01-a' }, { ...ROW, story: 'story-01-01-b' }], { root: repo, env });
+  exportLanded([{ ...ROW, story: 'story-01-01-a' }, { ...ROW, story: 'story-01-01-b' }], { root: repo, env });
+  const stories = fs.readFileSync(eventFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line).story);
+  assert.deepEqual(stories.sort(), ['story-01-01-a', 'story-01-01-b']);
+  const rows = fs.readFileSync(path.join(project, 'landed', '2026-11.md'), 'utf8').split('\n').filter((line) => /^\| \d{4}-/.test(line));
+  assert.deepEqual(rows.map((row) => row.split('|')[2].trim()).sort(), ['story-01-01-a', 'story-01-01-b']);
+  assert.equal(sh(vault, 'git', ['status', '--porcelain', '--', 'coding-flow']).trim(), '', 'what was written is committed');
+});
+
+test('writers running at once, from any project or clone, lose no row and never collide on the commit', async (t) => {
+  const { repo, vault, env } = projectAndVault(t);
+  const script = path.join(path.dirname(repo), 'export-one.js');
+  fs.writeFileSync(
+    script,
+    `const { exportLanded } = require(${JSON.stringify(path.join(__dirname, '..', 'bin', 'lib', 'vault.js'))});\n` +
+      'const [root, story] = process.argv.slice(2);\n' +
+      `exportLanded([{ ...${JSON.stringify(ROW)}, story }], { root, env: process.env });\n`,
+  );
+  const stories = Array.from({ length: 8 }, (_, i) => `story-01-0${i + 1}-x`);
+  const codes = await Promise.all(
+    stories.map(
+      (story) =>
+        new Promise((resolve) => {
+          const child = spawn(process.execPath, [script, repo, story], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+          let err = '';
+          child.stderr.on('data', (chunk) => (err += chunk));
+          child.on('close', (code) => resolve({ code, err }));
+        }),
+    ),
+  );
+  for (const { code, err } of codes) assert.equal(code, 0, err);
+
+  const project = path.join(vault, 'coding-flow', 'projects', 'app');
+  const rows = fs.readFileSync(path.join(project, 'landed', '2026-11.md'), 'utf8').split('\n').filter((line) => /^\| \d{4}-/.test(line));
+  assert.deepEqual(rows.map((row) => row.split('|')[2].trim()).sort(), stories);
+  const events = fs.readFileSync(path.join(project, 'events', '2026-11.jsonl'), 'utf8').trim().split('\n');
+  assert.equal(events.length, stories.length);
+  assert.equal(sh(vault, 'git', ['status', '--porcelain', '--', 'coding-flow']).trim(), '', 'every writer committed its files');
+  assert.equal(fs.existsSync(path.join(vault, 'coding-flow', '.lock')), false);
 });

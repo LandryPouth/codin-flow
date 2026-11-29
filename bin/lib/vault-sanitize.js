@@ -2,10 +2,12 @@
 
 // What may leave a project for the vault (story 21-02). An allowlist, not a
 // blocklist: a field nobody declared here is dropped, and a declared field whose
-// value does not have its declared shape is dropped too. What is kept then
-// passes the project's own secret detector (security-policy.js, the guard's):
-// one hit refuses the whole export and names the field. Nothing here reads a
-// file; the secret patterns and the user's identity are handed in.
+// value does not have its declared shape is dropped too, and so is one naming
+// the user or the host anywhere in it. Every declared field, before it is
+// shaped, passes the secret detector (security-policy.js, the guard's, plus a
+// URL-credential pattern of its own): one hit refuses the whole export and
+// names the field. Nothing here reads a file; the secret patterns and the
+// user's identity are handed in.
 //
 // Never allowed through: source, command output, transcript text, env values,
 // absolute paths, hostnames, usernames.
@@ -19,8 +21,16 @@ const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}(T[0-9:.]+Z)?$/;
 const MONTH = /^\d{4}-\d{2}$/;
 const REPO_PATH = /^[\w@+-][\w.@+-]*(\/[\w.@+-]+)*$/;
-// An absolute path anywhere in a text: `/x/y`, `C:\x`, `C:/x`, `~/x`, `\\host\x`.
-const ABSOLUTE_IN_TEXT = /(^|[\s"'(=:])(\/[^\s/]+\/|[A-Za-z]:[\\/]|~\/|\\\\)/;
+// An absolute path anywhere in a text: `/x/y`, `/etc`, `C:\x`, `C:/x`, `~/x`.
+const ABSOLUTE_IN_TEXT = /(^|[\s"'(=:])(\/[^\s]|[A-Za-z]:[\\/]|~\/)/;
+// What else a title never carries: a backslash (`Users\bob\file`, `\\host`), a
+// URL (`file:///x`, `postgres://…`), credentials (`user:pass@`), an Obsidian
+// link or embed (`[[x]]`, `![[x]]`), and a line or paragraph separator or a
+// bidirectional control (U+0085, U+2028, U+2029, U+200E/F, U+202A–E, U+2066–9).
+const NEVER_IN_TEXT = /\\|[A-Za-z][A-Za-z0-9+.-]*:\/\/|[^\s:/@]+:[^\s/@]*@|\[\[|\]\]|[\u0085\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+// Credentials written into a URL (`scheme://user:secret@host`): not one of the
+// guard's patterns, so the vault adds it to whatever the project declares.
+const URL_CREDENTIALS = { name: "URL credentials", regex: /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/, precision: "exact" };
 
 // Every field a vault payload may carry, and the shape its value must have.
 const FIELDS = {
@@ -55,11 +65,23 @@ function identityOf() {
   return words.filter((word) => typeof word === "string" && word.length >= 3).map((word) => word.toLowerCase());
 }
 
-function cleanText(value, max, identity) {
+function cleanText(value, max) {
   if (typeof value !== "string" || !value.trim() || value.length > max) return undefined;
-  if (/[\u0000-\u001f\u007f]/.test(value) || ABSOLUTE_IN_TEXT.test(value)) return undefined;
-  const lower = value.toLowerCase();
-  return identity.some((word) => lower.includes(String(word).toLowerCase())) ? undefined : value.trim();
+  if (/[\u0000-\u001f\u007f]/.test(value) || ABSOLUTE_IN_TEXT.test(value) || NEVER_IN_TEXT.test(value)) return undefined;
+  return value.trim();
+}
+
+// Every string a cleaned value holds: itself, its items, a record's keys.
+function stringsOf(value) {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(stringsOf);
+  if (value && typeof value === "object") return Object.keys(value);
+  return [];
+}
+
+function namesSomeone(value, identity) {
+  const words = identity.map((word) => String(word).toLowerCase());
+  return stringsOf(value).some((text) => words.some((word) => text.toLowerCase().includes(word)));
 }
 
 function isCount(value) {
@@ -74,7 +96,7 @@ function cleanList(value, clean) {
 }
 
 // The value with the declared shape, or undefined (the field is dropped).
-function cleanValue(shape, value, identity) {
+function cleanValue(shape, value) {
   switch (shape) {
     case "category":
       return typeof value === "string" && CATEGORY.test(value) ? value : undefined;
@@ -87,11 +109,11 @@ function cleanValue(shape, value, identity) {
     case "count":
       return isCount(value) ? value : undefined;
     case "title":
-      return cleanText(value, 160, identity);
+      return cleanText(value, 160);
     case "titles":
-      return cleanList(value, (item) => cleanText(item, 120, identity));
+      return cleanList(value, (item) => cleanText(item, 120));
     case "categories":
-      return cleanList(value, (item) => cleanValue("category", item, identity));
+      return cleanList(value, (item) => cleanValue("category", item));
     case "repoPaths":
       return cleanList(value, (item) => (typeof item === "string" && REPO_PATH.test(item) && !item.split("/").includes("..") ? item : undefined));
     case "findings":
@@ -109,10 +131,13 @@ function cleanRecord(value, keep) {
   return Object.keys(kept).length > 0 ? kept : undefined;
 }
 
-// The first kept field the secret detector fires on, as { field, pattern }.
-function secretIn(kept, patterns) {
-  for (const [field, value] of Object.entries(kept)) {
-    const texts = Array.isArray(value) ? value : typeof value === "object" ? Object.keys(value) : [value];
+// The first declared field the secret detector fires on, as { field, pattern }.
+// Read before the shapes drop anything: a declared field holding a secret means
+// its source leaks, and the export is refused rather than quietly trimmed.
+function secretIn(payload, patterns) {
+  for (const [field, value] of Object.entries(payload)) {
+    if (!FIELDS[field]) continue;
+    const texts = value && typeof value === "object" && !Array.isArray(value) ? [...Object.keys(value), ...Object.values(value)] : [].concat(value);
     for (const text of texts) {
       const hit = findSecretsInContent(String(text), patterns, { first: true })[0];
       if (hit) return { field, pattern: hit.name };
@@ -122,19 +147,20 @@ function secretIn(kept, patterns) {
 }
 
 // `{ value, dropped, refused }`: `value` holds only declared fields with their
-// declared shape; `dropped` names every field left out; `refused` is set (and
-// `value` null) when the secret detector fired on a kept field.
+// declared shape, none naming the user or host; `dropped` names every field
+// left out; `refused` is set (and `value` null) when the secret detector fired
+// on a declared field.
 function sanitizePayload(payload, { patterns = getSecretPatterns(null), identity = identityOf() } = {}) {
   const kept = {};
   const dropped = [];
 
   for (const [field, value] of Object.entries(payload || {})) {
-    const clean = FIELDS[field] ? cleanValue(FIELDS[field], value, identity) : undefined;
-    if (clean === undefined) dropped.push(field);
+    const clean = FIELDS[field] ? cleanValue(FIELDS[field], value) : undefined;
+    if (clean === undefined || namesSomeone(clean, identity)) dropped.push(field);
     else kept[field] = clean;
   }
 
-  const refused = secretIn(kept, patterns);
+  const refused = secretIn(payload || {}, [...patterns, URL_CREDENTIALS]);
   return refused ? { value: null, dropped, refused } : { value: kept, dropped, refused: null };
 }
 
