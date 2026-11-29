@@ -100,3 +100,11 @@ Held: a commit after the proof, dirty worktree, untracked file, pushed sha ≠ H
 
 - [ ] coverage 63.7% < 80%: `bin/lib/worktree.js` 1151-1162, 1189-1190 not executed in-process; `scripts/tree-proved.js` absent from the report (exercised only through child processes) — add in-process tests that call the functions directly (keep the end-to-end ones).
 - [ ] function size grew: `worktreeLand` 243→257, `withFileLock.waitTimeoutMs` 119→133, `buildStatusModel` 91→94 — extract the proof-reuse decision out of `worktreeLand` (and the new parts of the other two) so none grows; behaviour unchanged.
+
+### Round 2 — FAIL (fresh reviewer, lens: can a proof be reused when it should not be)
+
+No wrong reuse found. But the normal flow never reuses:
+
+- [ ] P1 bin/lib/worktree.js:1159-1164 `reusableStoryProof` — the `storyDigest` and `fixerRootsDigest` checks (added in round 1) block reuse on the prescribed path: flow-run writes `## Status: done`/`## Result` after the green verify, and any target-only `.coding-flow/` state file changes the fixer-roots digest, so land always re-runs the suite. The skipped re-verify (`verifyStoryOnce({ story: null, skipCoverage: true, runFix: false })`, worktree.js:1080) never reads the story text nor runs fixers, and `isStale` (:1012) already accepts a story text edited after its verify — fix: drop both conditions (keep tree token, policy fingerprint, `ok`, commands green); turn test/worktree-land-proof-reuse.test.js:204 into "story text edited after the proof is reused, suite count 1"; align docs/rules-and-limits.md:137 and the CHANGELOG. Reproductions: scratchpad repro1911.sh (`plain`|`done`), repro-fix.sh (`plain`|`plain local`).
+- [ ] P3 scripts/tree-proved.js:54 — a red run whose file was trashed (ledger line kept) is dropped, so an older green decides and pre-push skips — keep ledger entries with a missing file; a latest matching entry with no file is not proved.
+- [ ] P3 bin/lib/worktree.js:856 — `land --dry-run` wording narrower than the code (also requires the commands ran green) — align after P1.
