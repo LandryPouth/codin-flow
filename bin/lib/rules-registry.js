@@ -47,6 +47,7 @@ const RULES = [
   { key: "docs.check.include", file: "config", scope: "project", default: ["docs/**/*.md", "README.md", "RULES.md"], noun: "globs", story: "26-03", cap: "a list of non-empty strings, else the default", doc: "The docs `ai-flow docs check` reads." },
   { key: "docs.check.exclude", file: "config", scope: "project", default: [], noun: "globs", story: "26-03", doc: "Docs left out of `docs check`." },
   { key: "docs.check.ignorePaths", file: "config", scope: "project", default: [], noun: "globs", story: "26-03", doc: "Missing paths `docs check` never reports." },
+  { key: "ideas.markers", file: "config", scope: "project", default: [], noun: "markers", story: "28-01", cap: "a list of non-empty strings, else none", doc: "Code markers `ai-flow ideas scan` turns into ideas." },
 
   // .coding-flow/harness.json
   { key: "mode", file: "harness", scope: "project", defaultFrom: harnessDefault("mode"), cap: "only `strict` tightens", doc: "How hard the gates and the guard bite." },

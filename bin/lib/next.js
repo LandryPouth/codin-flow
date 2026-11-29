@@ -18,6 +18,8 @@
 //   6. ready-to-ship — proven green, and its branch has commits or a dirty tree
 //                       ship would push.
 //   7. planned       — nothing started yet, no worktree.
+// With no command in any tier, an Ideas block (story 28-01) says what the
+// repository itself names as next: three sourced lines at most.
 // "in-progress" stories are not surfaced: they are not blocked on a command, they
 // are blocked on the work itself.
 
@@ -36,6 +38,7 @@ const { defaultOf } = require("./rules-registry");
 const { defaultBranch, currentBranch } = require("./policy");
 const { resolveDiffBase } = require("./diff-base");
 const { collectNeedsYou } = require("./todo");
+const { shownIdeas, printIdeasBlock } = require("./ideas");
 const { withReadMemo } = require("./read-memo");
 
 const TIER_LABELS = {
@@ -158,39 +161,37 @@ function recoveryItems(model) {
   return items;
 }
 
-// Read-only: shares one memo with the status model it builds (story 34-02).
-function buildQueue() {
-  return withReadMemo(readQueue);
-}
-
-function readQueue() {
-  const config = readConfig(cwd);
-  const model = buildStatusModel(config);
-  // Proof is read where the story's work is: a story with a linked worktree
-  // keeps its verify evidence there, not here.
+// Proof is read where the story's work is: a story with a linked worktree
+// keeps its verify evidence there, not here.
+function proofReader() {
   const verifyByRoot = new Map();
-  const proofOf = (story) => {
+  return (story) => {
     const root = story.worktree ? path.join(cwd, story.worktree) : cwd;
     if (!verifyByRoot.has(root)) verifyByRoot.set(root, latestVerifyByStoryDir(root));
     return storyProof(verifyByRoot.get(root), story, root);
   };
-  // A command for a story whose work is in another checkout runs there.
-  const there = (story, command) =>
-    story.worktree && path.join(cwd, story.worktree) !== cwd ? `cd ${story.worktree} && ${command}` : command;
-  const base = defaultBranch(cwd);
-  const storyMode = shipMode(config) === "story";
+}
 
-  const items = recoveryItems(model);
+// A command for a story whose work is in another checkout runs there.
+function runThere(story, command) {
+  return story.worktree && path.join(cwd, story.worktree) !== cwd ? `cd ${story.worktree} && ${command}` : command;
+}
 
-  for (const epic of model.epics) {
-    for (const story of epic.stories) {
-      const item = storyItem(epic, story, { proof: proofOf(story), there, base, storyMode });
-      if (item) items.push(item);
-    }
+// A proven story: a STRICT review still owed, or work not shipped yet.
+function provenStoryItem(epic, story, { base, storyMode }) {
+  const location = storyLocation(story);
+  const reviewGap = location ? strictReviewGap(location, story) : null;
+
+  if (reviewGap) {
+    return {
+      tier: 5,
+      epic: epic.name,
+      story: story.name,
+      message: `"${story.name}" is STRICT-tier and ${reviewGap} — run /flow-review before landing/shipping`,
+      command: null,
+    };
   }
-
-  items.sort((a, b) => a.tier - b.tier);
-  return items;
+  return landOrShipItem(epic, story, location, { base, storyMode });
 }
 
 // A proven story's next step (tier 6). Under `ship: "story"`, once GitHub
@@ -218,8 +219,8 @@ function landOrShipItem(epic, story, location, { base, storyMode }) {
   };
 }
 
-// The one queue item a story earns, if any — the tiers in order of precedence.
-function storyItem(epic, story, { proof, there, base, storyMode }) {
+// The one item a story ranks as, or null when there is nothing to do on it.
+function storyItem(epic, story, proof, { base, storyMode }) {
   const claimsDone = story.status === "done" || story.status === "verified";
 
   if (story.status === "blocked") {
@@ -230,7 +231,8 @@ function storyItem(epic, story, { proof, there, base, storyMode }) {
       message: `"${story.name}" is blocked`,
       command: null,
     };
-  } else if (claimsDone && proof !== "green") {
+  }
+  if (claimsDone && proof !== "green") {
     return {
       tier: 3,
       epic: epic.name,
@@ -241,31 +243,20 @@ function storyItem(epic, story, { proof, there, base, storyMode }) {
           : proof === "stale"
             ? `"${story.name}" is marked ${story.status} but the code moved since its last green verify`
             : `"${story.name}" is marked ${story.status} but has no captured verify — a written status is not proof`,
-      command: there(story, `ai-flow verify --story ${story.path}`),
+      command: runThere(story, `ai-flow verify --story ${story.path}`),
     };
-  } else if (story.status === "stale") {
+  }
+  if (story.status === "stale") {
     return {
       tier: 4,
       epic: epic.name,
       story: story.name,
       message: `"${story.name}" verify is stale — the code moved since the last green run`,
-      command: there(story, `ai-flow verify --story ${story.path}`),
+      command: runThere(story, `ai-flow verify --story ${story.path}`),
     };
-  } else if (claimsDone) {
-    const location = storyLocation(story);
-    const reviewGap = location ? strictReviewGap(location, story) : null;
-
-    if (reviewGap) {
-      return {
-        tier: 5,
-        epic: epic.name,
-        story: story.name,
-        message: `"${story.name}" is STRICT-tier and ${reviewGap} — run /flow-review before landing/shipping`,
-        command: null,
-      };
-    }
-    return landOrShipItem(epic, story, location, { base, storyMode });
-  } else if (story.status === "planned" && !story.worktree) {
+  }
+  if (claimsDone) return provenStoryItem(epic, story, { base, storyMode });
+  if (story.status === "planned" && !story.worktree) {
     return {
       tier: 7,
       epic: epic.name,
@@ -275,6 +266,33 @@ function storyItem(epic, story, { proof, there, base, storyMode }) {
     };
   }
   return null;
+}
+
+// The ranked items, and the epics they were read from (the Ideas block reuses
+// them rather than listing the stories a second time).
+function rankQueue() {
+  const config = readConfig(cwd);
+  const model = buildStatusModel(config);
+  const proofOf = proofReader();
+  const base = defaultBranch(cwd);
+  const storyMode = shipMode(config) === "story";
+
+  const items = recoveryItems(model);
+
+  for (const epic of model.epics) {
+    for (const story of epic.stories) {
+      const item = storyItem(epic, story, proofOf(story), { base, storyMode });
+      if (item) items.push(item);
+    }
+  }
+
+  items.sort((a, b) => a.tier - b.tier);
+  return { items, epics: model.epics };
+}
+
+// Read-only: shares one memo with the status model it builds (story 34-02).
+function buildQueue() {
+  return withReadMemo(rankQueue).items;
 }
 
 function printItem(item, index) {
@@ -330,11 +348,13 @@ function printNeedsYouLines(entries) {
 }
 
 function next({ all = false, json = false } = {}) {
-  // One memo for both reads: the to-do scan lists the same epics again.
-  const { items, needsYou } = withReadMemo(() => ({ items: buildQueue(), needsYou: collectNeedsYou(cwd) }));
+  // One memo for both reads: the to-do scan lists the same epics again (story 34-02).
+  const { items, epics, needsYou } = withReadMemo(() => ({ ...rankQueue(), needsYou: collectNeedsYou(cwd) }));
+  // story-28-01: ideas only when no tier has a command — they never outrank work.
+  const ideas = items.length === 0 ? shownIdeas(cwd, { epics }) : [];
 
   if (json) {
-    log(JSON.stringify({ items: all ? items : items.slice(0, 1), needsYou }, null, 2));
+    log(JSON.stringify({ items: all ? items : items.slice(0, 1), needsYou, ideas }, null, 2));
     return;
   }
 
@@ -345,6 +365,7 @@ function next({ all = false, json = false } = {}) {
       log("No command to run — but we need you:");
       printNeedsYouLines(needsYou);
     }
+    printIdeasBlock(ideas);
     return;
   }
 

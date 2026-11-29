@@ -42,6 +42,7 @@ const {
   combineRisk,
 } = require("./harness");
 const { computeReviewStatus } = require("./status");
+const { archivedStories } = require("./epic-index");
 
 function epicNameFromPath(epicPath) {
   return path.basename(epicPath);
@@ -276,6 +277,11 @@ function chainIsFinished(cwd, epicPath, chainIdOf, storyDirs, chainId) {
   }
 
   const storyByName = new Map(epic.stories.map((story) => [story.name, story]));
+  let archived = null;
+  const archivedDirs = () => {
+    if (!archived) archived = new Set(archivedStories(cwd).filter((record) => record.epic === epicName).map((record) => record.dir));
+    return archived;
+  };
   const verifyByDir = latestVerifyByStoryDir(cwd);
   const { config: harnessConfig } = readHarnessConfig(cwd);
   const diffFiles = riskPathsInDiff(cwd);
@@ -290,7 +296,12 @@ function chainIsFinished(cwd, epicPath, chainIdOf, storyDirs, chainId) {
     // `chainIdOf` exists — a member with no matching story here would mean
     // `storage` and the backbone disagree about what's in `## Stories`,
     // not a real gap; treat as not-finished rather than guessing.
-    if (!story) return { finished: false, reason: "chain-not-finished" };
+    if (!story) {
+      // An archived member (story 31-04) passed the archive's gate — finished
+      // and merged — before it left the checkout: it never blocks its chain.
+      if (archivedDirs().has(dirName)) continue;
+      return { finished: false, reason: "chain-not-finished" };
+    }
 
     const claimsDone = story.status === "done" || story.status === "verified";
     if (!claimsDone) return { finished: false, reason: "chain-not-finished" };

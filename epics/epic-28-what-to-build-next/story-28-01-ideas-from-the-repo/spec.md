@@ -11,7 +11,7 @@ plan, park or kill each in one command.
 
 - **Ledger.** `docs/ideas.md`, created on first write, one line per idea:
   `- [<status>] <what> — why: <one line> — source: <kind>:<ref> — size: story|epic — id: <id>`
-  - `status`: `proposed`, `planned → <epic path>`, `parked`, `killed: <reason>`.
+  - `status`: `proposed`, `planned` (a hand-written `planned → <epic path>` is read as `planned`; see plan.md Decisions), `parked`, `killed: <reason>`.
   - `kind`: `deferred` (story path + criterion), `assumption` (epic path),
     `roadmap` (file:line), `later` (epic index path + item), `marker`
     (file:line), `user-stated` (date), `repo-observed` (path, 28-02).
@@ -31,28 +31,31 @@ plan, park or kill each in one command.
     and generated code.
   New candidates are appended `proposed`; existing ids (any status) are
   never re-added.
-- **`next` Ideas block.** Printed only when no tier yields a command (below
+- **`next` Ideas block.** Printed only when no tier yields an item — one
+  without a command (a blocked story, a STRICT story waiting on `/flow-review`)
+  hides it too (below
   the 26-07 We need you block if any): three `proposed` ideas at most,
   ordered roadmap → deferred → assumption → later → marker, then oldest
   first; one line each (`<id> <what> (size) — <kind>`), then
   `ai-flow idea plan <id>` as the suggested command. `--json` adds `ideas`.
 - **Commands.** `ai-flow idea plan <id>` marks `planned` and prints the
   `/flow-plan` prompt to paste (idea text + source); `park <id>`;
-  `kill <id> "<reason>"` (reason required); `ai-flow ideas` lists all with
-  status.
+  `kill <id> "<reason>"` (reason required); a `killed:` line is changed only
+  with `--force`, and an id on several lines is refused ("appears N times");
+  `ai-flow ideas` lists all with status, duplicates flagged.
 - **Never more.** No idea is shown while a story has something to run; no
   idea without a source; no automatic planning.
 
 ## Acceptance Criteria
 
-- [ ] Given a repo with one `[~]` criterion, one `Assumption (unconfirmed)` and two unchecked roadmap lines, when `ai-flow ideas scan` runs, then `docs/ideas.md` holds 4 `proposed` lines, each with `source:` and `id:`.
-- [ ] Given the scan run twice, when the second run ends, then `docs/ideas.md` is unchanged.
-- [ ] Given an idea killed with a reason, when its source is rescanned, then it is not re-added and `next` never shows it.
-- [ ] Given a planned story with a command to run, when `ai-flow next` runs, then no Ideas block is printed.
-- [ ] Given no story left to run and 5 proposed ideas, when `ai-flow next` runs, then it prints exactly 3, roadmap first, and suggests `ai-flow idea plan <id>`.
-- [ ] Given `ai-flow idea kill <id>` without a reason, when it runs, then it exits non-zero and changes nothing.
-- [ ] Given `ideas.markers: ["À venir"]` and a schema comment containing it, when the scan runs, then a `marker` idea points at that file:line; the same text in a test file is ignored.
-- [ ] Given `next --json` with ideas shown, then the output has an `ideas` array with id, what, size, source.
+- [x] Given a repo with one `[~]` criterion, one `Assumption (unconfirmed)` and two unchecked roadmap lines, when `ai-flow ideas scan` runs, then `docs/ideas.md` holds 4 `proposed` lines, each with `source:` and `id:`.
+- [x] Given the scan run twice, when the second run ends, then `docs/ideas.md` is unchanged.
+- [x] Given an idea killed with a reason, when its source is rescanned, then it is not re-added and `next` never shows it.
+- [x] Given a planned story with a command to run, when `ai-flow next` runs, then no Ideas block is printed.
+- [x] Given no story left to run and 5 proposed ideas, when `ai-flow next` runs, then it prints exactly 3, roadmap first, and suggests `ai-flow idea plan <id>`.
+- [x] Given `ai-flow idea kill <id>` without a reason, when it runs, then it exits non-zero and changes nothing.
+- [x] Given `ideas.markers: ["À venir"]` and a schema comment containing it, when the scan runs, then a `marker` idea points at that file:line; the same text in a test file is ignored.
+- [x] Given `next --json` with ideas shown, then the output has an `ideas` array with id, what, size, source.
 
 ## Edge cases
 

@@ -29,7 +29,7 @@ const PURE = ['shell-writes', 'test-tokens'];
 // checks with install diagnostics (templates, storage, platforms) that need
 // splitting out before it can be called core.
 const LAYER = [
-  'archive', 'doctor', 'epic-numbers', 'backbone', 'claude-plugin', 'next', 'placement-store', 'plugin', 'recover',
+  'archive', 'archive-restore', 'doctor', 'epic-numbers', 'backbone', 'claude-plugin', 'next', 'placement-store', 'plugin', 'recover',
   'fix-recipes', 'quality-recipes', 'review', 'run', 'security-recipes', 'ship', 'skills', 'speckit', 'status', 'story-links', 'templates', 'todo', 'worktree',
   'worktree-plan', 'herdr',
   // install, platform wiring and CLI plumbing: not needed to guard or prove
@@ -37,6 +37,8 @@ const LAYER = [
   'opencode', 'opencode-config', 'rules', 'settings', 'trace', 'uninstall', 'unwire', 'usage',
   // story 26-03: reads the project's docs for stale references; doctor and rules call it
   'docs-check', 'docs-markdown',
+  // story 28-01: what the repository names as next; next reads it
+  'ideas',
   // story 29-08: GitHub branch protection; init, ship and doctor call it
   'protect',
   // story 29-09: ship: "story" — dependency order, watch-and-merge, merged PR
