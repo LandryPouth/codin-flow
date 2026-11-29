@@ -116,3 +116,13 @@ No P0/P1. 44/44 on the four touched test files.
 - [x] P2 — `test/worktree-land-proof-reuse.test.js:64-68`: `verifyStory` commits the run files, so no end-to-end test exercises the real case where `.coding-flow/runs/` is gitignored and `recordLand` must copy the proof (`worktree.js:1201-1204`) before the worktree is removed. Add one end-to-end variant with `.coding-flow/runs/` ignored and no evidence commit; assert `provedBy.evidence` exists in the target after land and the counter is 1. (fixed: end-to-end test with `.coding-flow/runs/` gitignored and no evidence commit; red when recordLand runs after the cleanup)
 - [x] P3 — `templates/.claude/skills/flow-run/SKILL.md:60` and `docs/plans/autonomous-run.md:23` say "landing merges it"; land rebases then fast-forwards. Reword: "landing brings the base in (a rebase) and proves the result". (fixed: both reworded to "brings the base in (a rebase) and proves the result"; plugin synced)
 - [x] P3 — `scripts/tree-proved.js:482-484` trusts any `ok` verify of the tree+policy; it holds because `config.validation` is in the policy fingerprint. Say so in one comment line. (fixed: one comment line above the proof filter)
+
+### Round 4 — FAIL (fresh reviewer, lens: concurrency, state on disk, failure in the middle)
+
+- [ ] P1 — `bin/lib/worktree.js:1138-1160` `reusableStoryProof` reuses an older green story verify even when the target holds a newer red verify of the same tree and policy (`land --reverify` red → rolled back → plain `land` skips the re-verify and lands the tree as "proved"). Contradicts "the last verify of a tree decides", which pre-push already enforces (`scripts/tree-proved.js:55-57`).
+- [ ] P2 — `worktree.js:984-990`: a crash between the fast-forward and `recordLand` on the reuse path, then a retry through `alreadyLanded`, cleans up the worktree with no land record (and, runs gitignored, the proof is gone). Untidy, not a false proof.
+- [ ] P3 — `worktree.js:1173-1176` `recordLand` copies the proof with a non-atomic `copyFileSync`, and skips the copy when a file of the same name exists even if it is a different run.
+
+### Orchestrator decision after round 4 (cap reached) — narrow the claim
+
+Four rounds is the cap. The claim is narrowed rather than iterated: **land reuses a story proof only when the target holds no verify of that tree and policy other than the story's own** (any verify of the same tree in the target — red, or simply different — sends land back to a full re-verify). That is strictly more conservative than the P1 fix the reviewer proposed and cannot reuse a proof a later run contradicts. P2 and P3 are fixed in the same pass. One focused confirmation of the narrowed rule closes the story.
