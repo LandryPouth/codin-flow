@@ -1,0 +1,510 @@
+"use strict";
+
+// The vault (story 21-02): one Markdown folder the maintainer owns, readable in
+// Obsidian, where every project Coding Flow runs on writes what it learned.
+//
+// Opt-in, like Herdr (herdr.js): off and silent until a vault is provided —
+// `ai-flow vault init <path>` records `vault.path` in the user's global config
+// ($XDG_CONFIG_HOME/coding-flow/config.json, else ~/.config/coding-flow/config.json),
+// or `AI_FLOW_VAULT=<absolute path>` names one for a shell. `AI_FLOW_VAULT=0`
+// turns it off even when a path is recorded. Off, no command writes or prints
+// anything about a vault; only `vault status` says it is off.
+//
+// This file is the only writer (the storage seam): callers hand it a kind, a
+// subject and a content (`openVault(...).write(kind, subject, content)`), never
+// a path. It writes only under `coding-flow/`, never the vault's human zones
+// (Home.md, inbox/, preferences/, _templates/, AGENTS.md). Every write is a
+// temp file in the same folder, then a rename. When the vault is the root of its
+// own git repository, the files just written — those alone — are committed;
+// nothing is ever pushed (the vault's own hook does that).
+//
+// Zero dependencies; `git` is an optional shell-out.
+
+const crypto = require("crypto");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { spawnSync } = require("child_process");
+
+const { readJson, writeJson, samePath, canonicalPath, log } = require("./util");
+const { readHarnessConfig } = require("./harness-config");
+const { getSecretPatterns } = require("./security-policy");
+const { sanitizePayload } = require("./vault-sanitize");
+
+const LAYOUT = [
+  "coding-flow",
+  "coding-flow/projects",
+  "coding-flow/patterns",
+  "coding-flow/proposals",
+  "coding-flow/experiments",
+  "coding-flow/playbooks",
+];
+const MONTH = /^\d{4}-\d{2}$/;
+const HEADER = "| Date | Story | Title | Mode | Rounds | Verdicts | P0 | P1 | P2 | P3 | PR | Proof | Duration |";
+
+function isDir(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+// --- the user's global config (26-10's machine config absorbs this later) ---
+
+function globalConfigPath(env = process.env) {
+  const xdg = env.XDG_CONFIG_HOME;
+  const base = xdg && path.isAbsolute(xdg) ? xdg : path.join(env.HOME || os.homedir(), ".config");
+  return path.join(base, "coding-flow", "config.json");
+}
+
+// The config as an object. `strict`: a file that exists and does not parse is
+// an error (it is the user's, and is never overwritten), not an empty config.
+function readGlobalConfig(env = process.env, { strict = false } = {}) {
+  const file = globalConfigPath(env);
+  const unreadable = {};
+  const config = readJson(file, unreadable);
+  if (config === unreadable && strict && fs.existsSync(file)) {
+    throw new Error(`${file} is not valid JSON; fix it by hand, nothing was changed`);
+  }
+  return config && typeof config === "object" && !Array.isArray(config) ? config : {};
+}
+
+function vaultSettings(env = process.env) {
+  const vault = readGlobalConfig(env).vault;
+  return vault && typeof vault === "object" && !Array.isArray(vault) ? vault : {};
+}
+
+function recordVaultPath(env, vaultPath) {
+  const config = readGlobalConfig(env, { strict: true });
+  const vault = config.vault && typeof config.vault === "object" ? config.vault : {};
+  writeJson(globalConfigPath(env), { ...config, vault: { ...vault, path: vaultPath } });
+}
+
+// --- on / off -----------------------------------------------------------------
+
+// `{ on, source: "env" | "config" | "off", path }`. The environment wins over
+// the config, both ways.
+function vaultState(env = process.env) {
+  const named = env.AI_FLOW_VAULT;
+  if (named === "0") return { on: false, source: "env", path: null };
+  if (named) return { on: true, source: "env", path: named };
+  const recorded = vaultSettings(env).path;
+  if (typeof recorded === "string" && recorded) return { on: true, source: "config", path: recorded };
+  return { on: false, source: "off", path: null };
+}
+
+function vaultActive(env = process.env) {
+  return vaultState(env).on;
+}
+
+// --- where a vault may live ----------------------------------------------------
+
+function pathProblem(target, platform = process.platform) {
+  if (platform !== "win32" && /^[A-Za-z]:[\\/]/.test(target)) {
+    const rest = target.slice(3).replace(/\\/g, "/");
+    return `"${target}" is a Windows path; from here it is /mnt/${target[0].toLowerCase()}/${rest}`;
+  }
+  if (!path.isAbsolute(target)) return `the vault path must be absolute, got "${target}"`;
+  return null;
+}
+
+function nearestDir(dir) {
+  let current = dir;
+  while (!isDir(current)) {
+    const up = path.dirname(current);
+    if (up === current) return current;
+    current = up;
+  }
+  return current;
+}
+
+function repoTopLevel(dir, env = process.env) {
+  const res = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: nearestDir(dir), encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] });
+  return res.status === 0 && res.stdout.trim() ? res.stdout.trim() : null;
+}
+
+// Why this folder cannot be a vault, or null. A folder inside another
+// repository's working tree is refused; the root of its own repository is not.
+function locationProblem(vault, env) {
+  const top = repoTopLevel(vault, env);
+  if (top && !samePath(top, vault)) {
+    return `${vault} is inside the git working tree of ${top}; a vault lives outside every project (the root of its own repository is fine)`;
+  }
+  return null;
+}
+
+function initRefusal(target, { adopt, env }) {
+  const problem = pathProblem(target);
+  if (problem) return problem;
+  const vault = path.resolve(target);
+  if (fs.existsSync(vault) && !isDir(vault)) return `${vault} is a file, not a folder`;
+  const elsewhere = locationProblem(vault, env);
+  if (elsewhere) return elsewhere;
+  const occupied = isDir(vault) && fs.readdirSync(vault).some((name) => name !== ".git");
+  if (occupied && !isDir(path.join(vault, "coding-flow")) && !adopt) {
+    return `${vault} is not empty and has no coding-flow/ folder; run again with --adopt to keep every file there and only add what is missing`;
+  }
+  return null;
+}
+
+// --- writing ------------------------------------------------------------------
+
+function atomicWrite(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  fs.writeFileSync(tmp, content);
+  try {
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+function readmeText() {
+  return [
+    "---",
+    "type: coding-flow-index",
+    "---",
+    "",
+    "# Coding Flow",
+    "",
+    "Written by `ai-flow`, one way: nothing here is read back by a run. Only this",
+    "folder is written; the rest of the vault is yours.",
+    "",
+    "- `projects/<alias>/<alias>.md`: one note per project, linked from its other notes.",
+    "- `projects/<alias>/landed/<yyyy-mm>.md`: one row per landed story (rounds, findings, PR, duration).",
+    "- `projects/<alias>/events/<yyyy-mm>.jsonl`: the same, as sanitized events.",
+    "- `projects/<alias>/insights/` and `epics/`: insights and epic reports, once those exports exist.",
+    "- `patterns/`, `proposals/`, `experiments/`, `playbooks/`: what is learned across projects.",
+    "",
+    "Only repo-relative paths, metrics, categories, ids, slugs and titles are written:",
+    "no source, command output, transcript, env value, absolute path, host or user name.",
+    "",
+  ].join("\n");
+}
+
+function landedNote(alias, month) {
+  return [
+    "---",
+    "type: coding-flow-landed",
+    `project: ${alias}`,
+    `month: ${month}`,
+    "---",
+    "",
+    `# ${alias}: stories landed in ${month}`,
+    "",
+    `Project: [[coding-flow/projects/${alias}/${alias}|${alias}]] · Index: [[coding-flow/README|Coding Flow]]`,
+    "",
+    HEADER,
+    `|${" --- |".repeat(13)}`,
+    "",
+  ].join("\n");
+}
+
+function projectNote(alias, id) {
+  return [
+    "---",
+    "type: coding-flow-project",
+    `project: ${alias}`,
+    `project-id: ${id}`,
+    "---",
+    "",
+    `# ${alias}`,
+    "",
+    "What Coding Flow learned on this project. Its landed stories are in `landed/`, one note a month,",
+    "each linking back here. Index: [[coding-flow/README|Coding Flow]].",
+    "",
+  ].join("\n");
+}
+
+function cell(value) {
+  return value === undefined || value === null || value === "" ? "—" : String(value).replace(/\|/g, "\\|");
+}
+
+function duration(minutes) {
+  if (!Number.isInteger(minutes)) return undefined;
+  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`;
+}
+
+function rowOf(entry) {
+  const findings = entry.findings;
+  const count = (key) => (findings ? findings[key] || 0 : undefined);
+  return `| ${[
+    entry.date && entry.date.slice(0, 10), entry.story, entry.title, entry.mode, entry.rounds,
+    entry.verdicts && entry.verdicts.join(", "), count("p0"), count("p1"), count("p2"), count("p3"),
+    entry.pr && `#${entry.pr}`, entry.proof, duration(entry.durationMin),
+  ].map(cell).join(" | ")} |`;
+}
+
+const KINDS = {
+  landed: (alias, month) => `coding-flow/projects/${alias}/landed/${month}.md`,
+  event: (alias, month) => `coding-flow/projects/${alias}/events/${month}.jsonl`,
+  project: (alias) => `coding-flow/projects/${alias}/${alias}.md`,
+};
+
+// The file's next content for this kind, or null when there is nothing to add.
+function nextContent(kind, before, { alias, subject, content }) {
+  if (kind === "landed") {
+    const base = before === null ? landedNote(alias, subject) : before.endsWith("\n") ? before : `${before}\n`;
+    return `${base}${rowOf(content)}\n`;
+  }
+  if (kind === "event") return `${before || ""}${JSON.stringify(content)}\n`;
+  return before === null ? content : null;
+}
+
+function writeKind(vault, alias, kind, subject, content, dryRun) {
+  if (!KINDS[kind]) throw new Error(`unknown vault kind "${kind}"`);
+  if (kind !== "project" && !MONTH.test(subject)) throw new Error(`a ${kind} note needs a yyyy-mm month, got "${subject}"`);
+  const rel = KINDS[kind](alias, subject);
+  const file = path.join(vault, ...rel.split("/"));
+  const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+  const after = nextContent(kind, before, { alias, subject, content });
+  if (after === null) return null;
+  if (!dryRun) atomicWrite(file, after);
+  return rel;
+}
+
+// --- the project ----------------------------------------------------------------
+
+function git(cwd, args, env = process.env) {
+  return spawnSync("git", args, { cwd, encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] });
+}
+
+// The main checkout, also from one of its worktrees: its name is the alias.
+function mainCheckout(root) {
+  const res = git(root, ["rev-parse", "--git-common-dir"]);
+  return res.status === 0 && res.stdout.trim() ? path.dirname(path.resolve(root, res.stdout.trim())) : root;
+}
+
+function slugify(name) {
+  return name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[-.]+|-+$/g, "") || "project";
+}
+
+function projectAlias(root) {
+  const config = readJson(path.join(root, ".coding-flow", "config.json"), {});
+  const alias = config && config.vault && config.vault.alias;
+  return slugify(typeof alias === "string" && alias.trim() ? alias.trim() : path.basename(mainCheckout(root)));
+}
+
+// Who the alias belongs to, without naming a path: the repository's first
+// commit, hashed (the same in every clone and worktree).
+function projectId(root) {
+  const res = git(root, ["rev-list", "--max-parents=0", "HEAD"]);
+  const first = res.status === 0 ? res.stdout.trim().split(/\s+/).sort()[0] : "";
+  return crypto.createHash("sha256").update(first || canonicalPath(mainCheckout(root))).digest("hex").slice(0, 16);
+}
+
+function claimProject(vault, root, dryRun) {
+  const id = projectId(root);
+  const note = path.join(vault.path, ...KINDS.project(vault.alias).split("/"));
+  if (fs.existsSync(note)) {
+    const owner = /^project-id:\s*(\S+)/m.exec(fs.readFileSync(note, "utf8"));
+    if (owner && owner[1] !== id) {
+      throw new Error(
+        `the alias "${vault.alias}" belongs to another project in the vault; ` +
+          'set "vault": { "alias": "<another name>" } in .coding-flow/config.json',
+      );
+    }
+    return;
+  }
+  vault.write("project", vault.alias, projectNote(vault.alias, id), { dryRun });
+}
+
+// The vault named by the env or the config, ready to write, or null when off.
+function openVault({ root, env = process.env }) {
+  const state = vaultState(env);
+  if (!state.on) return null;
+  const problem = pathProblem(state.path);
+  if (problem) throw new Error(problem);
+  const vaultPath = path.resolve(state.path);
+  if (!isDir(vaultPath)) throw new Error(`the vault folder ${vaultPath} does not exist; run \`ai-flow vault init <path>\``);
+  const elsewhere = locationProblem(vaultPath, env);
+  if (elsewhere) throw new Error(elsewhere);
+  const alias = projectAlias(root);
+  const written = [];
+  return {
+    path: vaultPath,
+    alias,
+    source: state.source,
+    written,
+    write(kind, subject, content, { dryRun = false } = {}) {
+      const rel = writeKind(vaultPath, alias, kind, subject, content, dryRun);
+      if (rel && !written.includes(rel)) written.push(rel);
+      return rel;
+    },
+  };
+}
+
+// --- committing its own files --------------------------------------------------
+
+function firstLine(text) {
+  return (text || "").trim().split(/\r?\n/)[0] || "no output";
+}
+
+function commitOwnFiles(vaultPath, files, message, env = process.env) {
+  if (files.length === 0 || vaultSettings(env).commit === false) return false;
+  const top = git(vaultPath, ["rev-parse", "--show-toplevel"], env);
+  if (top.status !== 0 || !samePath(top.stdout.trim(), vaultPath)) return false;
+  const staged = git(vaultPath, ["diff", "--cached", "--name-only"], env);
+  if (staged.status === 0 && staged.stdout.trim()) {
+    throw new Error("the vault's index already holds staged changes ai-flow did not make; its files are written, not committed");
+  }
+  const add = git(vaultPath, ["add", "--", ...files], env);
+  if (add.status !== 0) throw new Error(`git add failed in the vault: ${firstLine(add.stderr)}`);
+  const commit = git(vaultPath, ["commit", "-q", "-m", message, "--", ...files], env);
+  if (commit.status !== 0) {
+    git(vaultPath, ["reset", "-q", "--", ...files], env);
+    throw new Error(`the vault commit failed: ${firstLine(commit.stderr || commit.stdout)}; its files are written, not committed`);
+  }
+  return true;
+}
+
+// --- exporting -------------------------------------------------------------------
+
+function secretPatternsOf(root) {
+  try {
+    return getSecretPatterns(readHarnessConfig(root).config);
+  } catch {
+    return getSecretPatterns(null);
+  }
+}
+
+// The story slugs already in this project's landed notes.
+function landedStories(vaultPath, alias) {
+  const dir = path.join(vaultPath, "coding-flow", "projects", alias, "landed");
+  const stories = new Set();
+  if (!isDir(dir)) return stories;
+  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith(".md"))) {
+    for (const line of fs.readFileSync(path.join(dir, name), "utf8").split(/\r?\n/)) {
+      const row = /^\| [^|]+ \| ([^|\s]+) \|/.exec(line);
+      if (row && row[1] !== "Story" && row[1] !== "---") stories.add(row[1]);
+    }
+  }
+  return stories;
+}
+
+// Writes one landed row and one event per payload whose story is not in the
+// vault yet. Every payload is sanitized first; one the secret detector fires on
+// refuses the whole export before anything is written.
+function exportLanded(payloads, { root, env = process.env, dryRun = false, message }) {
+  const vault = openVault({ root, env });
+  if (!vault) return null;
+  const patterns = secretPatternsOf(root);
+  const clean = payloads.map((payload) => sanitizePayload({ ...payload, project: vault.alias }, { patterns }));
+  const refused = clean.find((result) => result.refused);
+  if (refused) {
+    throw new Error(`export refused: the secret detector fired on the field "${refused.refused.field}" (${refused.refused.pattern}); nothing was written`);
+  }
+  claimProject(vault, root, dryRun);
+  const known = landedStories(vault.path, vault.alias);
+  let rows = 0;
+  for (const entry of clean.map((result) => result.value)) {
+    if (!entry.story || !entry.month || known.has(entry.story)) continue;
+    vault.write("landed", entry.month, entry, { dryRun });
+    vault.write("event", entry.month, entry, { dryRun });
+    known.add(entry.story);
+    rows += 1;
+  }
+  const committed = !dryRun && commitOwnFiles(vault.path, vault.written, message || `vault: ai-flow ${vault.alias} export`, env);
+  return { vault: vault.path, alias: vault.alias, rows, skipped: payloads.length - rows, files: vault.written, committed, dryRun };
+}
+
+// The land's export point: one row for the story just landed. Never throws and
+// never changes the land's exit code: a failure is one line on stderr. Off, it
+// does nothing at all.
+function recordLand(payload, { root, env = process.env } = {}) {
+  if (!payload || !vaultActive(env)) return null;
+  try {
+    const result = exportLanded([payload], { root, env, message: `vault: ai-flow ${projectAlias(root)} ${payload.story}` });
+    if (result && result.rows > 0) {
+      log(`vault: ${payload.story} recorded in ${result.files.find((file) => file.includes("/landed/"))}${result.committed ? " (committed)" : ""}`);
+    }
+    return result;
+  } catch (err) {
+    process.stderr.write(`vault: ${err.message}\n`);
+    return null;
+  }
+}
+
+// --- init and status ------------------------------------------------------------
+
+// Creates what is missing of the layout and `coding-flow/README.md`, never
+// touching a file already there, and records the path in the global config.
+function vaultInit(target, { adopt = false, dryRun = false, env = process.env } = {}) {
+  const refusal = initRefusal(target, { adopt, env });
+  if (refusal) throw new Error(refusal);
+  const vaultPath = path.resolve(target);
+  const created = LAYOUT.filter((rel) => !isDir(path.join(vaultPath, ...rel.split("/"))));
+  const readme = path.join(vaultPath, "coding-flow", "README.md");
+  const writesReadme = !fs.existsSync(readme);
+  const records = vaultSettings(env).path !== vaultPath;
+  if (records) readGlobalConfig(env, { strict: true });
+
+  let committed = false;
+  if (!dryRun) {
+    for (const rel of created) fs.mkdirSync(path.join(vaultPath, ...rel.split("/")), { recursive: true });
+    if (writesReadme) atomicWrite(readme, readmeText());
+    if (records) recordVaultPath(env, vaultPath);
+    if (writesReadme) committed = commitOwnFiles(vaultPath, ["coding-flow/README.md"], "vault: ai-flow init", env);
+  }
+  return { path: vaultPath, created, readme: writesReadme, configFile: globalConfigPath(env), recorded: records, committed, dryRun };
+}
+
+function countLines(dir, suffix, keep) {
+  if (!isDir(dir)) return 0;
+  return fs
+    .readdirSync(dir)
+    .filter((name) => name.endsWith(suffix))
+    .reduce((total, name) => total + fs.readFileSync(path.join(dir, name), "utf8").split(/\r?\n/).filter(keep).length, 0);
+}
+
+// On or off and which source decided; when on, the path, this project's alias,
+// its last landed date and its counts.
+function vaultStatus({ root, env = process.env }) {
+  const state = vaultState(env);
+  if (!state.on) return { on: false, source: state.source };
+  const vaultPath = path.isAbsolute(state.path) ? path.resolve(state.path) : state.path;
+  const alias = projectAlias(root);
+  const project = path.join(vaultPath, "coding-flow", "projects", alias);
+  const dates = [];
+  const landed = countLines(path.join(project, "landed"), ".md", (line) => {
+    const row = /^\| (\d{4}-\d{2}-\d{2}) \|/.exec(line);
+    if (row) dates.push(row[1]);
+    return Boolean(row);
+  });
+  return {
+    on: true,
+    source: state.source,
+    path: vaultPath,
+    exists: isDir(vaultPath),
+    problem: pathProblem(state.path),
+    alias,
+    landedRows: landed,
+    events: countLines(path.join(project, "events"), ".jsonl", (line) => line.trim() !== ""),
+    lastExport: dates.sort().pop() || null,
+  };
+}
+
+module.exports = {
+  LAYOUT,
+  globalConfigPath,
+  readGlobalConfig,
+  recordVaultPath,
+  vaultState,
+  vaultActive,
+  pathProblem,
+  initRefusal,
+  atomicWrite,
+  readmeText,
+  openVault,
+  projectAlias,
+  commitOwnFiles,
+  landedStories,
+  exportLanded,
+  recordLand,
+  git,
+  vaultInit,
+  vaultStatus,
+};
