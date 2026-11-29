@@ -76,6 +76,47 @@ l'automatisation que tu run actuellement".
 npm test
 ```
 
-## Status: planned
+## Status: in-progress
 
 ## Result
+
+`ship` setting (`manual` default, `story`, `epic`; `autoMergeEpic: true` is its
+alias) read by `config.js` `shipMode`, never written back. `ship: "story"`:
+`worktree autoland` (the flow-run closure) runs `ai-flow ship` instead of a local
+land (`worktree-plan.js` `landOrShipChain`); `ship.js` `mergeReadiness` picks the
+story or epic gate; `ship-story.js` holds the dependency order (tree edges,
+transitive; directory order without a tree), watch-and-merge, and the merged-PR
+lookup `worktree land` uses (`worktree.js` `landedElsewhere`).
+
+### Acceptance Traceability
+
+| Criterion | Test |
+|---|---|
+| 1. story + protected base: one PR, proof, auto-merge armed, nothing local | `test/ship-story.test.js::closing a story under ship: story ships its branch through one PR, arms auto-merge, and merges nothing locally`; `test/ship-story.test.js::ship: story on a protected base opens one PR with the proof and arms auto-merge, merging nothing locally` |
+| 2. manual / no setting: no PR at closure | `test/ship-story.test.js::closing a story under ship: manual (or no setting) opens no PR and lands locally, as today`; `test/ship-story.test.js::ship with ship: manual or no setting arms no auto-merge` |
+| 3. autoMergeEpic alias → epic, `rules` source | `test/ship-story.test.js::autoMergeEpic: true with no ship key behaves as epic, and rules shows where it came from`; `test/ship-story.test.js::an explicit ship key wins over autoMergeEpic, and rules says project`; `test/ship-story.test.js::doctor names the ship key: autoMergeEpic is read as ship epic, and ship: story is gated like epic` |
+| 4. dependency with open PR holds; sibling armed | `test/ship-story.test.js::ship: story holds a story behind the one it depends on, and arms a sibling with no edge`; `test/ship-story.test.js::dependencies follow the tree's edges, transitively; without a tree, directory order` |
+| 5. unprotectable base: PR without auto-merge, says why | `test/ship-story.test.js::a base with no admin rights to protect it: the PR opens without auto-merge and the output says why`; `test/ship-story.test.js::ship: story on a base that cannot be protected opens the PR without auto-merge, says why, and merges once every check is green` |
+| 6. merged on GitHub: land fast-forwards, removes, no second merge | `test/ship-story.test.js::worktree land on a story whose PR GitHub merged fast-forwards to the remote and removes the worktree and branch, no second merge`; `test/ship-story.test.js::worktree land refuses a merged PR's branch that has commits the PR never had, and removes nothing` |
+| 7. no protection: watch and merge, never with zero checks; protect's one line | `test/ship-story.test.js::ship: story on a base that cannot be protected opens the PR without auto-merge, says why, and merges once every check is green`; `test/ship-story.test.js::watch and merge never merges a PR with no checks at all`; `test/ship-story.test.js::watch and merge leaves the PR open when a check is red, and names it`; `test/ship-story.test.js::a base whose protection cannot be read is not watched and merged`; `test/ship-story.test.js::judgeChecks: green only when every check passed`; `test/ship-story.test.js::protect on a plan without branch protection reports it in one line, not the raw API error` |
+| 8. this repository uses `"ship": "story"` | `test/ship-story.test.js::this repository ships each story itself, and rules shows it` |
+
+### Decisions
+
+- Closure is `worktree autoland` in every mode: under `story` it ships (and, once
+  GitHub merged the PR, lands by fast-forward), so the skill never branches on
+  prose to avoid a local merge.
+- Watch-and-merge runs in `story` mode only, whenever the base is not gated and
+  GitHub was read (plan limit, auto-merge off, no admin, no CI, ruleset without a
+  checks rule, `protectBranches: false`); never when the protection or repository
+  could not be read. "Green" is every check `pass`: a skipped check leaves the PR
+  open (safe side). The merge is pinned with `--match-head-commit` and does not
+  pass `--delete-branch` (it would touch the local checkout); `land` removes the
+  local branch.
+- `land` on a merged PR refuses a branch with commits its PR never had, so
+  deleting the branch never loses unpushed work.
+
+### Rollback Notes
+
+Revert the commits; `"ship": "story"` in `.coding-flow/config.json` can be
+removed alone to return this repository to `manual`. No data migration.
