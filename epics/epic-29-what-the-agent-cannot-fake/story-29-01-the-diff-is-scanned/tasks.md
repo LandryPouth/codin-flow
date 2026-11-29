@@ -65,7 +65,10 @@ Review round 1: `.coding-flow/config.json` gains `scan.exclude:
 ["evals/benchmark/tasks/*/accept.spec.js"]` — the benchmark's acceptance specs
 import the files each task asks the agent to write, so they resolve to nothing
 here by design (16 `import.broken_relative_path` over the last 400 commits).
-The policy fingerprint changes with it.
+The policy fingerprint changes with it. The exclude is whole-file: every rule
+is off in those specs, not only `import.broken_relative_path` — a placeholder
+throw or a focused test added there is not reported either (`scan.rules` is
+per rule for the whole project, there is no per-file rule switch).
 
 ### Rollback Notes
 

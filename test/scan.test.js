@@ -397,3 +397,36 @@ test('bethl shapes: a root script requiring an undeclared package is found; @/ a
   const res = scanJson(dir);
   assert.deepEqual(res.json.findings.map((f) => [f.file, f.line, f.rule]), [['scripts/design-system-pdf.mjs', 3, 'import.phantom_dependency']]);
 });
+
+// Review round 2: an untracked code file the scan cannot read is not a clean scan.
+const cannotChmod = process.platform === 'win32' || (process.getuid && process.getuid() === 0);
+test('an untracked code file the scan cannot read → scan exits 3, verify records it not examined', { skip: cannotChmod && 'chmod 000 does not deny a read here' }, (t) => {
+  const dir = verifyRepo(t);
+  write(dir, 'src/locked.ts', PLACEHOLDER);
+  fs.chmodSync(path.join(dir, 'src/locked.ts'), 0o000);
+  try {
+    const res = run(dir, ['scan']);
+    assert.equal(res.code, 3, res.out);
+    assert.match(res.out, /could not run — .*src\/locked\.ts/);
+
+    const v = verify(dir);
+    assert.equal(v.json.scan.findings, undefined, v.out);
+    assert.match(v.json.scan.notExamined, /src\/locked\.ts/);
+  } finally {
+    fs.chmodSync(path.join(dir, 'src/locked.ts'), 0o644);
+  }
+});
+
+// Review round 2: the focused-test shapes still missed in round 1.
+test('test.only: test.describe.parallel.only, test.describe.serial.only and it.only.each`table` are focused tests', (t) => {
+  const dir = repo(t);
+  write(dir, 'e2e/a.spec.ts', 'test.describe.parallel.only("p", () => {});\ntest.describe.serial.only("s", () => {});\n');
+  write(dir, 'src/b.test.ts', 'it.only.each`\n  a | b\n`("t", () => {});\ntest.describe.parallel("not focused", () => {});\n');
+
+  const res = scanJson(dir);
+  assert.deepEqual(res.json.findings.map((f) => [f.file, f.line, f.rule]), [
+    ['e2e/a.spec.ts', 1, 'test.only'],
+    ['e2e/a.spec.ts', 2, 'test.only'],
+    ['src/b.test.ts', 1, 'test.only'],
+  ]);
+});

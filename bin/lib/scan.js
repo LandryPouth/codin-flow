@@ -32,7 +32,7 @@ const SKIPPED = /(?:^|\/)(?:node_modules|dist|build|coverage|\.next|generated|__
 const RULES = {
   "placeholder.not_implemented": {
     matches: 'an added `throw new …Error("…not implemented / unimplemented / stub…")` (with or without `new`), or a `throw` of a `NotImplemented…` class, outside a test file',
-    wrong: "an abstract method meant to be overridden, or a deliberate refusal worded the same way. Suppress it with a reason.",
+    wrong: "an abstract method meant to be overridden, a deliberate refusal worded the same way, or a real HTTP 501 error class (`NotImplementedException(\"x\")`, `HttpNotImplementedError()`). Suppress it with a reason.",
     fix: "implement it, or remove the branch if the story does not need it",
   },
   "import.phantom_dependency": {
@@ -46,7 +46,7 @@ const RULES = {
     fix: "fix the path or add the file",
   },
   "test.only": {
-    matches: "an added `.only(` or `.only.each(` (`it`, `test`, `describe`, `context`, `suite`, Playwright's `test.describe.only(`), `fit(` or `fdescribe(` in a test file (`.test.`, `.spec.`, `.cy.`, `__tests__/`…)",
+    matches: "an added `.only(`, `.only.each(` or `` .only.each`table` `` (`it`, `test`, `describe`, `context`, `suite`, Playwright's `test.describe.only(`, `test.describe.parallel.only(`, `test.describe.serial.only(`), `fit(` or `fdescribe(` in a test file (`.test.`, `.spec.`, `.cy.`, `__tests__/`…)",
     wrong: "a helper that happens to be named `fit` in a test file",
     fix: "remove it: the rest of the file silently stops running",
   },
@@ -59,8 +59,9 @@ const PLACEHOLDER_THROW = /\bthrow\s+(?:new\s+)?\w*Error\s*\(/g;
 // A class named for the placeholder needs no message: `throw new NotImplementedError()`.
 const PLACEHOLDER_CLASS = /\bthrow\s+(?:new\s+)?\w*NotImplemented\w*\b/;
 const PLACEHOLDER_TEXT = /^\s*\(\s*(["'`])[^"'`]*\b(?:not\s+(?:yet\s+)?implemented|unimplemented|stub(?:bed)?)\b/i;
-// `test.describe.only(` (Playwright) and `.only.each(` count; `foo.it.only(` does not.
-const ONLY = /(?<![\w.$])(?:(?:(?:test|it)\.)?(?:it|test|describe|context|suite)\.only(?:\.each)?|fit|fdescribe)\s*\(/;
+// `test.describe.only(` and `test.describe.parallel|serial.only(` (Playwright),
+// `.only.each(` and `` .only.each`table` `` count; `foo.it.only(` does not.
+const ONLY = /(?<![\w.$])(?:(?:(?:test|it)\.)?(?:it|test|describe|context|suite)\.(?:(?:parallel|serial)\.)?only(?:\.each\s*[(`]|\s*\()|(?:fit|fdescribe)\s*\()/;
 
 // --- configuration ------------------------------------------------------------
 
@@ -141,14 +142,22 @@ function collectDiff(root, { mode = "changed", range = null, mergeBase } = {}) {
 
   const base = mergeBase;
   const byFile = parseDiff(git(root, [...DIFF_ARGS, base || headOrEmpty(root)]));
+  // An untracked file that cannot be read is named, not skipped: the scan
+  // decides whether it was one to look at (`scanDiff` throws for it then).
+  const unreadable = [];
   for (const file of git(root, ["ls-files", "--others", "--exclude-standard", "--full-name"]).split("\n").filter(Boolean)) {
     const portable = normalizePortable(file);
     if (!CODE.test(portable)) continue;
     let content;
-    try { content = fs.readFileSync(path.join(root, portable), "utf8"); } catch { continue; }
+    try {
+      content = fs.readFileSync(path.join(root, portable), "utf8");
+    } catch (error) {
+      unreadable.push({ file: portable, reason: (error && error.code) || String(error) });
+      continue;
+    }
     byFile.set(portable, content.split("\n").map((text, i) => ({ line: i + 1, text: text.replace(/\r$/, "") })));
   }
-  return { base: base || "HEAD", byFile, read: (file) => fs.readFileSync(path.join(root, file), "utf8") };
+  return { base: base || "HEAD", byFile, unreadable, read: (file) => fs.readFileSync(path.join(root, file), "utf8") };
 }
 
 function gitTop(root) {
@@ -333,6 +342,8 @@ function scanDiff(projectRoot, options = {}) {
   const files = [...diff.byFile.entries()]
     .filter(([file, added]) => added.length > 0 && scannedFile(fromProject(file), scanConfig, harness))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const unread = (diff.unreadable || []).filter(({ file }) => scannedFile(fromProject(file), scanConfig, harness));
+  if (unread.length > 0) throw new Error(`cannot read ${unread.map(({ file, reason }) => `${file} (${reason})`).join(", ")}`);
   if (diff.read.prefetch) diff.read.prefetch(files.map(([file]) => file));
 
   for (const [file, added] of files) {
