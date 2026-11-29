@@ -57,6 +57,12 @@
 - **D8 — `--staged` and `--diff` read the new side from git** (`git cat-file
   --batch`, one spawn: one `git show` per file cost 7 s of 16 s on 556 files) but
   resolve imports against the working tree.
+- **D9 — a tree that is not a git repository reports `Scan: not examined — not a
+  git repository`**, and the summary counts it among the warnings. The spec says
+  a scan that cannot run is `not examined`, never clean; nothing was scanned, so
+  silence would be a false pass. `test/security-commands.test.js` (non-git
+  fixture) now accepts other warnings around `1 security command not examined`
+  but still fails if that warning disappears.
 
 ## Test plan
 

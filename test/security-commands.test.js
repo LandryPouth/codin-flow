@@ -86,7 +86,9 @@ test('a scanner that is not on PATH is not examined: a warning, not a pass', (t)
   assert.match(item.notExamined, /not found|127/);
 
   const text = verify(dir, { json: false });
-  assert.match(text.output, /passed, with warnings \(1 security command not examined\)/);
+  // The fixture is not a git repository, so the diff scan (29-01) is not examined
+  // either: the warning list may name it too, but must name the security command.
+  assert.match(text.output, /passed, with warnings \((?:[^)]*, )?1 security command not examined(?:, [^)]*)?\)/);
   assert.match(text.output, /\[not examined\] security: definitely-not-a-scanner-on-path/);
   assert.match(text.output, /a scanner that did not run found nothing because it looked at nothing/);
 });
