@@ -282,7 +282,9 @@ test("ship: story on a base that cannot be protected opens the PR without auto-m
   }), { config: { ship: "story" } });
   storyBranch(sb, "story-01-01-a");
   const before = mainSha(sb.repo);
-  sb.env.CODING_FLOW_WATCH_GRACE_MS = "5000";
+  // Long enough to wait out the first poll with no checks yet; green then
+  // counts once the same set is green twice, this far apart (round 3).
+  sb.env.CODING_FLOW_WATCH_GRACE_MS = "1000";
 
   const res = cli(sb, ["ship"]);
 
@@ -367,7 +369,8 @@ test("watch and merge waits for the pushed head: green checks on a stale head ne
   const calls = sb.calls();
   const mergeAt = calls.findIndex((call) => call.args[0] === "pr" && call.args[1] === "merge");
   assert.notEqual(mergeAt, -1, `merged once GitHub reports the pushed head\n${res.out}`);
-  assert.equal(calls.slice(0, mergeAt).filter(isPoll).length, 3, "nothing merged while GitHub still reported the stale head");
+  // Two stale polls, then the pushed head green on two polls in a row (round 3).
+  assert.equal(calls.slice(0, mergeAt).filter(isPoll).length, 4, "nothing merged while GitHub still reported the stale head");
   assert.deepEqual(calls[mergeAt].args.slice(-2), ["--match-head-commit", head]);
   assert.match(res.out, /Watch and merge: all 1 check\(s\) green — merged into "main"/);
 });
@@ -791,16 +794,25 @@ test("next under ship: story recommends worktree land once GitHub merged the sto
 
 // Round 2 review, P3: a watch that merged the PR lands right away, through
 // the same fast-forward as `land` after a merged PR.
-test("closing a story under ship: story whose watch merges the PR lands right away by fast-forward", { skip }, (t) => {
-  const { sb, wt, epic, story } = closedInItsWorktree(t, { ship: "story" }, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }] }));
+// A story closed in its worktree on a base that cannot be protected, whose
+// watch merges the PR on "GitHub" (the bare repository) as soon as its check
+// is green.
+function watchMergesOnGitHub(t, extra = {}) {
+  const closed = closedInItsWorktree(t, { ship: "story" }, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }] }));
+  const { sb } = closed;
   const state = JSON.parse(fs.readFileSync(path.join(sb.dir, "gh-state.json"), "utf8"));
-  fs.writeFileSync(path.join(sb.dir, "gh-state.json"), JSON.stringify({ ...state, mergeBare: sb.bare }));
+  fs.writeFileSync(path.join(sb.dir, "gh-state.json"), JSON.stringify({ ...state, mergeBare: sb.bare, ...extra }));
   // `land` fetches: origin resolves to the bare repository through a path that
   // still reads as GitHub, for `ship` (`remote get-url`) as for `land`.
   const githubPath = path.join(sb.dir, "github.com", "acme", "app.git");
   fs.mkdirSync(path.dirname(githubPath), { recursive: true });
   fs.symlinkSync(sb.bare, githubPath);
   git(sb.repo, ["config", `url.${githubPath}.insteadOf`, "https://github.com/acme/app.git"]);
+  return closed;
+}
+
+test("closing a story under ship: story whose watch merges the PR lands right away by fast-forward", { skip }, (t) => {
+  const { sb, wt, epic, story } = watchMergesOnGitHub(t);
 
   const res = cli(sb, ["worktree", "autoland", "--epic", epic, "--story", story], wt);
 
@@ -865,5 +877,113 @@ test("ship: story holds a dependency done on the local base only, or with no ori
     assert.equal(res.code, 0, `${variant}: ${res.out}`);
     assert.equal(armed(sb).length, 0, `${variant}: not armed`);
     assert.match(res.out, /waiting for story-01-01-a \(a story this one depends on\) to merge first: story-01-01-a — it has no PR yet/, variant);
+  }
+});
+
+// Round 3 review, P1: under ship: "story" a PR that is open (GitHub merges
+// it) or closed unmerged is never landed by a local merge.
+const LAND_OPEN = /a pull request is open \(#7\); GitHub merges it; run `ai-flow worktree land` once it is merged/;
+const LAND_CLOSED = /pull request #8 of "story-01-02-b" was closed without merging — nothing was merged or removed: reopen it or set `ship: manual` to land locally/;
+
+function assertNothingLanded(sb, wt, before, res, pattern, label) {
+  assert.notEqual(res.code, 0, `${label}: ${res.out}`);
+  assert.match(res.out, pattern, label);
+  assert.equal(mainSha(sb.repo), before, `${label}: main unchanged`);
+  assert.ok(fs.existsSync(wt), `${label}: the worktree is kept`);
+  assert.notEqual(git(sb.repo, ["branch", "--list", "story-01-02-b"]).trim(), "", `${label}: the branch is kept`);
+}
+
+test("worktree land under ship: story refuses while the story's PR is open, or closed unmerged: main unchanged, worktree and branch kept", { skip }, (t) => {
+  for (const [extra, pattern] of [[{ openPrs: ["story-01-02-b"] }, LAND_OPEN], [{ closedPrs: ["story-01-02-b"] }, LAND_CLOSED]]) {
+    const { sb, wt } = closedInItsWorktree(t, { ship: "story" }, baseState(extra));
+    const before = mainSha(sb.repo);
+    const label = Object.keys(extra)[0];
+
+    assertNothingLanded(sb, wt, before, cli(sb, ["worktree", "land", path.basename(wt), "--dry-run"]), pattern, `${label} --dry-run`);
+    assertNothingLanded(sb, wt, before, cli(sb, ["worktree", "land", path.basename(wt)]), pattern, label);
+  }
+});
+
+test("worktree land under ship: story keeps an already-landed branch while its PR is still open", { skip }, (t) => {
+  const { sb, wt } = closedInItsWorktree(t, { ship: "story" }, baseState({ openPrs: ["story-01-02-b"] }));
+  git(sb.repo, ["merge", "-q", "--ff-only", "story-01-02-b"]);
+  const before = mainSha(sb.repo);
+
+  assertNothingLanded(sb, wt, before, cli(sb, ["worktree", "land", path.basename(wt), "--dry-run"]), LAND_OPEN, "--dry-run");
+  assertNothingLanded(sb, wt, before, cli(sb, ["worktree", "land", path.basename(wt)]), LAND_OPEN, "land");
+});
+
+test("closing a story under ship: story whose watch merged the PR retries a read that still says open, and never merges locally", { skip }, (t) => {
+  const lagging = watchMergesOnGitHub(t, { staleOpenReads: 2 });
+  lagging.sb.env.CODING_FLOW_MERGED_RETRY_MS = "0";
+  const landed = cli(lagging.sb, ["worktree", "autoland", "--epic", lagging.epic, "--story", lagging.story], lagging.wt);
+  assert.equal(landed.code, 0, landed.out);
+  assert.match(landed.out, /Landed: chain s2/);
+  const remoteMain = execFileSync("git", ["--git-dir", lagging.sb.bare, "rev-parse", "main"], { encoding: "utf8" }).trim();
+  assert.equal(mainSha(lagging.sb.repo), remoteMain, "fast-forwarded to GitHub's main, no second merge");
+
+  const stuck = watchMergesOnGitHub(t, { staleOpenReads: 1000 });
+  stuck.sb.env.CODING_FLOW_MERGED_RETRY_MS = "0";
+  const before = mainSha(stuck.sb.repo);
+  const res = cli(stuck.sb, ["worktree", "autoland", "--epic", stuck.epic, "--story", stuck.story], stuck.wt);
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /Watch and merge: all 1 check\(s\) green — merged into "main"/);
+  assert.match(res.out, /GitHub still reports the pull request of "story-01-02-b" open after the watch merged it — nothing was merged locally; run `ai-flow worktree land .+` again/);
+  assert.equal(mainSha(stuck.sb.repo), before, "no local merge");
+  assert.ok(fs.existsSync(stuck.wt), "the worktree is kept");
+});
+
+// Round 3 review, P2: "green" is the same set of checks, all passing, on two
+// polls in a row at least the grace period apart — a check that registers
+// later is waited for.
+const mergeIndex = (sb) => sb.calls().findIndex((call) => call.args[0] === "pr" && call.args[1] === "merge");
+const pollsBeforeMerge = (sb) => sb.calls().slice(0, mergeIndex(sb)).filter(isPoll).length;
+
+test("watch and merge waits for a check that appears after the first green poll", { skip }, (t) => {
+  const PASS = { name: "test", bucket: "pass" };
+  for (const [seq, expected] of [
+    [[[PASS], [PASS, { name: "lint", bucket: "pending" }], [PASS, { name: "lint", bucket: "pass" }]], 4],
+    [[[PASS], [PASS, { name: "lint", bucket: "pass" }]], 3],
+  ]) {
+    const sb = sandbox(t, baseState({ planLimit: true, prChecksSeq: seq }), { config: { ship: "story" } });
+    storyBranch(sb, "story-01-01-a");
+
+    const res = cli(sb, ["ship"]);
+
+    assert.equal(res.code, 0, res.out);
+    assert.equal(sb.prCalls("merge").length, 1, res.out);
+    assert.equal(pollsBeforeMerge(sb), expected, "merged only once the same set was green twice");
+    assert.match(res.out, /Watch and merge: all 2 check\(s\) green — merged into "main"/);
+  }
+
+  const late = sandbox(t, baseState({ planLimit: true, prChecksSeq: [[PASS], [PASS, { name: "lint", bucket: "pending" }]] }), { config: { ship: "story" } });
+  storyBranch(late, "story-01-01-a");
+  late.env.CODING_FLOW_WATCH_TIMEOUT_MS = "1500";
+  const res = cli(late, ["ship"]);
+  assert.equal(res.code, 0, res.out);
+  assert.equal(late.prCalls("merge").length, 0, "a pending late check never merges");
+  assert.match(res.out, /the checks were still running at the time limit/);
+});
+
+// Round 3 review, P2: a PR GitHub reports behind its base, conflicting or
+// blocked is left open, never updated or merged by the watch.
+test("watch and merge leaves the PR open when GitHub reports it behind, conflicting or blocked, and says why", { skip }, (t) => {
+  for (const [extra, pattern] of [
+    [{ mergeState: "BEHIND" }, /behind "main": update the branch and run `ai-flow ship` again/],
+    [{ mergeState: "DIRTY" }, /conflicts with "main": resolve them, push, and run `ai-flow ship` again/],
+    [{ mergeState: "BLOCKED" }, /GitHub reports the merge into "main" blocked/],
+    [{ mergeStateError: "gh: Server Error (HTTP 502)" }, /could not read whether the PR can merge into "main" \(gh: Server Error \(HTTP 502\)\)/],
+  ]) {
+    const sb = sandbox(t, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }], ...extra }), { config: { ship: "story" } });
+    storyBranch(sb, "story-01-01-a");
+
+    const res = cli(sb, ["ship"]);
+
+    const label = JSON.stringify(extra);
+    assert.equal(res.code, 0, res.out);
+    assert.equal(sb.prCalls("merge").length, 0, `${label}: not merged`);
+    assert.equal(sb.prCalls("update-branch").length, 0, `${label}: the branch is not updated`);
+    assert.match(res.out, pattern, label);
+    assert.match(res.out, /The PR is left open/, label);
   }
 });

@@ -29,7 +29,7 @@ const {
 } = require("./placement-store");
 const { getStorage } = require("./storage");
 const { readConfig, shipMode } = require("./config");
-const { mergedPullRequest } = require("./ship-story");
+const { mergedPullRequest, sleep } = require("./ship-story");
 const { latestVerifyByStoryDir, isStale } = require("./audit");
 const { currentTreeToken } = require("./identity");
 const { policyFingerprint } = require("./policy-fingerprint");
@@ -510,7 +510,26 @@ function landOrShipChain({ cliPath, mainRoot, here, worktreeName, chainId }) {
 
   const shipped = shipChain({ cliPath, here, worktreeName, chainId });
   if (!shipped.mergedByWatch) return shipped;
+  if (!readsMergedAfterWatch(here, branch)) {
+    const note =
+      `GitHub still reports the pull request of "${branch}" open after the watch merged it — nothing was merged locally; ` +
+      `run \`ai-flow worktree land ${worktreeName}\` again from the primary checkout in a moment.`;
+    return { ...shipped, note };
+  }
   return { ...landChain({ cliPath, mainRoot, worktreeName, chainId }), output: shipped.output };
+}
+
+// Right after the watch merged the PR, GitHub's read can lag and still say
+// OPEN: read again briefly. `land` itself refuses an open PR, so a read that
+// never catches up stops the autoland rather than merging locally.
+function readsMergedAfterWatch(here, branch) {
+  const parsed = Number.parseInt(process.env.CODING_FLOW_MERGED_RETRY_MS || "", 10);
+  const waitMs = Number.isInteger(parsed) && parsed >= 0 ? parsed : 2000;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (attempt > 0) sleep(waitMs);
+    if (mergedPullRequest(here, branch).merged) return true;
+  }
+  return false;
 }
 
 // `ai-flow worktree land` from the primary checkout: a local merge, or — for

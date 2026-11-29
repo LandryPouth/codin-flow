@@ -1066,6 +1066,7 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
         : `Once GitHub merged it, run \`ai-flow worktree land ${result.worktreeName}\` from the primary checkout (or autoland again).`,
     );
     if (result.rerun) log(`The PR is still open: ${result.rerun}.`);
+    if (result.note) log(result.note);
   } else if (result.reason === "chain-not-finished") {
     log(`Chain ${result.chainId} is not finished yet — nothing to land.`);
   } else if (reviewGateMessages[result.reason]) {

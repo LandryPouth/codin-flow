@@ -190,24 +190,53 @@ function judgeChecks(checks) {
   return { state: "green" };
 }
 
+// The names of a poll's checks, as one comparable key.
+const checkSet = (checks) => JSON.stringify(checks.map((check) => check.name).sort());
+
 // Polls the PR until the checks of exactly `head` settle, or time runs out.
 // A head GitHub reports other than the pushed one is "stale": its checks
-// judge another commit, so the watch keeps waiting.
+// judge another commit, so the watch keeps waiting. Green counts only once
+// the same set of checks is green on two polls in a row at least `graceMs`
+// apart: a workflow or status that registers late is waited for, not skipped.
 function waitForChecks(root, branch, head, timings) {
   const started = Date.now();
   let matchedAt = null;
+  let green = null;
   for (;;) {
     const read = readPrHead(root, branch);
     if (read.error) return { state: "error", error: read.error };
     const now = Date.now();
     if (read.head === head && matchedAt === null) matchedAt = now;
-    const verdict = read.head === head ? judgeChecks(read.checks) : { state: "stale", seen: read.head };
+    let verdict = read.head === head ? judgeChecks(read.checks) : { state: "stale", seen: read.head };
+    if (verdict.state === "green") {
+      const set = checkSet(read.checks);
+      green = green && green.set === set ? { ...green, polls: green.polls + 1 } : { set, at: now, polls: 1 };
+      if (green.polls < 2 || now - green.at < timings.graceMs) verdict = { state: "pending" };
+    } else green = null;
     const waiting =
       (verdict.state === "none" && now - matchedAt < timings.graceMs) ||
       ((verdict.state === "pending" || verdict.state === "stale") && now - started < timings.timeoutMs);
     if (!waiting) return { ...verdict, count: read.checks.length };
     sleep(timings.pollMs);
   }
+}
+
+// Why GitHub's `mergeStateStatus` says the PR must not be merged now, or null.
+// The watch never updates the branch itself: a merge onto a base that moved
+// would land a tree no CI judged.
+const MERGE_STATE_HOLDS = {
+  BEHIND: (base) => `behind "${base}": update the branch and run \`ai-flow ship\` again`,
+  DIRTY: (base) => `conflicts with "${base}": resolve them, push, and run \`ai-flow ship\` again`,
+  BLOCKED: (base) => `GitHub reports the merge into "${base}" blocked (a rule or review it requires) — clear it, then run \`ai-flow ship\` again`,
+};
+function mergeStateHold(root, branch, base) {
+  const res = runGh(["pr", "view", branch, "--json", "mergeStateStatus"], root);
+  const data = res.code === 0 ? parse(res.stdout) : null;
+  if (!data || typeof data.mergeStateStatus !== "string") {
+    return `could not read whether the PR can merge into "${base}" (${firstLine(res.stderr) || "gh pr view failed"}) — ${RERUN}`;
+  }
+  const hold = MERGE_STATE_HOLDS[data.mergeStateStatus];
+  return hold ? hold(base) : null;
 }
 
 const short = (sha) => String(sha || "none").slice(0, 12);
@@ -240,6 +269,11 @@ function watchAndMerge(root, branch, base, { log, mergeMethod = "merge", head = 
     log(`Watch and merge: ${LEFT_OPEN[result.state](result, base, head)}. The PR is left open.`);
     return false;
   }
+  const hold = mergeStateHold(root, branch, base);
+  if (hold) {
+    log(`Watch and merge: every check is green, but the PR is ${hold.startsWith("could not") ? "not merged — " : ""}${hold}. The PR is left open.`);
+    return false;
+  }
 
   const merge = runGh(["pr", "merge", branch, `--${mergeMethod}`, "--match-head-commit", head], root);
   if (merge.code !== 0) {
@@ -256,7 +290,8 @@ function originIsGitHub(root) {
 }
 
 // What GitHub says of the branch's PR: `{ merged: { base, number, head } }`
-// once merged, `{ merged: null }` when it is not (or there is no PR),
+// once merged, `{ merged: null, open: { number } }` or `{ merged: null,
+// closed: { number } }` (closed unmerged), `{ merged: null }` with no PR,
 // `{ merged: null, unread }` when gh could not answer (missing,
 // unauthenticated, offline, 5xx), `{ merged: null, local }` without a GitHub
 // origin, where no PR can exist.
@@ -267,17 +302,37 @@ function mergedPullRequest(root, branch) {
   if (res.code !== 0 && /no pull requests? found/i.test(res.stderr)) return { merged: null };
   const data = res.code === 0 ? parse(res.stdout) : null;
   if (!data) return { merged: null, unread: res.code === 127 ? "gh is not installed or not on PATH" : firstLine(res.stderr) || "gh pr view failed" };
+  if (data.state === "OPEN") return { merged: null, open: { number: data.number } };
+  if (data.state === "CLOSED") return { merged: null, closed: { number: data.number } };
   if (data.state !== "MERGED" || !data.baseRefName) return { merged: null };
   return { merged: { base: data.baseRefName, number: data.number, head: data.headRefOid || null } };
 }
 
 // Whether `land` may merge `branch` locally, per ship mode. Under `manual` and
-// `epic` an unread PR reads as not merged, as before. Under `story` a PR gh
-// cannot read refuses the land (GitHub may have merged it: a local merge would
-// merge it twice); no GitHub origin lands locally and says why.
+// `epic` an unread PR reads as not merged, as before. Under `story` only a
+// branch with no PR at all lands locally: an open PR is GitHub's to merge, a
+// closed one is refused (`pullRequest` names which), and a PR gh cannot read
+// refuses too (GitHub may have merged it: a local merge would merge it twice);
+// no GitHub origin lands locally and says why.
 function landGate(root, branch, mode) {
   const read = mergedPullRequest(root, branch);
   if (mode !== "story" || read.merged) return { merged: read.merged };
+  if (read.open) {
+    return {
+      merged: null,
+      pullRequest: "open",
+      refuse:
+        `ship is "story" and a pull request is open (#${read.open.number}); GitHub merges it; run \`ai-flow worktree land\` once it is merged — ` +
+        `nothing was merged or removed for "${branch}": a local merge would merge it a second time.`,
+    };
+  }
+  if (read.closed) {
+    return {
+      merged: null,
+      pullRequest: "closed",
+      refuse: `ship is "story" and pull request #${read.closed.number} of "${branch}" was closed without merging — nothing was merged or removed: reopen it or set \`ship: manual\` to land locally.`,
+    };
+  }
   if (read.unread) {
     return {
       merged: null,
@@ -299,6 +354,7 @@ module.exports = {
   judgeChecks,
   watchAndMerge,
   mergedPullRequest,
+  sleep,
   landGate,
   originIsGitHub,
 };

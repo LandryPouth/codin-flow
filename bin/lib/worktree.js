@@ -814,6 +814,7 @@ function previewLand(root, match, branch, found) {
   const alreadyLanded = git(root, ["merge-base", "--is-ancestor", branch, "HEAD"], { allowFail: true }).code === 0;
 
   if (alreadyLanded) {
+    refuseWhilePrOpen(root, branch, fail);
     log("Dry run — nothing was changed.");
     log(
       `Already landed: "${branch}" has nothing new for this branch. land would remove the worktree at ` +
@@ -1134,6 +1135,9 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
 // under `ship: "story"`, gh cannot say whether GitHub merged it.
 function landedElsewhere(root, match, branch, found) {
   if (git(root, ["merge-base", "--is-ancestor", branch, "HEAD"], { allowFail: true }).code === 0) {
+    refuseWhilePrOpen(root, branch, (message) => {
+      throw new Error(message);
+    });
     landCleanup(root, match, branch, found);
     log(`Already landed: "${branch}" had nothing new for this branch. Worktree and branch cleaned up.`);
     return true;
@@ -1162,6 +1166,15 @@ function mergedOrRefuse(root, branch, refuse) {
   if (gate.refuse) refuse(gate.refuse);
   if (gate.note) log(gate.note);
   return gate.merged;
+}
+
+// Under `ship: "story"`, the already-landed cleanup keeps the worktree and
+// branch while the branch's PR is open (GitHub merges it) or closed unmerged:
+// `refuse(message)` says so. An unread PR does not stop it: nothing is merged.
+function refuseWhilePrOpen(root, branch, refuse) {
+  if (shipMode(readConfig(root)) !== "story") return;
+  const gate = landGate(root, branch, "story");
+  if (gate.pullRequest) refuse(gate.refuse);
 }
 
 // Brings this checkout to the remote base that holds the merged PR. Refuses a

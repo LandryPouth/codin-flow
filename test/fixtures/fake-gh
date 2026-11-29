@@ -27,6 +27,10 @@
 // state,baseRefName,number,headRefOid`). A merge that succeeds (not `--auto`) records the PR
 // in `state.mergedPrs`; with `state.mergeBare` (a bare repository's path) it
 // also merges the branch into that repository's base, as GitHub would.
+// `state.staleOpenReads` answers that many merged-PR reads of a merged PR as
+// still OPEN (GitHub's read lagging its own merge). The watch reads `pr view
+// <branch> --json mergeStateStatus` before it merges: `state.mergeState`
+// (default CLEAN), or `state.mergeStateError` fails that read.
 
 const fs = require("fs");
 const os = require("os");
@@ -192,8 +196,14 @@ if (args[0] === "pr") {
   if (args[1] === "view" && fields === "state,baseRefName,number,headRefOid") {
     if (state.prStateError) fail(state.prStateError);
     const merged = (state.mergedPrs || {})[args[2]];
+    if (merged && state.staleOpenReads > 0) {
+      state.staleOpenReads -= 1;
+      save();
+      out({ state: "OPEN", baseRefName: merged.base, number: merged.number, headRefOid: merged.head });
+    }
     if (merged) out({ state: "MERGED", baseRefName: merged.base, number: merged.number, headRefOid: merged.head });
     if ((state.openPrs || []).includes(args[2])) out({ state: "OPEN", baseRefName: "main", number: 7, headRefOid: null });
+    if ((state.closedPrs || []).includes(args[2])) out({ state: "CLOSED", baseRefName: "main", number: 8, headRefOid: null });
     fail("no pull requests found");
   }
   if (args[1] === "view" && fields === "headRefOid,statusCheckRollup") {
@@ -227,6 +237,10 @@ if (args[0] === "pr") {
     out({ url: "https://github.com/acme/app/pull/7", state: "OPEN" });
   }
   if (args[1] === "view" && fields === "mergeable") out({ mergeable: "MERGEABLE" });
+  if (args[1] === "view" && fields === "mergeStateStatus") {
+    if (state.mergeStateError) fail(state.mergeStateError);
+    out({ mergeStateStatus: state.mergeState || "CLEAN" });
+  }
   if (args[1] === "view" && fields === "body") out({ body: "" });
   if (args[1] === "view") fail("no pull requests found");
   if (args[1] === "edit") out("");
