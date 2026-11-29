@@ -117,3 +117,13 @@ Held: scoped/subpath packages, `export *`/`export {}`, `require`, dynamic `impor
 - [x] P2 `.coding-flow/config.json` exclude hides every rule in `accept.spec.js`, not only broken relative paths — say so in tasks.md `## Policy Change`.
 
 Held: a broken `scan` config → strict NOT PROVEN (`scan-not-examined` + `policy-changed`), standard exits 0 and says so; an unexamined proof is not replayed; `scan.exclude` `**`/`src/**` raise `policy-changed` (scan in the fingerprint); every claimed catch caught, near-misses not flagged; docs rows true; 8 mutations each fail one test.
+
+### Round 3 — FAIL (fresh reviewer, lens: what counts as proved)
+
+- [ ] P1 bin/lib/scan.js:94 `parseDiff` — a rename from a path the scan skips (`src/pay.txt` → `src/pay.ts`, `fixtures/` → `src/`, an excluded or ignored path) carries the whole file in unread: STRICT PROVEN with a clean scan — fix: read `rename from <old>`; when the old path was not scanned, count every line of the new file as added; tests for both; docs row on renames.
+- [ ] P1 bin/lib/scan.js `DIFF_ARGS` — a tracked code file git calls binary (a NUL in a string) never reaches the scan: clean scan — fix: `--text`, or a `Binary files … differ` code file is `notExamined`; test.
+- [ ] P2 no base resolves → only the working tree is scanned and `evidence.scan` records no base — fix: store `base` in `evidence.scan` and print it on the `Scan:` line.
+- [ ] P3 an added symlink is read as its target with only line 1 as added — treat a symlink as not examined (or skip and document).
+- [ ] P3 bin/lib/evidence.js:310 `canStandIn` — a green proof with no `scan` field can stand in — refuse when `!evidence.scan` on a non-refused run.
+
+Held: 90763b1 test change is faithful (mutations caught); scan config in the fingerprint; `scan.exclude` widening raises policy-changed; land skips the scan like the other signals; deletions and merges correct.
