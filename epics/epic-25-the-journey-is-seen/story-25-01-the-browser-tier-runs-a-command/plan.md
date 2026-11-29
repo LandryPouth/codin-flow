@@ -3,7 +3,7 @@
 ## Implementation Context
 
 - **Execution mode**: STANDARD.
-- **Likely files**: `bin/lib/tiers.js` (19-06), `bin/lib/serve.js` (24-01),
+- **Likely files**: `bin/lib/tiers.js` (19-06), `bin/lib/serve.js` (35-02),
   `bin/lib/harness.js`, `bin/lib/verify-queue.js`, tests
   `test/browser-tier.test.js` (new) with a fixture `node` HTTP server.
 - **Shared identifiers**: `validation.tiers.browser`, `serve.ports`,

@@ -48,6 +48,18 @@ stand-in for epic 20:
   project on the same machine; running agents finish, none is stopped),
   implementers and reviewers together; two stories run in
   parallel only when their files are disjoint.
+- **Notifications (once 26-10 has landed)**: the maintainer's user config
+  points `notify.command` at their notifier (ntfy on the phone). `worktree
+  land` sends `story.landed` by itself. The run also sends, with
+  `ai-flow notify <event> --summary "<one line>" [--story <dir>]`:
+  `needs-you` when a story is parked on a question or at its review cap,
+  `blocked` when the circuit breaker stops launching, and `run.end` at every
+  wave end and long stop. One line of summary, never output, code or paths
+  outside the repository. Before 26-10 lands, nothing is sent.
+- **After the maintainer's move to native Ubuntu**: the cap stays 2 agents
+  while the maintainer works on another project, 4 when they say the machine
+  is free (no WSL limit any more); 24-02's `run.maxAgents: auto` is not used
+  to raise it without their word.
 - TMPDIR under the session scratchpad, never inside a repository.
 - Every review brief says: experiments only in a throwaway repo, as
   `set -euo pipefail; D=$(mktemp -d) && cd "$D" && …` — never `;` after a
@@ -124,6 +136,11 @@ Lane B: 19-05 fixers before the checks → 26-02 `ai-flow todo` (reader half) �
 - [x] 29-03 destructive commands wait for the human — claim re-scoped at the cap; 2 series × 4 rounds (new series P1 2/1/0/0, STRICT two clean), landed, re-proved, review captured
 - [x] 34-01 the to-do list reads at a glance (maintainer, 2026-11-25: 50 items on bethl in one block) — NEXT free agent slot, ahead of 19-11 — PR #65, auto-merged 2026-11-25
 - [x] 34-02 `next` answers in seconds (bethl: >110 s) — in parallel with 34-01 (disjoint files) — PR #68, auto-merged 2026-11-26 (bethl `next` 124 s → ~3 s)
+- [ ] **Remote work and notifications (maintainer, 2026-11-28): NEXT free agent slots, ahead of 19-11, one at a time** — the maintainer now drives agents from the herdr TUI on Linux and from herdr-mobile (Android) over Tailscale SSH, and wants unattended work to reach the phone. All three touch `bin/lib/worktree.js` (land/remove path): never in parallel with each other, nor with another story touching `releaseWorktree` or `worktreeLand`.
+   - [x] 35-01 worktrees show in Herdr — PR #70, auto-merged 2026-11-28 (5 fake-herdr tests skipped on Windows: the fake is a POSIX script)
+   - [ ] 26-10 notifications reach you before the factory (STANDARD; split from 26-02, creates `machine-config.js`, `ai-flow notify`, `story.landed`)
+   - [ ] 35-02 a served app has an address (STRICT; `ai-flow serve` pulled out of 24-01)
+   - [ ] 35-03 the address reaches your tailnet (after 26-10 and 35-02; opt-in, never Funnel)
 - [ ] 19-11 one tree is proved once (from this run, 2026-11-25: land skips its re-verify on a fast-forward; flow-run stops running the suite before verify) — next free agent slot
 - [ ] 29-01 `ai-flow scan`
 - [x] 29-04 commands built to evade the guard (after 29-03; from its reviews) — 5 series; claim narrowed in series 5 (pieces joined only when they are the code's only literals); PR auto-merge
@@ -209,7 +226,7 @@ Lane B (the run's own friction first): 18-02 proof survives the land →
 
 - [ ] 27-01, then 27-02…27-07 two at a time
 - [ ] 26-01, 26-05
-- [ ] 24-01, 24-02 → 26-02 (notify half, needs 24-02's global config), 24-07 → 26-04 → epic 25
+- [ ] 24-01 (its *Servers* part moved to 35-02), 24-02 (adds `run.maxAgents` to 26-10's `machine-config.js`; 26-02's notify half is 26-10, already shipped), 24-07 → 26-04 → epic 25 (builds on 35-02's `serve`)
 
 ### Wave 6 — learning (step 4) · *release 0.20.0*
 
@@ -347,3 +364,10 @@ Lane B (the run's own friction first): 18-02 proof survives the land →
   post-land verify when develop's tree equals the proved story tree. A code conflict at land
   sends the story back for review. Review cap stays 4 rounds per series: a STRICT story that
   fails round 4 is parked with its findings, not given a third series.
+- 2026-11-28 — maintainer: remote setup decided (herdr TUI on Linux, herdr-mobile
+  on Android, Tailscale SSH, ntfy for pushes; all machines Linux). Planned:
+  26-10 (notify half of 26-02, split so it no longer waits for 24-02), 35-02
+  (`ai-flow serve` pulled out of 24-01: stable port per worktree, `127.0.0.1`,
+  stopped on remove/land), 35-03 (opt-in `tailscale serve`, never Funnel).
+  24-01, 24-02, 25-01 and the epic 25/26 dependency lines repointed. Queued in
+  wave 2 as the next free slots, one at a time, after shipping 35-01.

@@ -65,8 +65,8 @@ path), so there is no tree.
 
 ## Dependencies outside this epic
 
-Epic 19 s6 (tiers), epic 20 (driver, attempts, slots via 24-02), epic 24 s1
-(`ai-flow serve`, ports).
+Epic 19 s6 (tiers), epic 20 (driver, attempts, slots via 24-02), story 35-02
+(`ai-flow serve`, ports; moved out of 24-01 on 2026-11-28).
 
 ## Readiness
 

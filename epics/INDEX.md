@@ -103,6 +103,7 @@ the proof-derived state comes from `ai-flow status`.
 - 26-07 · We need you · done
 - 26-08 · Init shows the rules it applies · done
 - 26-09 · A moved folder is checked too · planned
+- 26-10 · Notifications reach you before the factory · —
 
 ### Epic 27 — The run knows why it stopped (`epics/epic-27-the-run-knows-why-it-stopped/`)
 
@@ -164,7 +165,9 @@ the proof-derived state comes from `ai-flow status`.
 
 ### Epic 35 — The tools already there (`epics/epic-35-the-tools-already-there/`)
 
-- 35-01 · Worktrees show in Herdr · in-progress
+- 35-01 · Worktrees show in Herdr · done
+- 35-02 · A served app has an address · —
+- 35-03 · The address reaches your tailnet · —
 
 <!-- coding-flow:index:end -->
 
