@@ -11,6 +11,11 @@
 // `state.planLimit` answers every protection call as GitHub does for a private
 // repository on GitHub Free; `state.allowAutoMerge: false` is a repository with
 // "Allow auto-merge" off.
+// Story 29-09: `state.openPrs` lists the branches with an open PR (`pr view
+// <branch> --json state`); `state.mergedPrs` maps a branch to its merged PR
+// ({ base, number, head }); `state.prChecks` is the PR's checks
+// ([{ name, bucket }]), or `state.prChecksSeq` one answer per poll (the last
+// one repeats); `null` answers "no checks reported".
 
 const fs = require("fs");
 
@@ -122,6 +127,25 @@ if (args[0] === "pr") {
     const base = args[args.indexOf("--base") + 1];
     const limit = args.includes("-L") ? Number(args[args.indexOf("-L") + 1]) : 30;
     out((state.pulls || []).filter((pull) => pull.base === base).slice(0, limit).map((pull) => ({ headRefOid: pull.headRefOid })));
+  }
+  if (args[1] === "view" && fields === "state") {
+    if ((state.openPrs || []).includes(args[2])) out({ state: "OPEN" });
+    fail("no pull requests found");
+  }
+  if (args[1] === "view" && fields === "state,baseRefName,number,headRefOid") {
+    const merged = (state.mergedPrs || {})[args[2]];
+    if (merged) out({ state: "MERGED", baseRefName: merged.base, number: merged.number, headRefOid: merged.head });
+    if ((state.openPrs || []).includes(args[2])) out({ state: "OPEN", baseRefName: "main", number: 7, headRefOid: null });
+    fail("no pull requests found");
+  }
+  if (args[1] === "checks") {
+    let checks = state.prChecks === undefined ? null : state.prChecks;
+    if (Array.isArray(state.prChecksSeq) && state.prChecksSeq.length > 0) {
+      checks = state.prChecksSeq.length > 1 ? state.prChecksSeq.shift() : state.prChecksSeq[0];
+      save();
+    }
+    if (!checks || checks.length === 0) fail(`no checks reported on the '${args[2]}' branch`);
+    out(checks);
   }
   if (args[1] === "view" && fields === "url,state") {
     if (!state.pr) fail("no pull requests found");

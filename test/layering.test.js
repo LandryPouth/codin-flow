@@ -39,6 +39,8 @@ const LAYER = [
   'docs-check', 'docs-markdown',
   // story 29-08: GitHub branch protection; init, ship and doctor call it
   'protect',
+  // story 29-09: ship: "story" — dependency order, watch-and-merge, merged PR
+  'ship-story',
   'platforms/*', 'storage/*',
 ];
 

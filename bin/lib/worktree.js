@@ -34,6 +34,7 @@ const { commandTimeoutDefault } = require("./validation-run");
 const { parseBackbone, labelForDir } = require("./backbone");
 const { clearChainPlacement, gitCommonDir, withFileLock } = require("./placement-store");
 const { herdrOpenWorktree, herdrCloseWorktree } = require("./herdr");
+const { mergedPullRequest } = require("./ship-story");
 
 function log(message) {
   process.stdout.write(`${message}\n`);
@@ -821,6 +822,13 @@ function previewLand(root, match, branch, found) {
     return;
   }
 
+  const pr = mergedPullRequest(root, branch);
+  if (pr) {
+    log("Dry run — nothing was changed.");
+    log(`Merged on GitHub (PR #${pr.number}): land would fast-forward this checkout to origin/${pr.base} (no second merge), remove the worktree at ${match.path} and delete the branch "${branch}".`);
+    return;
+  }
+
   if (!found) {
     fail(
       `worktree "${path.basename(match.path)}" is not linked to a known story (no matching epics/*/story-* directory). ` +
@@ -999,14 +1007,9 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
     withFileLock(
       path.join(gitCommonDir(root), "coding-flow", "land.lock"),
       () => {
-        // Already landed: the target has nothing new from this story. Skip
-        // straight to cleanup rather than erroring — this is not a failure.
-        const alreadyLanded =
-          git(root, ["merge-base", "--is-ancestor", branch, "HEAD"], { allowFail: true }).code === 0;
-
-        if (alreadyLanded) {
-          landCleanup(root, match, branch, found);
-          log(`Already landed: "${branch}" had nothing new for this branch. Worktree and branch cleaned up.`);
+        // Already landed here, or merged through its PR on GitHub: cleanup
+        // only (after a fast-forward to the remote), never a second merge.
+        if (landedElsewhere(root, match, branch, found)) {
           return;
         }
 
@@ -1121,6 +1124,52 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
     );
   } catch (err) {
     fail(err.message);
+  }
+}
+
+// True when there is nothing to merge: the target already has the branch
+// (cleanup only, as always), or — story 29-09 — GitHub merged the branch's PR:
+// this checkout fast-forwards to the remote base, then the worktree and branch
+// go. Throws, nothing removed, when that cannot be done safely.
+function landedElsewhere(root, match, branch, found) {
+  if (git(root, ["merge-base", "--is-ancestor", branch, "HEAD"], { allowFail: true }).code === 0) {
+    landCleanup(root, match, branch, found);
+    log(`Already landed: "${branch}" had nothing new for this branch. Worktree and branch cleaned up.`);
+    return true;
+  }
+
+  const pr = mergedPullRequest(root, branch);
+  if (!pr) return false;
+
+  fastForwardToMergedPr(root, branch, pr);
+  landCleanup(root, match, branch, found);
+  log(
+    `Merged on GitHub (PR #${pr.number}): "${pr.base}" fast-forwarded to origin/${pr.base}, no second merge. ` +
+      "Worktree removed and branch deleted.",
+  );
+  sayDeployTodos(root, found);
+  return true;
+}
+
+// Brings this checkout to the remote base that holds the merged PR. Refuses a
+// checkout on another branch, a branch with commits its PR never had (they
+// would be lost with the branch), and a base that cannot fast-forward.
+function fastForwardToMergedPr(root, branch, pr) {
+  const here = git(root, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true }).stdout.trim();
+  if (here !== pr.base) {
+    throw new Error(`"${branch}"'s pull request was merged into "${pr.base}" on GitHub, but this checkout is on "${here}" — run land from a checkout of "${pr.base}".`);
+  }
+  const tip = git(root, ["rev-parse", branch], { allowFail: true }).stdout.trim();
+  if (pr.head && tip !== pr.head && git(root, ["merge-base", "--is-ancestor", branch, pr.head], { allowFail: true }).code !== 0) {
+    throw new Error(`"${branch}" has commits that are not in its merged pull request #${pr.number} — nothing was removed; ship them in a new pull request first.`);
+  }
+  const fetch = git(root, ["fetch", "origin", pr.base], { allowFail: true });
+  if (fetch.code !== 0) {
+    throw new Error(`"${branch}"'s pull request was merged on GitHub, but \`git fetch origin ${pr.base}\` failed: ${fetch.stderr.trim()}`);
+  }
+  const ff = git(root, ["merge", "--ff-only", "FETCH_HEAD"], { allowFail: true });
+  if (ff.code !== 0) {
+    throw new Error(`"${pr.base}" cannot fast-forward to origin/${pr.base} (it has commits GitHub does not) — nothing was merged or removed: ${ff.stderr.trim()}`);
   }
 }
 

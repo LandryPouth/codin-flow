@@ -193,7 +193,7 @@ Flags:
   --no-evidence  Do not attach the latest verify evidence to ship's PR body.
   --no-commit  Do not auto-commit a dirty tree before ship pushes (push existing commits only).
   --all  With ship: commit the whole dirty tree, not only the story's files (the default in a story worktree).
-  --auto-merge  Force-enable ship's auto-merge for this run (overrides autoMergeEpic config).
+  --auto-merge  Force-enable ship's auto-merge for this run (overrides the ship setting: keeps "story", otherwise "epic").
   --no-auto-merge  Force-disable ship's auto-merge for this run.
   --merge-method  Merge strategy for ship's auto-merge: merge (default), squash, or rebase.
   --export   Write docs/AUDIT.md from the audit ledger, or docs/DECISIONS.md with --decisions.

@@ -28,7 +28,8 @@ const {
   claimChainIfPossible,
 } = require("./placement-store");
 const { getStorage } = require("./storage");
-const { readConfig } = require("./config");
+const { readConfig, shipMode } = require("./config");
+const { mergedPullRequest } = require("./ship-story");
 const { latestVerifyByStoryDir, isStale } = require("./audit");
 const { currentTreeToken } = require("./identity");
 const { policyFingerprint } = require("./policy-fingerprint");
@@ -487,6 +488,19 @@ function autoLandIfChainFinished({ cwd, epicPath, storyPath }) {
     }
   }
 
+  return landOrShipChain({ cliPath, mainRoot, here, worktreeName, chainId });
+}
+
+// Story 29-09: under `ship: "story"` a finished chain goes out through its own
+// pull request (`ai-flow ship`, from the chain's worktree) — never a local
+// merge; once GitHub merged it, `land` only fast-forwards and cleans up.
+// Otherwise (`manual`, `epic`) it lands locally, as it always has.
+function landOrShipChain({ cliPath, mainRoot, here, worktreeName, chainId }) {
+  if (shipMode(readConfig(here)) === "story") {
+    const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: here, encoding: "utf8" }).trim();
+    if (!mergedPullRequest(here, branch)) return shipChain({ cliPath, here, worktreeName, chainId });
+  }
+
   try {
     execFileSync(process.execPath, [cliPath, "worktree", "land", worktreeName], {
       cwd: mainRoot,
@@ -503,6 +517,19 @@ function autoLandIfChainFinished({ cwd, epicPath, storyPath }) {
   }
 
   return { landed: true, chainId, worktreeName };
+}
+
+// `ai-flow ship` from the chain's worktree: pushes, opens or updates its PR
+// with the proof, arms auto-merge (or watches and merges). Nothing is merged
+// locally; the worktree stays until the PR is merged and `land` runs.
+function shipChain({ cliPath, here, worktreeName, chainId }) {
+  try {
+    const output = execFileSync(process.execPath, [cliPath, "ship"], { cwd: here, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return { landed: false, shipped: true, reason: "shipped", ship: "story", chainId, worktreeName, output: output.trim() };
+  } catch (err) {
+    const message = `${err.stdout || ""}${err.stderr || ""}`.trim() || err.message;
+    throw new Error(`worktree autoland (ship: story): ship failed — ${message}`);
+  }
 }
 
 // Every story of the chain `storyPath` belongs to, as paths relative to `cwd`
