@@ -174,3 +174,19 @@ Rounds 1–2 fixes held (regression tests pin observable behaviour). Clean: push
 - [x] P3 — protection switched off after arming: GitHub merges at once; one line in docs. (fixed: the "Auto-merge eligibility" row of `docs/rules-and-limits.md` says it, and the CHANGELOG)
 
 Note (separate, pre-existing): a test placing a worktree printed "herdr: closed workspace" — a test may reach the user's real Herdr. Tracked outside this story.
+
+### Round 4 — FAIL (fresh reviewer, lens: the tests themselves, can the suite be trusted)
+
+Round 3 fixes each caught by a test, except one. Adjusted tests (3→4 polls, grace 5000→1000) not weakened.
+
+- [ ] P1 — `test/ship-story.test.js:406-417` "watch and merge stops at the time limit while a check is pending": 200 ms timeout vs fake-gh polls measured at 107–320 ms under load → one poll, `polls >= 2` fails. Drive it by poll count (sequence in the fake, or `CODING_FLOW_WATCH_MAX_POLLS`), not by the clock.
+- [ ] P1 — the "at least `graceMs` apart" half of the two-green-polls rule (`ship-story.js:214`) can be deleted with every test green. Add a test with a large grace, green checks, the watch ended after N polls: no merge despite 2+ green polls.
+- [ ] P2 — tests ending on a merge ride the default 5 s timeout (`:84`, `:278`, `:360`); raise `TIMEOUT_MS` to 60000 where success is a merge.
+- [ ] P2 — the fake reports the local tip as GitHub's head (`fake-gh:85-91`), so "head matches" is a tautology; read the bare remote's ref.
+- [ ] P2 — `MERGE_STATE_HOLDS` (`ship-story.js:227`) lets `UNKNOWN` through (real GitHub answers it right after a push and it can hide `BEHIND`); the fake defaults to `CLEAN`. Hold on `UNKNOWN`/`DRAFT`; test both.
+- [ ] P2 — green-streak reset after a non-green poll untested (`ship-story.js:215`); `StatusContext` rollup entries and conclusions like `TIMED_OUT`/`ACTION_REQUIRED`/`STARTUP_FAILURE` never fed by the fake.
+- [ ] P3 — fake `pr merge` succeeds on a MERGED/CLOSED/DIRTY/BLOCKED PR where GitHub refuses.
+
+### Orchestrator decision after round 4 (cap reached) — one last bounded pass, then a focused confirmation
+
+Four rounds is the cap. Every round 4 finding is about whether the tests prove the claim, plus one fail-open state (`UNKNOWN`). The code's claim is not widened; one bounded pass makes the suite prove what the story already claims: the two P1s, the `TIMEOUT_MS` P2, the fake's head read from the bare remote, and holding on `UNKNOWN`/`DRAFT`. The remaining P2/P3 (streak-reset test, `StatusContext` shapes and extra conclusions, fake merge leniency) go to a follow-up story (29-09b, "the fake gh answers like GitHub"). A focused confirmation of that pass closes the story.
