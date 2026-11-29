@@ -23,7 +23,7 @@ const { readJson, writeJson, canonicalPath, relativePath, samePath, writeTimesta
 const { readConfig } = require("./config");
 const { baseBranchNames } = require("./diff-base");
 const { getStorage } = require("./storage");
-const { latestVerifyByStoryDir, isStale } = require("./audit");
+const { latestVerifyByStoryDir, latestLandByStoryDir, collectAll, isStale } = require("./audit");
 const { currentTreeToken } = require("./identity");
 const { policyFingerprint } = require("./policy-fingerprint");
 const { verifyStoryOnce, writeVerifyEvidence, printVerify, resolveValidationCommands } = require("./harness");
@@ -853,7 +853,7 @@ function previewLand(root, match, branch, found) {
   steps.push(
     `re-run the validation commands on the merged result (${commands.length ? commands.join(", ") : "the configured commands"}) ` +
       "and reset this checkout if they fail" +
-      (fastForward ? " — skipped when the landed tree token and policy fingerprint equal the story verify's and it ran each of these commands green (--reverify runs it)" : ""),
+      (fastForward ? " — skipped when the landed tree token and policy fingerprint equal the story verify's, it ran each of these commands green and the target never ran that tree under that policy (--reverify runs it)" : ""),
   );
   steps.push(`remove the worktree at ${match.path} and delete the branch "${branch}"`);
 
@@ -986,7 +986,7 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
           git(root, ["merge-base", "--is-ancestor", branch, "HEAD"], { allowFail: true }).code === 0;
 
         if (alreadyLanded) {
-          landCleanup(root, match, branch, found);
+          recordThenCleanUp(root, match, branch, found);
           log(`Already landed: "${branch}" had nothing new for this branch. Worktree and branch cleaned up.`);
           return;
         }
@@ -1118,6 +1118,25 @@ function landOnStoryProof(root, match, branch, found, verifyEntry) {
   return true;
 }
 
+// Story 19-11: a retry after a crash between the fast-forward and `recordLand`
+// lands here. With no land record for the story yet, the same reuse check runs
+// and, when it holds, the proof is copied and recorded before the worktree (and,
+// runs gitignored, the proof with it) goes. Otherwise nothing is recorded.
+function recordThenCleanUp(root, match, branch, found) {
+  try {
+    if (found && !latestLandByStoryDir(root).has(found.story.path)) {
+      const verifyEntry = latestVerifyByStoryDir(match.path).get(found.story.path);
+      const reused = verifyEntry && verifyEntry.ok === true ? reusableStoryProof(root, match.path, verifyEntry) : null;
+      if (reused) {
+        recordLand(root, found, branch, { reused, storyEntry: verifyEntry });
+      }
+    }
+  } catch {
+    // Best effort: the merge is already in the target; cleanup proceeds as before.
+  }
+  landCleanup(root, match, branch, found);
+}
+
 // The landed merge stays: say what proved it, clean the story worktree up, say so.
 function finishLand(root, match, branch, found, proof) {
   recordLand(root, found, branch, proof);
@@ -1135,13 +1154,17 @@ function finishLand(root, match, branch, found, proof) {
 // compared: the re-verify this replaces reads neither (`story: null`, no fixers),
 // and flow-run writes `## Status: done` after the green verify. Gitignored files
 // and a hand-edited run file are not seen either: see docs/rules-and-limits.md.
+// And only on a tree the target never ran under that policy: any verify of it in
+// the target besides the story's own (red, newer, or simply another run) means
+// a full re-verify, so no later run can contradict a reused proof.
 function reusableStoryProof(root, storyRoot, verifyEntry) {
   if (!verifyEntry.file || !verifyEntry.treeToken || !verifyEntry.policyFingerprint) {
     return null;
   }
 
   const tree = currentTreeToken(root);
-  if (tree !== verifyEntry.treeToken || policyFingerprint(root) !== verifyEntry.policyFingerprint) {
+  const policy = policyFingerprint(root);
+  if (tree !== verifyEntry.treeToken || policy !== verifyEntry.policyFingerprint || targetRanTree(root, tree, policy, verifyEntry)) {
     return null;
   }
 
@@ -1160,6 +1183,15 @@ function reusableStoryProof(root, storyRoot, verifyEntry) {
   }
 }
 
+// True when the target holds a verify of this tree and policy that is not the
+// story's own run (same file and, when known, the same content id).
+function targetRanTree(root, tree, policy, verifyEntry) {
+  const own = (entry) => entry.file === verifyEntry.file && (!verifyEntry.id || entry.id === verifyEntry.id);
+  return collectAll(root).some(
+    (entry) => entry.type === "verify" && entry.treeToken === tree && entry.policyFingerprint === policy && !own(entry),
+  );
+}
+
 // Story 19-11: what proved the landed tree, written next to the target's other
 // run files (`<ts>-land.json`; `status` shows the latest per story). A reused
 // proof is copied here first when this checkout does not already have it (the
@@ -1168,12 +1200,7 @@ function reusableStoryProof(root, storyRoot, verifyEntry) {
 // The merge has landed by then: a failure to record it is said, never a failed land.
 function recordLand(root, found, branch, { reused = null, evidencePath = null, storyEntry }) {
   try {
-    const evidence = reused ? reused.file : relativePath(root, evidencePath);
-
-    if (reused && !fs.existsSync(path.join(root, evidence))) {
-      fs.mkdirSync(path.dirname(path.join(root, evidence)), { recursive: true });
-      fs.copyFileSync(reused.source, path.join(root, evidence));
-    }
+    const evidence = reused ? copyProof(root, reused) : relativePath(root, evidencePath);
 
     writeTimestampedEvidence(path.join(root, ".coding-flow", "runs"), "land", {
       generatedAt: new Date().toISOString(),
@@ -1186,6 +1213,36 @@ function recordLand(root, found, branch, { reused = null, evidencePath = null, s
   } catch (err) {
     log(`Landed, but recording which evidence proved it failed: ${err.message}`);
   }
+}
+
+// The reused proof in the target, under its own name when that file is absent or
+// holds the same bytes; another run already there under that name keeps its file,
+// and the proof goes to a fresh `*-verify.json` name. Written through a temporary
+// file and a rename, as `writeJson` does, so a crash never leaves half a proof.
+function copyProof(root, reused) {
+  const content = fs.readFileSync(reused.source);
+  let evidence = reused.file;
+  const existing = path.join(root, evidence);
+  if (fs.existsSync(existing)) {
+    if (fs.readFileSync(existing).equals(content)) {
+      return evidence;
+    }
+    const stem = evidence.replace(/-verify\.json$/, "");
+    let n = 1;
+    while (fs.existsSync(path.join(root, `${stem}-${n}-verify.json`))) n += 1;
+    evidence = `${stem}-${n}-verify.json`;
+  }
+  const target = path.join(root, evidence);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const tmpPath = `${target}.${process.pid}.${require("crypto").randomBytes(6).toString("hex")}.tmp`;
+  fs.writeFileSync(tmpPath, content);
+  try {
+    fs.renameSync(tmpPath, target);
+  } catch (error) {
+    fs.rmSync(tmpPath, { force: true });
+    throw error;
+  }
+  return evidence;
 }
 
 function announceLanded(root, branch, found) {

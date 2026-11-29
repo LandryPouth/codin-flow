@@ -380,8 +380,10 @@ function latestVerifyByStoryDir(root) {
         generatedAt: entry.generatedAt || "",
         treeToken: entry.treeToken || null,
         policyFingerprint: entry.policyFingerprint || null,
-        // Story 19-11: which run file is the proof, so `land` can name it.
+        // Story 19-11: which run file is the proof, so `land` can name it,
+        // and its id, so `land` can tell it from another run of the same tree.
         file: entry.file || null,
+        id: entry.id || null,
       });
     }
   }

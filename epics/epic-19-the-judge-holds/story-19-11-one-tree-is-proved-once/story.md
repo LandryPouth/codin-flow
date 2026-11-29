@@ -77,6 +77,12 @@ user gets it.
   committed tree, so the existing staleness check refuses.
 - A story verify made with `--no-cache` or `--clean-env` is a normal proof
   and can be reused.
+- A tree the target already ran under the same policy is never reused: the
+  story proof is reused only when the target holds no verify of that tree and
+  policy besides the story's own (a red `--reverify`, a newer or another run
+  sends land to a full re-verify). (Test: `test/worktree-land-proof-reuse.test.js`
+  "a red --reverify of the landed tree is never outweighed by the older green
+  story proof: the next land re-verifies".)
 
 ## Out of Scope
 
@@ -119,9 +125,9 @@ No P0/P1. 44/44 on the four touched test files.
 
 ### Round 4 — FAIL (fresh reviewer, lens: concurrency, state on disk, failure in the middle)
 
-- [ ] P1 — `bin/lib/worktree.js:1138-1160` `reusableStoryProof` reuses an older green story verify even when the target holds a newer red verify of the same tree and policy (`land --reverify` red → rolled back → plain `land` skips the re-verify and lands the tree as "proved"). Contradicts "the last verify of a tree decides", which pre-push already enforces (`scripts/tree-proved.js:55-57`).
-- [ ] P2 — `worktree.js:984-990`: a crash between the fast-forward and `recordLand` on the reuse path, then a retry through `alreadyLanded`, cleans up the worktree with no land record (and, runs gitignored, the proof is gone). Untidy, not a false proof.
-- [ ] P3 — `worktree.js:1173-1176` `recordLand` copies the proof with a non-atomic `copyFileSync`, and skips the copy when a file of the same name exists even if it is a different run.
+- [x] P1 — `bin/lib/worktree.js:1138-1160` `reusableStoryProof` reuses an older green story verify even when the target holds a newer red verify of the same tree and policy (`land --reverify` red → rolled back → plain `land` skips the re-verify and lands the tree as "proved"). Contradicts "the last verify of a tree decides", which pre-push already enforces (`scripts/tree-proved.js:55-57`). (fixed: narrowed rule — `targetRanTree` reads the target's `collectAll`; any verify of the tree+policy besides the story's own (same file and id) means a full re-verify; end-to-end test red `--reverify` then plain `land` runs the suite again, red before the fix; in-process test for red and other green runs)
+- [x] P2 — `worktree.js:984-990`: a crash between the fast-forward and `recordLand` on the reuse path, then a retry through `alreadyLanded`, cleans up the worktree with no land record (and, runs gitignored, the proof is gone). Untidy, not a false proof. (fixed: `recordThenCleanUp` — with no land record for the story, the same reuse check runs and `recordLand` copies and records before `landCleanup`; otherwise nothing is recorded; two end-to-end tests, crash retry and a moved target)
+- [x] P3 — `worktree.js:1173-1176` `recordLand` copies the proof with a non-atomic `copyFileSync`, and skips the copy when a file of the same name exists even if it is a different run. (fixed: `copyProof` writes through a temporary file and a rename; skips only on identical bytes, otherwise a fresh non-colliding `*-verify.json` name that the record names; in-process tests for the collision and the identical file)
 
 ### Orchestrator decision after round 4 (cap reached) — narrow the claim
 

@@ -156,6 +156,59 @@ test('recordLand: a reused proof is copied into the target and named by the reco
   );
 });
 
+test('recordLand: another run under the proof\'s name keeps its file; the proof goes to a fresh name, and the record names it', (t) => {
+  const { base, repo } = repoFixture(t);
+  const storyRoot = path.join(base, 'story-wt');
+  const file = '.coding-flow/runs/2026-01-01T00-00-00-000Z-verify.json';
+  fs.mkdirSync(path.join(storyRoot, '.coding-flow', 'runs'), { recursive: true });
+  fs.writeFileSync(path.join(storyRoot, file), '{"ok":true}');
+  fs.mkdirSync(path.join(repo, '.coding-flow', 'runs'), { recursive: true });
+  fs.writeFileSync(path.join(repo, file), '{"ok":false,"other":"run"}');
+  // A name the first fresh one would take is already used too.
+  fs.writeFileSync(path.join(repo, '.coding-flow/runs/2026-01-01T00-00-00-000Z-1-verify.json'), '{"ok":false}');
+
+  recordLand(repo, { story: { path: STORY } }, 'story-01', {
+    reused: { tree: 'tree', file, source: path.join(storyRoot, file) },
+    storyEntry: { file },
+  });
+
+  assert.equal(fs.readFileSync(path.join(repo, file), 'utf8'), '{"ok":false,"other":"run"}', 'the other run is untouched');
+  const fresh = '.coding-flow/runs/2026-01-01T00-00-00-000Z-2-verify.json';
+  assert.equal(fs.readFileSync(path.join(repo, fresh), 'utf8'), '{"ok":true}');
+  assert.deepStrictEqual(landRecords(repo)[0].provedBy, { evidence: fresh, reused: true });
+  assert.deepStrictEqual(fs.readdirSync(path.join(repo, '.coding-flow', 'runs')).filter((name) => name.endsWith('.tmp')), [], 'no staging file left');
+});
+
+test('recordLand: the same proof already in the target is not copied again', (t) => {
+  const { base, repo } = repoFixture(t);
+  const storyRoot = path.join(base, 'story-wt');
+  const file = '.coding-flow/runs/2026-01-01T00-00-00-000Z-verify.json';
+  fs.mkdirSync(path.join(storyRoot, '.coding-flow', 'runs'), { recursive: true });
+  fs.writeFileSync(path.join(storyRoot, file), '{"ok":true}');
+  fs.mkdirSync(path.join(repo, '.coding-flow', 'runs'), { recursive: true });
+  fs.writeFileSync(path.join(repo, file), '{"ok":true}');
+
+  recordLand(repo, { story: { path: STORY } }, 'story-01', {
+    reused: { tree: 'tree', file, source: path.join(storyRoot, file) },
+    storyEntry: { file },
+  });
+
+  assert.deepStrictEqual(landRecords(repo)[0].provedBy, { evidence: file, reused: true });
+  assert.deepStrictEqual(fs.readdirSync(path.join(repo, '.coding-flow', 'runs')).filter((name) => name.endsWith('-verify.json')), [path.basename(file)]);
+});
+
+test('reusableStoryProof: another verify of the same tree and policy in the target (red or green) is never outweighed', (t) => {
+  const { repo, redFlag } = repoFixture(t);
+  const entry = provedEntry(repo, greenProof(repo));
+  assert.ok(reusableStoryProof(repo, repo, entry), 'only the story proof: reused');
+  fs.writeFileSync(redFlag, 'red');
+  assert.notEqual(verify(repo).status, 0);
+  assert.equal(reusableStoryProof(repo, repo, entry), null, 'a red run of the tree in the target');
+  fs.rmSync(redFlag);
+  assert.equal(verify(repo).status, 0);
+  assert.equal(reusableStoryProof(repo, repo, entry), null, 'a green run that is not the story proof');
+});
+
 test('recordLand: a re-verify is named by its own evidence, relative to the target', (t) => {
   const { repo } = repoFixture(t);
   const evidencePath = path.join(repo, '.coding-flow', 'runs', 'x-verify.json');

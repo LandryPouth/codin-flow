@@ -35,12 +35,14 @@ function commitAll(cwd, message) {
 }
 
 // The validation command: one line in `count.txt` (outside the repository, so
-// the tree token never sees it) per run, and red when `break.txt` exists.
+// the tree token never sees it) per run, and red when `break.txt` exists or
+// when `red.flag` (outside the repository: red without changing the tree) does.
 function setup(t, { fix, ignoreRuns } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-land-reuse-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const repo = path.join(base, 'repo');
   const counter = path.join(base, 'count.txt');
+  const redFlag = path.join(base, 'red.flag');
   fs.mkdirSync(path.join(repo, STORY), { recursive: true });
   sh(repo, 'git', ['-c', 'init.defaultBranch=main', 'init']);
   sh(repo, 'git', ['config', 'user.email', 'test@example.com']);
@@ -52,7 +54,7 @@ function setup(t, { fix, ignoreRuns } = {}) {
   }
   const command =
     `node -e "require('fs').appendFileSync('${counter.replace(/\\/g, '/')}', 'run' + String.fromCharCode(10)); ` +
-    `process.exit(require('fs').existsSync('break.txt') ? 1 : 0)"`;
+    `process.exit(require('fs').existsSync('break.txt') || require('fs').existsSync('${redFlag.replace(/\\/g, '/')}') ? 1 : 0)"`;
   fs.writeFileSync(path.join(repo, '.coding-flow', 'config.json'), JSON.stringify({ validation: { commands: [command], ...(fix ? { fix } : {}) } }, null, 2));
   commitAll(repo, 'init');
 
@@ -61,7 +63,7 @@ function setup(t, { fix, ignoreRuns } = {}) {
   const storyWt = path.join(base, 'repo-worktrees', 'story-01');
   fs.writeFileSync(path.join(storyWt, 'feature.txt'), 'story work\n');
   commitAll(storyWt, 'story: add feature');
-  return { repo, storyWt, counter };
+  return { repo, storyWt, counter, redFlag };
 }
 
 // A real story verify, then its run file committed (tracked here, so the
@@ -188,7 +190,7 @@ test('land --dry-run says when the re-verify can be skipped', (t) => {
   verifyStory(storyWt);
   const { code, output } = cli(repo, ['worktree', 'land', 'story-01', '--dry-run']);
   assert.equal(code, 0, output);
-  assert.match(output, /skipped when the landed tree token and policy fingerprint equal the story verify's and it ran each of these commands green \(--reverify runs it\)/);
+  assert.match(output, /skipped when the landed tree token and policy fingerprint equal the story verify's, it ran each of these commands green and the target never ran that tree under that policy \(--reverify runs it\)/);
 });
 
 test('a dirty target under the same policy re-verifies instead of reusing the proof', (t) => {
@@ -245,4 +247,57 @@ test('gitignored run files, evidence never committed: land copies the reused pro
   const [record] = landRecords(repo);
   assert.equal(record.provedBy.reused, true);
   assert.ok(fs.existsSync(path.join(repo, record.provedBy.evidence)), 'the named proof was copied into the target checkout');
+});
+
+test('a red --reverify of the landed tree is never outweighed by the older green story proof: the next land re-verifies', (t) => {
+  const { repo, storyWt, counter, redFlag } = setup(t);
+  verifyStory(storyWt);
+  const before = sh(repo, 'git', ['rev-parse', 'HEAD']).trim();
+
+  // Red without changing the tree: the same tree and policy, now with a red run in the target.
+  fs.writeFileSync(redFlag, 'red\n');
+  const red = cli(repo, ['worktree', 'land', 'story-01', '--reverify']);
+  assert.notEqual(red.code, 0, red.output);
+  assert.equal(runs(counter), 2);
+  assert.equal(sh(repo, 'git', ['rev-parse', 'HEAD']).trim(), before, 'the red re-verify rolled the landing back');
+  assert.ok(fs.existsSync(storyWt), 'the story worktree is untouched');
+
+  fs.rmSync(redFlag);
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 3, 'the target ran that tree before: the suite ran again');
+  assert.doesNotMatch(output, /re-verify skipped/);
+  assert.equal(landRecords(repo)[0].provedBy.reused, false);
+});
+
+test('a retry after a crash between the fast-forward and the land record records the reused proof before the worktree goes', (t) => {
+  const { repo, storyWt, counter } = setup(t, { ignoreRuns: true });
+  const verified = cli(storyWt, ['verify', '--story', STORY]);
+  assert.equal(verified.code, 0, verified.output);
+  // The crash: the fast-forward happened, nothing was recorded, the worktree is still there.
+  sh(repo, 'git', ['merge', '--ff-only', 'story-01']);
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.match(output, /Already landed/);
+  assert.equal(runs(counter), 1, 'the retry runs nothing');
+  assert.ok(!fs.existsSync(storyWt), 'the worktree is cleaned up');
+  const [record] = landRecords(repo);
+  assert.equal(record.provedBy.reused, true);
+  assert.ok(fs.existsSync(path.join(repo, record.provedBy.evidence)), 'the proof was copied before the worktree went');
+});
+
+test('a retry through "already landed" on a tree the proof does not describe records nothing and cleans up as before', (t) => {
+  const { repo, storyWt, counter } = setup(t, { ignoreRuns: true });
+  assert.equal(cli(storyWt, ['verify', '--story', STORY]).code, 0);
+  sh(repo, 'git', ['merge', '--ff-only', 'story-01']);
+  fs.writeFileSync(path.join(repo, 'after.txt'), 'later work\n');
+  commitAll(repo, 'target: later work');
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.match(output, /Already landed/);
+  assert.equal(runs(counter), 1);
+  assert.ok(!fs.existsSync(storyWt));
+  assert.equal(fs.existsSync(path.join(repo, '.coding-flow', 'runs')) ? landRecords(repo).length : 0, 0, 'no land is recorded');
 });
