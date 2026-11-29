@@ -139,3 +139,15 @@ removed alone to return this repository to `manual`. No data migration.
 - [x] P3 — `worktree-plan.js:535`: `autoland` runs the up-to-45-min watch synchronously; a killed watch reports a failure. Print that `ai-flow ship` can be run again, and say so in flow-run. (fixed: `shipChain` says so on a watch left open and on a failed or killed ship, naming the signal; flow-run's closure says it; `evals/cases/flow-run.json` holds triggers only, unchanged)
 - [x] P3 — `worktree.js:627` `fastForwardToMergedPr` skips the "commits the PR never had" check when `pr.head` is null, then `branch -D`. Refuse when head is missing. (fixed: refused before any fetch or cleanup, nothing removed)
 - [ ] P3 (pre-existing, not in scope) — `worktreeLand` ~237 lines; the story made it shorter. Leave.
+
+### Round 2 — FAIL (fresh reviewer, lens: every configuration gets what the docs promise)
+
+Round 1 fixes held; `test/ship-story.test.js` 30/30.
+
+- [ ] P1 — `bin/lib/ship-story.js:257-265` `mergedPullRequest` treats any gh failure as "not merged", so under `ship: "story"` with gh missing, unauthenticated or offline, `worktree land` (`worktree.js:627-628`) falls back to a local merge after GitHub merged the PR: a second merge commit, local base diverges from `origin/<base>`. Under story mode, return `{ unread }` and have land refuse with the reason; say plainly in `landOrShipChain`/`ship` when no PR is managed. Test with gh absent from PATH: no merge commit.
+- [ ] P2 — `worktree-plan.js:535-539,552-562`: no origin or a non-GitHub remote under `ship: "story"` leaves the story stuck with a next step that cannot work. Land locally and say why, or refuse with "set `ship: manual` or add a GitHub origin"; add a `doctor` warning `ship_story_no_pr` (`checkAutoMergeGate`, `doctor.js:127`, returns silently without gh).
+- [ ] P2 — `bin/lib/next.js:90-114,240-247`: after GitHub merged the PR, `next` still says `ai-flow ship` (compares against the unfetched local base); `ship` on a merged PR tries to arm/merge and fails. In story mode `next` checks `mergedPullRequest` and recommends `worktree land`; `ship` reports a MERGED PR and stops.
+- [ ] P3 — docs drift: README Auto-merge paragraph, flow-ship skill bullet, `ship-story.js:5-6`, dry-run line `ship.js:495` still say "still has an open PR"; align with rules-and-limits.
+- [ ] P3 — a successful watch-and-merge does not land (`worktree-plan.js:552-558`); land right away.
+- [ ] P3 — the autoland message for a PR held by a dependency says "Once GitHub merged it" though nothing will merge it (`ai-flow.js:1073`); give the real next step.
+- [ ] P3 — `doneOnBase` (`ship-story.js:87`) falls back to the local base; use `origin/<base>` only.
