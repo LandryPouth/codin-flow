@@ -138,3 +138,12 @@ The P2s are fixed before round 3, which is the second clean round STRICT needs.
 - [x] P3 — The lock's stale age (4× + 10 s) is below what the calls inside the lock can take (about 7× the timeout). Use 8× or more. (fixed: bin/lib/vault.js `vaultLockTimes`, 8 × timeout + 10 s; test `test/vault-land.test.js` "the vault lock's stale age outlasts every bounded call…")
 - [x] P3 — `coding-flow/.lock` and `*.tmp` can be committed by the owner's own tools (Obsidian Git, `git add -A`). Add `coding-flow/.gitignore`, or keep the lock under `.git/`. (fixed: bin/lib/vault.js `IGNORE_TEXT`, written by `vaultInit` and by `writeAndCommit` when missing; tests `test/vault-land.test.js` "the vault's lock and temp files are ignored by its git…", `test/vault.test.js` "init --adopt on a scaffolded vault…")
 - [x] P3 — Undocumented: a title that names a slash command is dropped. (fixed: docs/rules-and-limits.md, the Sanitizer row; pinned by test `test/vault-sanitize.test.js` "dropped: a title naming a slash command")
+
+### Round 3 — PASS, no P0/P1 (fresh reviewer; lens: end-to-end as the owner and as a user who never opts in). Second clean round in a row.
+
+The reviewer ran the documented flows in a sandbox: init `--adopt`, a real `worktree land`, `vault export` twice plus `--dry-run`, and `AI_FLOW_VAULT=0`. Each one produced exactly the documented files and one commit. With the vault off, the output is the same as with no vault. Three test expectations changed in round 2; each change is justified and none is weakened.
+
+- [x] P3 — `releasingLock` also removed an `index.lock` on POSIX, where any lock left after a timeout is someone else's (fixed: `vault.js` `releasingLock` now runs only on win32; the existing win32-platform tests still cover the removal).
+- [x] P3 — A hung hook's children outlive the timeout (fixed: one sentence in the `vault.gitTimeoutSec` row of `docs/rules-and-limits.md`).
+- [x] P3 — Files written but not committed are never retried by export (fixed: the error now says to commit them in the vault by hand).
+- [x] P3 — Two spec sentences were stale: "never runs git" and "that file alone is committed" (fixed: `spec.md`).

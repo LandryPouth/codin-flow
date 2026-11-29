@@ -443,7 +443,7 @@ function commitFailure(commit, env) {
 // answer (a slow rev-parse is not "not a repository").
 function askVault(vaultPath, args, env, opts) {
   const res = git(vaultPath, args, env, opts);
-  if (timedOut(res)) throw new Error(`git ${args[0]} did not finish within ${gitTimeoutMs(env) / 1000}s in the vault; its files are written, not committed`);
+  if (timedOut(res)) throw new Error(`git ${args[0]} did not finish within ${gitTimeoutMs(env) / 1000}s in the vault; its files are written, not committed (commit them in the vault by hand; vault export does not retry them)`);
   return res;
 }
 
@@ -452,15 +452,17 @@ function headOf(vaultPath, env, opts) {
   return res.status === 0 ? res.stdout.trim() : null;
 }
 
-// Runs a git call that writes the vault's index. An `index.lock` that was not
-// there before and is there after a timeout was left by the killed git (on
-// Windows); it is removed and named, or every later vault commit would fail.
-// One that was there before is someone else's and is never touched.
-function releasingLock(vaultPath, run) {
+// Runs a git call that writes the vault's index. On Windows only, an
+// `index.lock` that was not there before and is there after a timeout was left
+// by the killed git (TerminateProcess gives it no chance to clean up); it is
+// removed and named, or every later vault commit would fail. On POSIX git
+// removes its own lock on SIGTERM, so a lock found there belongs to someone
+// else (the owner's own git, or a hook's) and is never touched.
+function releasingLock(vaultPath, platform, run) {
   const lock = path.join(vaultPath, ".git", "index.lock");
   const before = fs.existsSync(lock);
   const res = run();
-  if (timedOut(res) && !before && fs.existsSync(lock)) {
+  if (platform === "win32" && timedOut(res) && !before && fs.existsSync(lock)) {
     fs.rmSync(lock, { force: true });
     process.stderr.write(`vault: removed ${lock}, left by a git call killed at its timeout\n`);
   }
@@ -474,12 +476,12 @@ function commitOwnFiles(vaultPath, files, message, env = process.env, { platform
   if (top.status !== 0 || !samePath(top.stdout.trim(), vaultPath)) return false;
   const staged = askVault(vaultPath, ["diff", "--cached", "--name-only"], env, opts);
   if (staged.status === 0 && staged.stdout.trim()) {
-    throw new Error("the vault's index already holds staged changes ai-flow did not make; its files are written, not committed");
+    throw new Error("the vault's index already holds staged changes ai-flow did not make; its files are written, not committed (commit them in the vault by hand; vault export does not retry them)");
   }
   const head = headOf(vaultPath, env, opts);
-  const add = releasingLock(vaultPath, () => git(vaultPath, ["add", "--", ...files], env, opts));
+  const add = releasingLock(vaultPath, platform, () => git(vaultPath, ["add", "--", ...files], env, opts));
   if (add.status !== 0) throw new Error(`git add failed in the vault: ${timedOut(add) ? "timed out" : firstLine(add.stderr)}`);
-  const commit = releasingLock(vaultPath, () => commitQuietly(vaultPath, files, message, env, opts));
+  const commit = releasingLock(vaultPath, platform, () => commitQuietly(vaultPath, files, message, env, opts));
   if (commit.status === 0) return true;
   // A post-commit hook that hangs or fails comes after the commit: HEAD says
   // whether it was made, not git's exit.
@@ -487,8 +489,8 @@ function commitOwnFiles(vaultPath, files, message, env = process.env, { platform
     process.stderr.write(`vault: committed, but the vault's hook did not finish${timedOut(commit) ? ` within ${gitTimeoutMs(env) / 1000}s` : ` (${firstLine(commit.stderr)})`}\n`);
     return true;
   }
-  releasingLock(vaultPath, () => git(vaultPath, ["reset", "-q", "--", ...files], env, opts));
-  throw new Error(`${commitFailure(commit, env)}; its files are written, not committed`);
+  releasingLock(vaultPath, platform, () => git(vaultPath, ["reset", "-q", "--", ...files], env, opts));
+  throw new Error(`${commitFailure(commit, env)}; its files are written, not committed (commit them in the vault by hand; vault export does not retry them)`);
 }
 
 // The vault lock's stale age outlasts every bounded git call it can hold over

@@ -25,9 +25,9 @@ enough for a real backend.
   non-empty folder without `coding-flow/` unless `--adopt`. `--adopt` keeps
   every existing file and only adds what is missing.
 - The CLI writes only under `coding-flow/` and never touches the human zones
-  (`Home.md`, `inbox/`, `preferences/`, `_templates/`, `AGENTS.md`). It never
-  runs git in the vault: committing and pushing are the maintainer's (the
-  vault's own hook pushes each commit).
+  (`Home.md`, `inbox/`, `preferences/`, `_templates/`, `AGENTS.md`). It commits
+  only the files it wrote (see Commit below) and never pushes: pushing is the
+  maintainer's (the vault's own hook pushes each commit).
 - `ai-flow vault status`: on/off and which source decided, path, project
   alias, last export, counts.
 - Layout (Obsidian-compatible: YAML frontmatter, `[[wikilinks]]`, one note per
@@ -102,7 +102,8 @@ enough for a real backend.
       when a story lands, then one row is appended to
       `coding-flow/projects/<alias>/landed/<yyyy-mm>.md` with its rounds,
       findings counts, PR and duration. Given the vault is its own git
-      repository, that file alone is committed. Given `vault export` runs
+      repository, only the files this land wrote (its month file, its events
+      file and the project note) are committed. Given `vault export` runs
       twice, then no row is duplicated.
 - [ ] Given the vault is unwritable or the commit fails, when a story lands,
       then the land succeeds and one stderr line names the cause.
