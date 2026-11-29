@@ -137,7 +137,7 @@ Story references point at the story's `spec.md` unless another file is named.
 | Land lock | wait max(10 min, W + 2 min); stale after max(15 min, W + 5 min), where W is the sum of the land re-verify commands' timeouts (10 min each by default) | — | `validation.timeoutMs` (it scales W) | `worktree.js:726-761`, `:963-972` |
 | Autoland | lands only when: the chain is isolated in a worktree, the command runs from the chain's recorded location, the chain is finished, and the chain root re-verifies green | — | — | `bin/lib/worktree-plan.js:342-420` |
 | Autoland preview | none: `--dry-run` is refused. Use `worktree land <name> --dry-run` | — | — | `bin/ai-flow.js:949-950` |
-| Herdr workspaces (inside Herdr only) | `add`/`place` open the worktree, `remove`/`land` close its workspace; the first read of the worktrees (`worktree list`/`add`/`remove`/`land`, `status`, `next`) closes the workspace of a linked worktree gone from disk and from `git worktree list` (or listed prunable). Never closed: a workspace an agent runs in, the one the command runs from, the primary checkout, a worktree that exists or that git still lists live | 5 000 ms per `herdr` call; one `herdr worktree list` per command and repository when nothing is gone; a failure is ignored | `AI_FLOW_HERDR=0` | `bin/lib/herdr.js:24`, `:80-91`, `:132-156`; `worktree.js:371` |
+| Herdr workspaces (inside Herdr only) | `add`/`place` open the worktree, `remove`/`land` close its workspace; the first read of the worktrees (`worktree list`/`add`/`remove`/`land`, `status`, `next`) closes each workspace `herdr workspace list` links to this repository (`repo_key` is its git common dir, or `repo_root` its primary checkout) as a linked worktree whose `checkout_path` is gone and that git no longer lists live. Never closed: a workspace an agent runs in (`agent_status` `working`/`busy`, or an agent pane), the one the command runs from, the primary checkout, a worktree that exists or that git still lists live (locked) | 5 000 ms per `herdr` call; one `herdr workspace list` per command, shared with the close of `remove`/`land`; a failure is ignored | `AI_FLOW_HERDR=0` | `bin/lib/herdr.js:24`, `:82-95`, `:146-176`; `worktree.js:371` |
 
 ### Review and ship
 
@@ -189,7 +189,7 @@ Story references point at the story's `spec.md` unless another file is named.
 | `XDG_CONFIG_HOME` | OpenCode global config directory | `bin/lib/opencode-config.js:91` |
 | `SPECIFY_FEATURE_DIRECTORY` | pins the Spec Kit feature directory | `bin/lib/speckit.js:114` |
 | `HERDR_ENV=1`, `AI_FLOW_HERDR=0` | inside Herdr, the worktree integration is on; `AI_FLOW_HERDR=0` turns it off | `bin/lib/herdr.js:31-33` |
-| `HERDR_BIN_PATH`, `HERDR_WORKSPACE_ID` | the `herdr` binary to call; the workspace this command runs from (never closed) | `bin/lib/herdr.js:38`, `:98` |
+| `HERDR_BIN_PATH`, `HERDR_WORKSPACE_ID` | the `herdr` binary to call; the workspace this command runs from (never closed) | `bin/lib/herdr.js:38`, `:109` |
 | `NODE_TEST_CONTEXT` | set by `node --test`: Herdr is off, so a test file run alone from a Herdr pane never reaches the real Herdr | `bin/lib/herdr.js:31-33` |
 
 ---

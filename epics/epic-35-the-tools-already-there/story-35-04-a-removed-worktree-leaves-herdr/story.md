@@ -56,19 +56,37 @@ npm test
 
 ## Result
 
-`herdrCloseGone({ root, entries, env })` in `bin/lib/herdr.js` closes the
-workspace of each worktree `herdr worktree list --cwd <root>` reports with an
-`open_workspace_id` whose folder is gone and that git no longer lists, or lists
-`prunable` (`parseWorktreesFrom` now records it). Never closed: `root`, git's
-first entry (the primary checkout), a path that exists, a path git still lists
-live (a locked worktree on a missing disk). The 35-01 safeguards are shared
-(`closeUnlessBusy`): the workspace the command runs from and one with an agent
-pane are kept, with the reason on stderr. `worktree.js` calls it from
-`parseWorktrees` (`worktree list`, `remove`, `land`), `collectWorktrees`
-(`status`, `next`) and `showInHerdr` (`add`, `place`), once per process and
-repository; the `worktree list` answer is cached per process and shared with
-`herdrCloseWorktree`, so `remove` / `land` still list once, and forgotten after
-an open or a close. Outside Herdr nothing runs, not even git.
+`herdrCloseGone({ root, commonDir, entries, env })` in `bin/lib/herdr.js`
+reads `herdr workspace list` and closes each workspace whose `worktree` object
+links it to this repository (`repo_key` is git's common dir, or `repo_root` the
+primary checkout), with `is_linked_worktree: true`, whose `checkout_path` no
+longer exists and that git does not still list live (a `prunable` entry, which
+`parseWorktreesFrom` now records, or no entry at all once pruned). Never
+closed: a workspace with no `worktree` object, `root`, git's first entry (the
+primary checkout), a path that exists, a path git still lists live (a locked
+worktree on a missing disk). The 35-01 safeguards are shared
+(`closeUnlessBusy`): the workspace the command runs from, and one with an agent
+(`agent_status` `working`/`busy`, or an agent pane), are kept, with the reason
+on stderr. `worktree.js` calls it from `parseWorktrees` (`worktree list`,
+`remove`, `land`), `collectWorktrees` (`status`, `next`) and `showInHerdr`
+(`add`, `place`), once per process and repository. Outside Herdr nothing runs,
+not even git.
+
+Why `workspace list`: checked read-only against the real Herdr on 2026-11-30,
+`herdr worktree list --cwd <root>` mirrors git (each entry with git's
+`is_prunable`), so a worktree removed by plain `git worktree remove` drops out
+of it while its workspace stays open. `herdr workspace list` lists every
+workspace, with an optional `worktree` object (`checkout_path`,
+`is_linked_worktree`, `repo_key`, `repo_root`); the fake in
+`test/herdr.test.js` answers in that shape. `herdrCloseWorktree` (35-01) now
+finds the workspace to close in the same cached answer, so every command makes
+one Herdr list call (criterion 5's "one `herdr worktree list`" is met as one
+`herdr workspace list`); the cache is forgotten after an open or a close.
+
+Assumption (unconfirmed): `checkout_path` survives the folder's removal in
+`herdr workspace list` (the sidebar labels such a workspace `(deleted)`, so
+Herdr still knows it, but the field was not seen on a deleted worktree). To
+check by hand in a real Herdr, never from the suite.
 
 Test isolation: `herdrActive` is false when `NODE_TEST_CONTEXT` is set, which
 `node --test` sets and every child spawned with the test's env inherits, so a
@@ -77,11 +95,7 @@ the real Herdr. `test/herdr.test.js` hands its fake an env built from scratch.
 Not covered: a test file run as a plain script (`node test/x.test.js`, no
 `--test`) — the runner sets nothing then.
 
-Assumption (unconfirmed): `herdr worktree list` still reports a worktree after
-git pruned it (the story's notes say it returns each worktree Herdr knows). If
-it only mirrors git, the pruned case is missed and `workspace list`
-(`worktree.checkout_path`) would be the source; to check by hand in a real
-Herdr, never from the suite.
-
-Tests: `test/herdr.test.js` 16 (9 new; the 35-01 add/remove call list now
-starts with the reconciliation's `worktree list`).
+Tests: `test/herdr.test.js` 16 (9 new, including a worktree removed by plain
+`git worktree remove` and pruned, closed through the CLI; the 35-01 tests answer
+in the `workspace list` shape, and the add/remove call list now starts with the
+reconciliation's list).

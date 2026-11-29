@@ -69,20 +69,27 @@ function herdrOpenWorktree({ root, dest, env = process.env }) {
   return id;
 }
 
-// `herdr worktree list --cwd <root>`, asked once per process and repository
-// (a failure included): every read of the worktrees, and the close that
-// follows in `remove` / `land`, share it. Forgotten once a workspace opens or
-// closes, since the answer has changed.
+// `herdr workspace list`, asked once per process (a failure included): every
+// read of the worktrees, and the close that follows in `remove` / `land`,
+// share it. Only workspaces Herdr links to a git checkout (`worktree`) are
+// kept. Forgotten once a workspace opens or closes, since the answer changed.
+// (`herdr worktree list` mirrors git: a worktree removed with plain `git
+// worktree remove` drops out of it while its workspace stays open.)
 const listings = new Map();
 const reconciled = new Set();
-const cacheKey = (root, env) => `${env.HERDR_BIN_PATH || "herdr"}\0${root}`;
+const binOf = (env) => env.HERDR_BIN_PATH || "herdr";
 
-function herdrWorktrees(root, env) {
-  const key = cacheKey(root, env);
+function herdrWorkspaces(env) {
+  const key = binOf(env);
   if (!listings.has(key)) {
-    const list = runHerdr(["worktree", "list", "--cwd", root], env);
-    const worktrees = list && list.result && list.result.worktrees;
-    listings.set(key, Array.isArray(worktrees) ? worktrees.filter((w) => w && typeof w.path === "string") : []);
+    const list = runHerdr(["workspace", "list"], env);
+    const all = list && list.result && list.result.workspaces;
+    const linked = Array.isArray(all)
+      ? all.filter(
+          (w) => w && w.workspace_id && w.worktree && typeof w.worktree.checkout_path === "string",
+        )
+      : [];
+    listings.set(key, linked);
   }
   return listings.get(key);
 }
@@ -91,12 +98,17 @@ function forgetListings() {
   listings.clear();
 }
 
-// Closes workspace `id`, unless a pane in it runs an agent or this process
-// itself runs from it: closing it would kill the agent doing the work.
-// `panes` is a lazy `pane list`, asked at most once per call site.
-function closeUnlessBusy(id, panes, env) {
+const BUSY_STATUSES = new Set(["working", "busy"]);
+
+// Closes workspace `ws`, unless an agent runs in it (its `agent_status`, or a
+// pane with an agent) or this process itself runs from it: closing it would
+// kill the agent doing the work. `panes` is a lazy `pane list`, asked at most
+// once per call site.
+function closeUnlessBusy(ws, panes, env) {
+  const id = ws.workspace_id;
   if (env.HERDR_WORKSPACE_ID === id) return { kept: id, reason: "this command runs from it" };
-  if (panes().some((p) => p && p.workspace_id === id && p.agent)) return { kept: id, reason: "an agent runs in it" };
+  const agent = BUSY_STATUSES.has(ws.agent_status) || panes().some((p) => p && p.workspace_id === id && p.agent);
+  if (agent) return { kept: id, reason: "an agent runs in it" };
   if (!runHerdr(["workspace", "close", id], env)) return null;
   forgetListings();
   return { closed: id };
@@ -115,42 +127,50 @@ function lazyPanes(env) {
 
 // Closes the Herdr workspace open on this worktree, before the directory goes.
 // Returns { closed: id } | { kept: id, reason } | null (nothing open, or no Herdr).
-function herdrCloseWorktree({ root, dest, env = process.env }) {
+function herdrCloseWorktree({ dest, env = process.env }) {
   if (!herdrActive(env)) return null;
-  const entry = herdrWorktrees(root, env).find((w) => w.open_workspace_id && samePath(w.path, dest));
-  if (!entry) return null;
-  return closeUnlessBusy(entry.open_workspace_id, lazyPanes(env), env);
+  const ws = herdrWorkspaces(env).find((w) => samePath(w.worktree.checkout_path, dest));
+  if (!ws) return null;
+  return closeUnlessBusy(ws, lazyPanes(env), env);
 }
 
-// Closes the workspaces of this repository's linked worktrees that are gone:
-// the folder no longer exists and git no longer lists it (or lists it as
-// prunable). `entries` is `git worktree list` as parsed by worktree.js; its
-// first entry is the primary checkout, never closed, nor is `root`. A worktree
-// git still lists as live (a locked one on a missing disk) is left alone.
-// Once per process and repository. Returns [{ closed } | { kept, reason }, with
-// path], empty when nothing is gone or outside Herdr.
-function herdrCloseGone({ root, entries = [], env = process.env }) {
+// Closes the workspaces of this repository's linked worktrees that are gone.
+// A workspace qualifies when Herdr links it to this repository (`repo_key` is
+// `commonDir`, git's common dir, or `repo_root` is the primary checkout), as a
+// linked worktree (`is_linked_worktree`), and its `checkout_path` no longer
+// exists. `entries` is `git worktree list` as parsed by worktree.js: its first
+// entry is the primary checkout, never closed, nor is `root`; a worktree git
+// still lists as live (a locked one on a missing disk) is left alone. Once per
+// process and repository. Returns [{ closed } | { kept, reason }, with path],
+// empty when nothing is gone or outside Herdr.
+function herdrCloseGone({ root, commonDir, entries = [], env = process.env }) {
   if (!herdrActive(env)) return [];
-  const key = cacheKey(root, env);
+  const key = `${binOf(env)}\0${root}`;
   if (reconciled.has(key)) return [];
   reconciled.add(key);
 
   const primary = entries[0] && entries[0].path;
+  const ours = (wt) =>
+    (commonDir && typeof wt.repo_key === "string" && samePath(wt.repo_key, commonDir)) ||
+    (primary && typeof wt.repo_root === "string" && samePath(wt.repo_root, primary));
   const liveInGit = (p) => entries.some((e) => e.path && !e.prunable && samePath(e.path, p));
-  const gone = herdrWorktrees(root, env).filter(
-    (w) =>
-      w.open_workspace_id &&
-      !samePath(w.path, root) &&
-      !(primary && samePath(w.path, primary)) &&
-      !fs.existsSync(w.path) &&
-      !liveInGit(w.path),
-  );
+  const gone = herdrWorkspaces(env).filter(({ worktree: wt }) => {
+    const p = wt.checkout_path;
+    return (
+      wt.is_linked_worktree === true &&
+      ours(wt) &&
+      !samePath(p, root) &&
+      !(primary && samePath(p, primary)) &&
+      !fs.existsSync(p) &&
+      !liveInGit(p)
+    );
+  });
 
   const panes = lazyPanes(env);
   const outcomes = [];
-  for (const w of gone) {
-    const outcome = closeUnlessBusy(w.open_workspace_id, panes, env);
-    if (outcome) outcomes.push({ ...outcome, path: w.path });
+  for (const ws of gone) {
+    const outcome = closeUnlessBusy(ws, panes, env);
+    if (outcome) outcomes.push({ ...outcome, path: ws.worktree.checkout_path });
   }
   return outcomes;
 }

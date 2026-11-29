@@ -371,7 +371,11 @@ function parseWorktrees(root) {
 function closeGoneInHerdr(root, entries) {
   if (!herdrActive()) return;
   const listed = entries || parseWorktreesFrom(git(root, ["worktree", "list", "--porcelain"], { allowFail: true }).stdout);
-  for (const outcome of herdrCloseGone({ root, entries: listed })) process.stderr.write(`  ${herdrLine(outcome)}\n`);
+  const common = git(root, ["rev-parse", "--git-common-dir"], { allowFail: true });
+  const commonDir = common.code === 0 ? path.resolve(root, common.stdout.trim()) : null;
+  for (const outcome of herdrCloseGone({ root, commonDir, entries: listed })) {
+    process.stderr.write(`  ${herdrLine(outcome)}\n`);
+  }
 }
 
 function herdrLine(outcome) {
