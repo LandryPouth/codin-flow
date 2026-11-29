@@ -190,3 +190,9 @@ Round 3 fixes each caught by a test, except one. Adjusted tests (3→4 polls, gr
 ### Orchestrator decision after round 4 (cap reached) — one last bounded pass, then a focused confirmation
 
 Four rounds is the cap. Every round 4 finding is about whether the tests prove the claim, plus one fail-open state (`UNKNOWN`). The code's claim is not widened; one bounded pass makes the suite prove what the story already claims: the two P1s, the `TIMEOUT_MS` P2, the fake's head read from the bare remote, and holding on `UNKNOWN`/`DRAFT`. The remaining P2/P3 (streak-reset test, `StatusContext` shapes and extra conclusions, fake merge leniency) go to a follow-up story (29-09b, "the fake gh answers like GitHub"). A focused confirmation of that pass closes the story.
+
+### Confirmation of the bounded last pass — PASS (fresh reviewer)
+
+No P0/P1. `test/ship-story.test.js` passed 47/47 at load average 22–25, and the poll-count test passed 5 times out of 5 run in parallel. Three mutations were caught: the grace clause, the fake's local-tip read, and the `DRAFT`/`UNKNOWN` holds. `CODING_FLOW_WATCH_MAX_POLLS` can only stop the watch. One assertion was tightened (`>= 2` → `=== 3`).
+
+P3, left as is: three tests still use wall-clock windows under 1.5 s. Their outcome is the same for any poll count, so they cannot flake.
