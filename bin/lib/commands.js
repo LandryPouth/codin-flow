@@ -136,6 +136,10 @@ Daily (you run these):
                items in full, one line per other group (--all: every item with its id).
                "todo done <id>" ticks that one checkbox; "todo drop <id> --reason \"…\"" sets it aside
                (--dry-run: show it). Read-only otherwise.
+  ideas        What the repository says could come next (docs/ideas.md): "ideas scan" appends the
+               unchecked roadmap lines, deferred criteria, unconfirmed assumptions, Later items of
+               landed epics and ideas.markers code lines; "idea plan|park <id>", "idea kill <id> \"why\""
+               change one (--dry-run: show it). next shows three when nothing is left to run.
   run          Verify a batch of stories (all, one --epic, or one --story) and emit one proof report.
   ship         Commit a dirty tree, push, and open/update one PR to the base (uses gh if available).
   protect      GitHub: require the CI checks seen on pull requests into the default branch and the base, so auto-merge
