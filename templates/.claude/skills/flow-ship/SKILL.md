@@ -36,7 +36,7 @@ Flags:
 - `--all` — commit the whole dirty tree. By default, outside a story worktree, only
   the story's files are committed (its directory, files the branch already touched,
   new files beside them); the rest is listed as left out.
-- `--auto-merge` / `--no-auto-merge` — override `autoMergeEpic` for this run;
+- `--auto-merge` / `--no-auto-merge` — override the `ship` setting for this run;
   `--merge-method <merge|squash|rebase>` (default `merge`).
 - `--dry-run` — show what would happen without pushing.
 
@@ -50,8 +50,13 @@ Flags:
   the branch name. The files about to be committed first go through the same
   secret/sensitive-file scan as `ai-flow harness check --quick`; a finding stops
   `ship` before it commits or pushes.
-- **Auto-merge** is off by default (`autoMergeEpic: false` in
-  `.coding-flow/config.json`). When on, GitHub's native auto-merge is armed only
+- **Auto-merge** follows the `ship` setting in `.coding-flow/config.json`
+  (`ai-flow rules ship` shows it): `manual` (default) arms nothing; `story` arms
+  the PR once the branch's own story has a captured green verify and no story it
+  depends on (the epic's dependency tree) still has an open PR, and on a base that
+  cannot be protected watches the PR's checks and merges only when every one is
+  green — relay those lines; `epic` (or `autoMergeEpic: true`) arms GitHub's
+  native auto-merge only
   once every story of the branch's epic has a captured **green verify** — recorded
   evidence, never a `## Status` line, since a PR merging itself into the base must
   not rest on prose. It is never armed on a draft, on a PR that conflicts with the
