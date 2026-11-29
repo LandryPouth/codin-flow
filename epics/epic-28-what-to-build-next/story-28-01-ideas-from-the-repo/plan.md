@@ -70,6 +70,19 @@
 - **Kill reason** is positional (`idea kill <id> "<reason>"`, as the spec
   writes it), one line without brackets (it lives inside them).
 
+- **Review round 2 fixes.** The tool replaces a status only when it is a bare
+  `proposed`, `planned` or `parked` (or an empty `[ ]`): any other text inside
+  the brackets — `killed: <reason>`, `parked: until Q3 budget`, `wip`, a
+  hand-written `planned → epics/…` — is the user's, refused without `--force`
+  (exit 1, the current status printed). A scanned item's ` — <field>: ` is
+  written ` - <field>: ` (what and why), and the id is the line's last ` — id: `
+  field, so item text can never pass for a field. `what` is clipped on code
+  points. Each ledger line keeps its own line ending (a new line takes CRLF when
+  the ledger has any), and appended lines go after the last non-blank line, so
+  the user's trailing blank lines stay — preserving was preferred over
+  documenting. `idea` resolves its id before taking the lock. A scan that finds
+  nothing and has no ledger says so (`No idea found; docs/ideas.md not created.`).
+
 ## Test plan
 
 - Unit: ledger round-trip, id stability, ordering, status parsing.
@@ -114,11 +127,11 @@ npm run lint
 
 ### Round 2 — PASS (fresh reviewer, lens: the user's own text and --force); P2s fixed before landing
 
-- [ ] P2 bin/ideas.js:254 — an item whose text contains ` — id: ` is re-added on every scan (`parseLine` takes the first match): breaks criterion 2 — anchor on the last field and/or escape the separator in `formatLine`; test.
-- [ ] P2 bin/ideas.js:466-476/:491 — any hand-written status other than `killed` (`[parked: until Q3 budget]`, `[wip]`) is replaced without `--force` — refuse unless the status is a bare `proposed`/`planned`/`parked`; docs ledger row.
-- [ ] P3 bin/ideas.js:54 `clip` cuts by UTF-16 unit (split emoji → U+FFFD) — slice on code points.
-- [ ] P3 bin/ideas.js:341 a status change rewrites every line with the detected EOL (mixed file) — keep each line's ending, or document.
-- [ ] P3 bin/ideas.js:334 an append drops the user's trailing blank lines — keep them, or document.
-- [ ] P3 bin/ideas.js:496 a refused `idea plan nope` outside git creates `.coding-flow/` — resolve the entry before the lock.
-- [ ] P3 bin/ideas.js:411 "docs/ideas.md already holds everything" when the file does not exist — say "No idea found; docs/ideas.md not created."
-- [ ] P3 bin/lib/usage.js:15 usage suggests `scan --json` and `ideas --dry-run` — `ai-flow ideas [--json]` / `ai-flow ideas scan [--dry-run]`.
+- [x] P2 bin/ideas.js:254 — an item whose text contains ` — id: ` is re-added on every scan (`parseLine` takes the first match): breaks criterion 2 — anchor on the last field and/or escape the separator in `formatLine`; test.
+- [x] P2 bin/ideas.js:466-476/:491 — any hand-written status other than `killed` (`[parked: until Q3 budget]`, `[wip]`) is replaced without `--force` — refuse unless the status is a bare `proposed`/`planned`/`parked`; docs ledger row.
+- [x] P3 bin/ideas.js:54 `clip` cuts by UTF-16 unit (split emoji → U+FFFD) — slice on code points.
+- [x] P3 bin/ideas.js:341 a status change rewrites every line with the detected EOL (mixed file) — keep each line's ending, or document.
+- [x] P3 bin/ideas.js:334 an append drops the user's trailing blank lines — keep them, or document.
+- [x] P3 bin/ideas.js:496 a refused `idea plan nope` outside git creates `.coding-flow/` — resolve the entry before the lock.
+- [x] P3 bin/ideas.js:411 "docs/ideas.md already holds everything" when the file does not exist — say "No idea found; docs/ideas.md not created."
+- [x] P3 bin/lib/usage.js:15 usage suggests `scan --json` and `ideas --dry-run` — `ai-flow ideas [--json]` / `ai-flow ideas scan [--dry-run]`.

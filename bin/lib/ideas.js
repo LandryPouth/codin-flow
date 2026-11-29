@@ -51,7 +51,14 @@ const GENERATED_GLOBS = [
 
 const normalize = (text) => String(text).toLowerCase().replace(/\s+/g, " ").trim();
 const oneLine = (text) => String(text).replace(/\s+/g, " ").trim();
-const clip = (text) => (text.length > WHAT_MAX ? `${text.slice(0, WHAT_MAX - 1).trimEnd()}…` : text);
+// Cut on code points, not UTF-16 units: an emoji is never split in two.
+const clip = (text) => {
+  const chars = [...text];
+  return chars.length > WHAT_MAX ? `${chars.slice(0, WHAT_MAX - 1).join("").trimEnd()}…` : text;
+};
+// Text that reads like a ledger field (" — id: ") would be parsed as one: the
+// dash of such a separator is written as a hyphen.
+const unfield = (text) => text.replace(/ — (?=[\w-]+: )/g, " - ");
 const kindRank = (kind) => {
   const rank = KIND_ORDER.indexOf(KIND_ALIASES[kind] || kind);
   return rank === -1 ? KIND_ORDER.length : rank;
@@ -71,8 +78,8 @@ function candidate(kind, { file, line = null, ref = null, text, why, size = "sto
     id: ideaId(kind, file, text),
     kind,
     ref: ref || (line ? `${file}:${line}` : file),
-    what: clip(oneLine(text)),
-    why: oneLine(why),
+    what: unfield(clip(oneLine(text))),
+    why: unfield(oneLine(why)),
     size,
   };
 }
@@ -251,7 +258,8 @@ function field(rest, name) {
 function parseLine(line, index) {
   const match = line.match(LEDGER_LINE);
   const rest = match ? match[3].slice(1).trim() : "";
-  const id = match ? rest.match(/ — id: ([^\s—]+)/) : null;
+  // The last id field: the scan writes it last, after the item's own text.
+  const id = match ? [...rest.matchAll(/ — id: ([^\s—]+)/g)].pop() : null;
 
   if (!id) {
     return null;
@@ -278,11 +286,14 @@ function parseLine(line, index) {
 function readLedger(root) {
   const file = path.join(root, LEDGER);
   const content = readText(file);
-  // A CRLF ledger (Windows, core.autocrlf) reads like an LF one and is written
-  // back with its own line ending.
-  const eol = content !== null && content.includes("\r\n") ? "\r\n" : "\n";
-  const lines = content === null ? [] : content.split(/\r?\n/);
-  return { file, content, eol, lines, entries: lines.map(parseLine).filter(Boolean) };
+  // A CRLF ledger (Windows, core.autocrlf) reads like an LF one. Each line keeps
+  // its own ending (`ends[i]` follows `lines[i]`); a new line takes the CRLF of
+  // a ledger that has one.
+  const parts = content === null ? [] : content.split(/(\r?\n)/);
+  const lines = parts.filter((part, i) => i % 2 === 0);
+  const ends = parts.filter((part, i) => i % 2 === 1);
+  const eol = ends.includes("\r\n") ? "\r\n" : "\n";
+  return { file, content, eol, lines, ends, entries: lines.map(parseLine).filter(Boolean) };
 }
 
 const formatLine = (idea, status) =>
@@ -322,23 +333,29 @@ function lockPath(root) {
 }
 
 // Appends lines (and the header on first write), or rewrites one status. Only
-// what changes is touched: every other line is written back as it was read.
+// what changes is touched: every other line is written back as it was read,
+// with its own line ending. New lines go after the last non-blank line, so the
+// user's trailing blank lines stay where they were.
 function writeLedger(ledger, { append = [], replace = null }) {
+  const eol = ledger.eol || "\n";
   const lines = ledger.content === null ? LEDGER_HEADER.split("\n") : [...ledger.lines];
+  const ends = ledger.content === null ? lines.slice(1).map(() => eol) : [...ledger.ends];
 
   if (replace) {
     lines[replace.index] = replace.line;
   }
 
   if (append.length > 0) {
-    while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-    const last = lines[lines.length - 1];
-    if (lines.length > 0 && !parseLine(last, 0)) lines.push("");
-    lines.push(...append, "");
+    let last = lines.length - 1;
+    while (last >= 0 && lines[last].trim() === "") last -= 1;
+    const added = last >= 0 && !parseLine(lines[last], 0) ? ["", ...append] : [...append];
+    if (last >= 0 && ends[last] === undefined) ends[last] = eol;
+    lines.splice(last + 1, 0, ...added);
+    ends.splice(last + 1, 0, ...added.map(() => eol));
   }
 
   fs.mkdirSync(path.dirname(ledger.file), { recursive: true });
-  fs.writeFileSync(ledger.file, lines.join(ledger.eol || "\n"));
+  fs.writeFileSync(ledger.file, lines.map((line, i) => line + (ends[i] || "")).join(""));
 }
 
 // A stale idea: written by the scan (a scan kind, a 6-hex id) and no longer in
@@ -408,7 +425,7 @@ function scanCommand(root, { dryRun }) {
   const added = scanIdeas(root, { dryRun });
 
   if (added.length === 0) {
-    log(`No new idea: ${LEDGER} already holds everything the repository says.`);
+    log(readLedger(root).content === null ? `No idea found; ${LEDGER} not created.` : `No new idea: ${LEDGER} already holds everything the repository says.`);
     return;
   }
 
@@ -461,16 +478,21 @@ function idCounts(entries) {
   return counts;
 }
 
+// A status the tool may replace without --force: one it writes itself, with no
+// word of the user's in it (an empty box `[ ]` included).
+const BARE_STATUS = /^(?:|proposed|planned|parked)$/i;
+
 // The ledger line `id` names, refused when it is ambiguous (the id on several
-// lines) or killed (its reason is the user's: only --force replaces it).
+// lines) or holds a status the user wrote (`killed: <reason>`, `parked: until
+// Q3`, `wip`): only --force replaces the user's text.
 function changeableEntry(ledger, id, force) {
   const matches = ledger.entries.filter((known) => known.id === id);
 
   if (matches.length > 1) {
     throw new Error(`id "${id}" appears ${matches.length} times in ${LEDGER}: give each line its own id, then retry.`);
   }
-  if (matches[0] && matches[0].status === "killed" && !force) {
-    throw new Error(`idea "${id}" is [${matches[0].statusText}]: its reason would be lost — add --force to change it.`);
+  if (matches[0] && !BARE_STATUS.test(matches[0].statusText) && !force) {
+    throw new Error(`idea "${id}" is [${matches[0].statusText}]: that text would be lost — add --force to change it.`);
   }
   return matches[0] || null;
 }
@@ -479,7 +501,7 @@ function changeableEntry(ledger, id, force) {
 // (appended with that status). Unknown ids are refused.
 function setIdeaStatus(root, id, status, { dryRun = false, force = false } = {}) {
   const candidates = collectCandidates(root);
-  const change = () => {
+  const change = (write) => {
     const ledger = readLedger(root);
     const entry = changeableEntry(ledger, id, force);
     const idea = entry ? null : unrecorded(candidates, ledger).find((known) => known.id === id);
@@ -489,11 +511,13 @@ function setIdeaStatus(root, id, status, { dryRun = false, force = false } = {})
     }
 
     const line = entry ? ledger.lines[entry.index].replace(LEDGER_LINE, (all, open, old, rest) => `${open}${status}${rest}`) : formatLine(idea, status);
-    if (!dryRun) writeLedger(ledger, entry ? { replace: { index: entry.index, line } } : { append: [line] });
+    if (write) writeLedger(ledger, entry ? { replace: { index: entry.index, line } } : { append: [line] });
     return { line, idea: entry ? { what: entry.what, why: entry.why, source: entry.source } : { ...idea, source: `${idea.kind}:${idea.ref}` } };
   };
 
-  return dryRun ? change() : withFileLock(lockPath(root), change);
+  // Checked before the lock: a refused id creates no directory.
+  const planned = change(false);
+  return dryRun ? planned : withFileLock(lockPath(root), () => change(true));
 }
 
 const VERBS = { plan: "planned", park: "parked", kill: "killed" };

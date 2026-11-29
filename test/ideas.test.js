@@ -501,11 +501,122 @@ test('ideas scan with nothing to add creates no directory outside git; scan --js
 
   const scan = run(base, ['ideas', 'scan']);
   assert.equal(scan.code, 0, scan.output);
-  assert.match(scan.output, /No new idea/);
+  assert.match(scan.output, /No idea found; docs\/ideas\.md not created\./);
   assert.ok(!fs.existsSync(path.join(base, '.coding-flow')), '.coding-flow/ was created');
   assert.ok(!fs.existsSync(path.join(base, 'docs')), 'docs/ was created');
 
   const json = run(base, ['ideas', 'scan', '--json']);
   assert.equal(json.code, 1, json.output);
   assert.match(json.output, /--json/);
+});
+
+// Review round 2 (P2): an item whose text holds a field separator.
+test('an item whose text contains " — id: " is added once: a second scan adds nothing', (t) => {
+  const repo = initRepo(t);
+  fixture(repo, { roadmap: ['Rename the export column — id: legacy-ref (and — why: field)'] });
+  assert.equal(run(repo, ['ideas', 'scan']).code, 0);
+  const once = readLedger(repo);
+  assert.equal(ledgerLines(repo).filter((line) => line.includes('Rename the export column')).length, 1);
+
+  const rescan = run(repo, ['ideas', 'scan']);
+  assert.match(rescan.output, /No new idea/, rescan.output);
+  assert.equal(readLedger(repo), once);
+  const listed = JSON.parse(run(repo, ['ideas', '--json']).output).ideas.find((idea) => idea.what.includes('Rename'));
+  assert.match(listed.id, /^[0-9a-f]{6}$/);
+  assert.equal(listed.stale, false);
+});
+
+// Review round 2 (P2): any status the user wrote is theirs.
+test('a hand-written status other than a bare proposed/planned/parked is refused without --force', (t) => {
+  const repo = initRepo(t);
+  fixture(repo);
+  write(repo, LEDGER, [
+    '# Ideas',
+    '',
+    '- [parked: until Q3 budget] Dark mode — why: asked — source: user:2026-11-01 — size: epic — id: dark-mode',
+    '- [wip] Light mode — why: asked — source: user:2026-11-01 — size: epic — id: light-mode',
+    '- [planned] Sepia — why: asked — source: user:2026-11-01 — size: epic — id: sepia',
+    '- [ ] Night — why: asked — source: user:2026-11-01 — size: epic — id: night',
+    '',
+  ].join('\n'));
+  const before = readLedger(repo);
+
+  for (const [id, status] of [['dark-mode', 'parked: until Q3 budget'], ['light-mode', 'wip']]) {
+    for (const verb of ['plan', 'park']) {
+      const refused = run(repo, ['idea', verb, id]);
+      assert.equal(refused.code, 1, refused.output);
+      assert.ok(refused.output.includes(`[${status}]`), refused.output);
+      assert.match(refused.output, /--force/);
+    }
+    const kill = run(repo, ['idea', 'kill', id, 'not now']);
+    assert.equal(kill.code, 1, kill.output);
+    assert.equal(readLedger(repo), before);
+  }
+
+  assert.equal(run(repo, ['idea', 'park', 'sepia']).code, 0);
+  assert.equal(run(repo, ['idea', 'plan', 'night']).code, 0);
+  assert.equal(run(repo, ['idea', 'plan', 'dark-mode', '--force']).code, 0);
+  assert.match(readLedger(repo), /^- \[parked\] Sepia/m);
+  assert.match(readLedger(repo), /^- \[planned\] Night/m);
+  assert.match(readLedger(repo), /^- \[planned\] Dark mode/m);
+  assert.match(readLedger(repo), /^- \[wip\] Light mode/m);
+});
+
+// Review round 2 (P3): a long item is cut on code points.
+test('a long item is clipped without splitting an emoji', (t) => {
+  const repo = initRepo(t);
+  fixture(repo, { roadmap: [`${'a'.repeat(118)}🚀 rocket launch and more words after it`] });
+  assert.equal(run(repo, ['ideas', 'scan']).code, 0);
+  const line = ledgerLines(repo).find((entry) => entry.includes('aaaa'));
+  assert.ok(!line.includes('\uFFFD'), line);
+  assert.ok(line.includes('🚀…'), line);
+});
+
+// Review round 2 (P3): the user's line endings and trailing blank lines are theirs.
+test('a mixed-EOL ledger keeps each line ending and its trailing blank lines', (t) => {
+  const repo = initRepo(t);
+  fixture(repo);
+  write(repo, LEDGER, [
+    '# Ideas\r\n',
+    '\n',
+    '- [proposed] Dark mode — why: asked — source: user:2026-11-01 — size: epic — id: dark-mode\r\n',
+    '- [proposed] Sepia — why: asked — source: user:2026-11-01 — size: epic — id: sepia\n',
+    '\n',
+    '\n',
+  ].join(''));
+
+  assert.equal(run(repo, ['idea', 'park', 'sepia']).code, 0);
+  assert.equal(readLedger(repo), [
+    '# Ideas\r\n',
+    '\n',
+    '- [proposed] Dark mode — why: asked — source: user:2026-11-01 — size: epic — id: dark-mode\r\n',
+    '- [parked] Sepia — why: asked — source: user:2026-11-01 — size: epic — id: sepia\n',
+    '\n',
+    '\n',
+  ].join(''));
+
+  assert.equal(run(repo, ['ideas', 'scan']).code, 0);
+  const after = readLedger(repo);
+  assert.ok(after.startsWith('# Ideas\r\n\n- [proposed] Dark mode — why: asked — source: user:2026-11-01 — size: epic — id: dark-mode\r\n- [parked] Sepia'), after);
+  assert.ok(after.endsWith('\r\n\n\n'), JSON.stringify(after.slice(-12)));
+  assert.equal(after.split(/\r?\n/).filter((entry) => /^- \[/.test(entry)).length, 6);
+});
+
+// Review round 2 (P3): a refused id writes nothing, not even the lock directory.
+test('a refused idea id outside git creates no directory', (t) => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-ideas-nogit-')));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  const refused = run(base, ['idea', 'plan', 'nope']);
+  assert.equal(refused.code, 1, refused.output);
+  assert.match(refused.output, /no idea "nope"/);
+  assert.ok(!fs.existsSync(path.join(base, '.coding-flow')), '.coding-flow/ was created');
+});
+
+// Review round 2 (P3): the usage names each form with its own flags.
+test('ideas --help shows "ideas [--json]" and "ideas scan [--dry-run]"', () => {
+  const help = run(os.tmpdir(), ['ideas', '--help']);
+  assert.match(help.output, /ai-flow ideas \[--json\]/);
+  assert.match(help.output, /ai-flow ideas scan \[--dry-run\]/);
+  assert.doesNotMatch(help.output, /scan\] \[--json\]/);
 });
