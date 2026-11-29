@@ -72,7 +72,8 @@ function sandbox(t, state, { config = {}, index = null, fetchFromBare = false } 
 
   const stateFile = path.join(dir, "gh-state.json");
   const logFile = path.join(dir, "gh-calls.jsonl");
-  fs.writeFileSync(stateFile, JSON.stringify(state));
+  // The fake reports GitHub's head from the bare repository the pushes went to.
+  fs.writeFileSync(stateFile, JSON.stringify({ bare, ...state }));
   fs.writeFileSync(logFile, "");
   const env = {
     ...process.env,
@@ -114,6 +115,9 @@ const armed = (sb) => sb.prCalls("merge").filter((call) => call.args.includes("-
 // The watch's polls: the PR's head and its checks, read together.
 const isPoll = (call) => call.args[0] === "pr" && call.args[1] === "view" && call.args.includes("headRefOid,statusCheckRollup");
 const polls = (sb) => sb.calls().filter(isPoll);
+// A test whose success is a merge never rides the 5 s default limit: under a
+// loaded machine the watch would stop before the second green poll (round 4).
+const MERGE_TIMEOUT_MS = "60000";
 
 // Criterion 1 (through `ship`).
 test("ship: story on a protected base opens one PR with the proof and arms auto-merge, merging nothing locally", { skip }, (t) => {
@@ -285,6 +289,7 @@ test("ship: story on a base that cannot be protected opens the PR without auto-m
   // Long enough to wait out the first poll with no checks yet; green then
   // counts once the same set is green twice, this far apart (round 3).
   sb.env.CODING_FLOW_WATCH_GRACE_MS = "1000";
+  sb.env.CODING_FLOW_WATCH_TIMEOUT_MS = MERGE_TIMEOUT_MS;
 
   const res = cli(sb, ["ship"]);
 
@@ -361,6 +366,7 @@ test("watch and merge waits for the pushed head: green checks on a stale head ne
   const stale = "f".repeat(40);
   const sb = sandbox(t, baseState({ planLimit: true, prHeadSeq: [stale, stale, null], prChecks: [{ name: "test", bucket: "pass" }] }), { config: { ship: "story" } });
   storyBranch(sb, "story-01-01-a");
+  sb.env.CODING_FLOW_WATCH_TIMEOUT_MS = MERGE_TIMEOUT_MS;
   const head = git(sb.repo, ["rev-parse", "HEAD"]).trim();
 
   const res = cli(sb, ["ship"]);
@@ -403,16 +409,17 @@ test("watch and merge refuses to watch when the pushed head is unknown, and says
 });
 
 // Round 1 review, P2: the missing watch tests.
+// Round 4 review, P1: driven by a number of polls, not the clock.
 test("watch and merge stops at the time limit while a check is pending: no merge, and it says so", { skip }, (t) => {
   const sb = sandbox(t, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }, { name: "windows", bucket: "pending" }] }), { config: { ship: "story" } });
   storyBranch(sb, "story-01-01-a");
-  Object.assign(sb.env, { CODING_FLOW_WATCH_POLL_MS: "20", CODING_FLOW_WATCH_TIMEOUT_MS: "200" });
+  Object.assign(sb.env, { CODING_FLOW_WATCH_TIMEOUT_MS: MERGE_TIMEOUT_MS, CODING_FLOW_WATCH_MAX_POLLS: "3" });
 
   const res = cli(sb, ["ship"]);
 
   assert.equal(res.code, 0, res.out);
   assert.equal(sb.prCalls("merge").length, 0);
-  assert.ok(polls(sb).length >= 2, "it kept polling until the limit");
+  assert.equal(polls(sb).length, 3, "it kept polling until the limit, and stopped there");
   assert.match(res.out, /the checks were still running at the time limit — `ai-flow ship` can be run again to keep watching\. The PR is left open/);
 });
 
@@ -423,6 +430,7 @@ test("watch and merge reports a merge that fails after every check is green, and
   ]) {
     const sb = sandbox(t, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }], ...extra }), { config: { ship: "story" } });
     storyBranch(sb, "story-01-01-a");
+    sb.env.CODING_FLOW_WATCH_TIMEOUT_MS = MERGE_TIMEOUT_MS;
 
     const res = cli(sb, ["ship"]);
 
@@ -808,6 +816,7 @@ function watchMergesOnGitHub(t, extra = {}) {
   fs.mkdirSync(path.dirname(githubPath), { recursive: true });
   fs.symlinkSync(sb.bare, githubPath);
   git(sb.repo, ["config", `url.${githubPath}.insteadOf`, "https://github.com/acme/app.git"]);
+  sb.env.CODING_FLOW_WATCH_TIMEOUT_MS = MERGE_TIMEOUT_MS;
   return closed;
 }
 
@@ -947,6 +956,7 @@ test("watch and merge waits for a check that appears after the first green poll"
   ]) {
     const sb = sandbox(t, baseState({ planLimit: true, prChecksSeq: seq }), { config: { ship: "story" } });
     storyBranch(sb, "story-01-01-a");
+    sb.env.CODING_FLOW_WATCH_TIMEOUT_MS = MERGE_TIMEOUT_MS;
 
     const res = cli(sb, ["ship"]);
 
@@ -976,6 +986,7 @@ test("watch and merge leaves the PR open when GitHub reports it behind, conflict
   ]) {
     const sb = sandbox(t, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }], ...extra }), { config: { ship: "story" } });
     storyBranch(sb, "story-01-01-a");
+    sb.env.CODING_FLOW_WATCH_TIMEOUT_MS = MERGE_TIMEOUT_MS;
 
     const res = cli(sb, ["ship"]);
 
@@ -983,6 +994,83 @@ test("watch and merge leaves the PR open when GitHub reports it behind, conflict
     assert.equal(res.code, 0, res.out);
     assert.equal(sb.prCalls("merge").length, 0, `${label}: not merged`);
     assert.equal(sb.prCalls("update-branch").length, 0, `${label}: the branch is not updated`);
+    assert.match(res.out, pattern, label);
+    assert.match(res.out, /The PR is left open/, label);
+  }
+});
+
+// Round 4 review, P1: the "at least the grace period apart" half of the
+// two-green-polls rule. Green on every poll, but never that far apart.
+test("watch and merge never merges green polls closer together than the grace period", { skip }, (t) => {
+  const sb = sandbox(t, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }] }), { config: { ship: "story" } });
+  storyBranch(sb, "story-01-01-a");
+  Object.assign(sb.env, { CODING_FLOW_WATCH_GRACE_MS: "600000", CODING_FLOW_WATCH_TIMEOUT_MS: MERGE_TIMEOUT_MS, CODING_FLOW_WATCH_MAX_POLLS: "4" });
+
+  const res = cli(sb, ["ship"]);
+
+  assert.equal(res.code, 0, res.out);
+  assert.equal(polls(sb).length, 4, "four green polls, all inside the grace period");
+  assert.equal(sb.prCalls("merge").length, 0, "two green polls are not enough when they are not the grace period apart");
+  assert.match(res.out, /the checks were still running at the time limit/);
+  assert.match(res.out, /The PR is left open/);
+});
+
+// Round 4 review, P2: GitHub's head is what was pushed, not the local tip.
+test("watch and merge never merges when the local tip differs from what was pushed", { skip }, (t) => {
+  const sb = sandbox(t, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }] }));
+  storyBranch(sb, "story-01-01-a");
+  git(sb.repo, ["push", "-q", "origin", "story-01-01-a"]);
+  const pushed = git(sb.repo, ["rev-parse", "HEAD"]).trim();
+  fs.writeFileSync(path.join(sb.repo, "later.txt"), "later\n");
+  git(sb.repo, ["add", "-A"]);
+  git(sb.repo, ["commit", "-q", "-m", "feat: never pushed"]);
+  const local = git(sb.repo, ["rev-parse", "HEAD"]).trim();
+  Object.assign(sb.env, { CODING_FLOW_WATCH_TIMEOUT_MS: MERGE_TIMEOUT_MS, CODING_FLOW_WATCH_MAX_POLLS: "3" });
+  const watch = (head) => spawnSync(process.execPath, ["-e",
+    `require(${JSON.stringify(path.join(ROOT, "bin", "lib", "ship-story.js"))})` +
+    `.watchAndMerge(process.cwd(), "story-01-01-a", "main", { log: console.log, head: ${JSON.stringify(head)} }) || process.exit(3);`,
+  ], { cwd: sb.repo, env: sb.env, encoding: "utf8" });
+
+  const res = watch(local);
+
+  assert.equal(res.status, 3, `${res.stdout}${res.stderr}`);
+  assert.equal(sb.prCalls("merge").length, 0, "the local tip never matches GitHub's head");
+  assert.equal(polls(sb).length, 3);
+  assert.match(res.stdout, new RegExp(`GitHub still reports head ${pushed.slice(0, 12)}, not the pushed ${local.slice(0, 12)}`));
+
+  // The control: the head that was pushed does match, and merges.
+  const control = watch(pushed);
+  assert.equal(control.status, 0, `${control.stdout}${control.stderr}`);
+  assert.equal(sb.prCalls("merge").length, 1);
+});
+
+// Round 4 review, P2: UNKNOWN (GitHub still computing, right after a push) is
+// read once more; DRAFT is never merged.
+const mergeStateReads = (sb) => sb.calls().filter((call) => call.args[0] === "pr" && call.args[1] === "view" && call.args.includes("mergeStateStatus"));
+
+test("watch and merge re-reads an UNKNOWN merge state once, and holds on a persistent UNKNOWN or a DRAFT", { skip }, (t) => {
+  const watched = (extra) => {
+    const sb = sandbox(t, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }], ...extra }), { config: { ship: "story" } });
+    storyBranch(sb, "story-01-01-a");
+    sb.env.CODING_FLOW_WATCH_TIMEOUT_MS = MERGE_TIMEOUT_MS;
+    return { sb, res: cli(sb, ["ship"]) };
+  };
+
+  const once = watched({ mergeStateSeq: ["UNKNOWN", "CLEAN"] });
+  assert.equal(once.res.code, 0, once.res.out);
+  assert.equal(mergeStateReads(once.sb).length, 2, "UNKNOWN is read once more");
+  assert.equal(once.sb.prCalls("merge").length, 1, once.res.out);
+  assert.match(once.res.out, /merged into "main"/);
+
+  for (const [extra, reads, pattern] of [
+    [{ mergeState: "UNKNOWN" }, 2, /not yet known by GitHub to be mergeable into "main" \(mergeStateStatus UNKNOWN, read twice\) — `ai-flow ship` can be run again/],
+    [{ mergeState: "DRAFT" }, 1, /the PR is a draft: mark it ready for review, then run `ai-flow ship` again/],
+  ]) {
+    const { sb, res } = watched(extra);
+    const label = JSON.stringify(extra);
+    assert.equal(res.code, 0, res.out);
+    assert.equal(mergeStateReads(sb).length, reads, label);
+    assert.equal(sb.prCalls("merge").length, 0, `${label}: not merged`);
     assert.match(res.out, pattern, label);
     assert.match(res.out, /The PR is left open/, label);
   }

@@ -179,13 +179,13 @@ Note (separate, pre-existing): a test placing a worktree printed "herdr: closed 
 
 Round 3 fixes each caught by a test, except one. Adjusted tests (3→4 polls, grace 5000→1000) not weakened.
 
-- [ ] P1 — `test/ship-story.test.js:406-417` "watch and merge stops at the time limit while a check is pending": 200 ms timeout vs fake-gh polls measured at 107–320 ms under load → one poll, `polls >= 2` fails. Drive it by poll count (sequence in the fake, or `CODING_FLOW_WATCH_MAX_POLLS`), not by the clock.
-- [ ] P1 — the "at least `graceMs` apart" half of the two-green-polls rule (`ship-story.js:214`) can be deleted with every test green. Add a test with a large grace, green checks, the watch ended after N polls: no merge despite 2+ green polls.
-- [ ] P2 — tests ending on a merge ride the default 5 s timeout (`:84`, `:278`, `:360`); raise `TIMEOUT_MS` to 60000 where success is a merge.
-- [ ] P2 — the fake reports the local tip as GitHub's head (`fake-gh:85-91`), so "head matches" is a tautology; read the bare remote's ref.
-- [ ] P2 — `MERGE_STATE_HOLDS` (`ship-story.js:227`) lets `UNKNOWN` through (real GitHub answers it right after a push and it can hide `BEHIND`); the fake defaults to `CLEAN`. Hold on `UNKNOWN`/`DRAFT`; test both.
-- [ ] P2 — green-streak reset after a non-green poll untested (`ship-story.js:215`); `StatusContext` rollup entries and conclusions like `TIMED_OUT`/`ACTION_REQUIRED`/`STARTUP_FAILURE` never fed by the fake.
-- [ ] P3 — fake `pr merge` succeeds on a MERGED/CLOSED/DIRTY/BLOCKED PR where GitHub refuses.
+- [x] P1 — `test/ship-story.test.js:406-417` "watch and merge stops at the time limit while a check is pending": 200 ms timeout vs fake-gh polls measured at 107–320 ms under load → one poll, `polls >= 2` fails. Drive it by poll count (sequence in the fake, or `CODING_FLOW_WATCH_MAX_POLLS`), not by the clock. (fixed: `CODING_FLOW_WATCH_MAX_POLLS` bounds `waitForChecks`; the test runs 3 polls under a 60 s limit and asserts exactly 3 and the time-limit message)
+- [x] P1 — the "at least `graceMs` apart" half of the two-green-polls rule (`ship-story.js:214`) can be deleted with every test green. Add a test with a large grace, green checks, the watch ended after N polls: no merge despite 2+ green polls. (fixed: "watch and merge never merges green polls closer together than the grace period" — grace 600 s, 4 green polls, no merge; red with the clause deleted)
+- [x] P2 — tests ending on a merge ride the default 5 s timeout (`:84`, `:278`, `:360`); raise `TIMEOUT_MS` to 60000 where success is a merge. (fixed: `MERGE_TIMEOUT_MS` = 60000 in every test that needs the checks to reach green)
+- [x] P2 — the fake reports the local tip as GitHub's head (`fake-gh:85-91`), so "head matches" is a tautology; read the bare remote's ref. (fixed: the fake reads the head from `state.bare`, which the sandbox sets; "watch and merge never merges when the local tip differs from what was pushed", with a pushed-head control that merges)
+- [x] P2 — `MERGE_STATE_HOLDS` (`ship-story.js:227`) lets `UNKNOWN` through (real GitHub answers it right after a push and it can hide `BEHIND`); the fake defaults to `CLEAN`. Hold on `UNKNOWN`/`DRAFT`; test both. (fixed: `DRAFT` holds; `UNKNOWN` is re-read once after a poll interval and holds if still `UNKNOWN`; tests for once, persistent and `DRAFT`; rules-and-limits and CHANGELOG updated)
+- [ ] P2 — green-streak reset after a non-green poll untested (`ship-story.js:215`); `StatusContext` rollup entries and conclusions like `TIMED_OUT`/`ACTION_REQUIRED`/`STARTUP_FAILURE` never fed by the fake. (→ 29-09b)
+- [ ] P3 — fake `pr merge` succeeds on a MERGED/CLOSED/DIRTY/BLOCKED PR where GitHub refuses. (→ 29-09b)
 
 ### Orchestrator decision after round 4 (cap reached) — one last bounded pass, then a focused confirmation
 

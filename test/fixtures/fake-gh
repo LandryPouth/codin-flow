@@ -18,10 +18,11 @@
 // --json headRefOid,statusCheckRollup`: `state.prChecks` is the PR's checks
 // ([{ name, bucket }], answered in GitHub's rollup shape), or
 // `state.prChecksSeq` one answer per poll (the last one repeats; `null` is no
-// checks); the head GitHub reports is the branch's real tip, or
-// `state.prHeadSeq` one per poll (a stale head; `null` is the real tip).
+// checks); the head GitHub reports is the branch as pushed to the bare
+// repository `state.bare` (never the local tip), or `state.prHeadSeq` one per
+// poll (a stale head; `null` is the pushed tip).
 // `pr merge --match-head-commit <sha>` fails unless <sha> is the PR's current
-// head (`state.mergeHead`, else the real tip); `state.mergeError` fails every
+// head (`state.mergeHead`, else the pushed tip); `state.mergeError` fails every
 // merge; `state.killWatch` kills the process polling (an interrupted watch).
 // `state.prStateError` also fails the merged-PR read (`--json
 // state,baseRefName,number,headRefOid`). A merge that succeeds (not `--auto`) records the PR
@@ -29,7 +30,8 @@
 // also merges the branch into that repository's base, as GitHub would.
 // `state.staleOpenReads` answers that many merged-PR reads of a merged PR as
 // still OPEN (GitHub's read lagging its own merge). The watch reads `pr view
-// <branch> --json mergeStateStatus` before it merges: `state.mergeState`
+// <branch> --json mergeStateStatus` before it merges: `state.mergeStateSeq`
+// one answer per read (the last one repeats), else `state.mergeState`
 // (default CLEAN), or `state.mergeStateError` fails that read.
 
 const fs = require("fs");
@@ -80,11 +82,12 @@ function nextOf(key, fallback) {
   return value;
 }
 
-// The branch's real tip in the repository gh runs from: what GitHub holds once
-// the push landed.
-function realTip(branch) {
+// The branch as GitHub holds it: its ref in the bare repository the pushes
+// went to (`state.bare`), not the local tip. Nothing pushed reads as "".
+function pushedTip(branch) {
+  if (!state.bare) return "";
   try {
-    return execFileSync("git", ["rev-parse", `refs/heads/${branch}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return execFileSync("git", ["--git-dir", state.bare, "rev-parse", `refs/heads/${branch}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
     return "";
   }
@@ -212,7 +215,7 @@ if (args[0] === "pr") {
       fail("interrupted");
     }
     const checks = nextOf("prChecksSeq", state.prChecks === undefined ? null : state.prChecks) || [];
-    const head = nextOf("prHeadSeq", null) || realTip(args[2]);
+    const head = nextOf("prHeadSeq", null) || pushedTip(args[2]);
     out({ headRefOid: head, statusCheckRollup: checks.map(asRollup) });
   }
   // `gh pr checks` judges whatever head GitHub currently reports, so a stale
@@ -225,11 +228,11 @@ if (args[0] === "pr") {
   if (args[1] === "merge") {
     if (state.mergeError) fail(state.mergeError);
     const pinned = args.includes("--match-head-commit") ? args[args.indexOf("--match-head-commit") + 1] : null;
-    if (pinned && pinned !== (state.mergeHead || realTip(args[2]))) {
+    if (pinned && pinned !== (state.mergeHead || pushedTip(args[2]))) {
       fail("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)");
     }
     // `--auto` only arms the merge: GitHub merges later, on green.
-    if (!args.includes("--auto")) recordMerge(args[2], pinned || state.mergeHead || realTip(args[2]));
+    if (!args.includes("--auto")) recordMerge(args[2], pinned || state.mergeHead || pushedTip(args[2]));
     out("");
   }
   if (args[1] === "view" && fields === "url,state") {
@@ -239,7 +242,7 @@ if (args[0] === "pr") {
   if (args[1] === "view" && fields === "mergeable") out({ mergeable: "MERGEABLE" });
   if (args[1] === "view" && fields === "mergeStateStatus") {
     if (state.mergeStateError) fail(state.mergeStateError);
-    out({ mergeStateStatus: state.mergeState || "CLEAN" });
+    out({ mergeStateStatus: nextOf("mergeStateSeq", state.mergeState || "CLEAN") });
   }
   if (args[1] === "view" && fields === "body") out({ body: "" });
   if (args[1] === "view") fail("no pull requests found");

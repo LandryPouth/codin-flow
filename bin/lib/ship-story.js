@@ -147,12 +147,15 @@ function envMs(name, fallback) {
 }
 
 // How long the watch waits: for the first check to appear, then for every
-// check to finish. Overridable for a slow CI (and by the tests).
+// check to finish. Overridable for a slow CI (and by the tests). `maxPolls`
+// bounds the watch by a number of polls as well (no bound by default): the
+// limit is reached at whichever of the two comes first.
 function watchTimings() {
   return {
     pollMs: envMs("CODING_FLOW_WATCH_POLL_MS", 15000),
     graceMs: envMs("CODING_FLOW_WATCH_GRACE_MS", 2 * 60 * 1000),
     timeoutMs: envMs("CODING_FLOW_WATCH_TIMEOUT_MS", 45 * 60 * 1000),
+    maxPolls: envMs("CODING_FLOW_WATCH_MAX_POLLS", Infinity) || Infinity,
   };
 }
 
@@ -202,10 +205,11 @@ function waitForChecks(root, branch, head, timings) {
   const started = Date.now();
   let matchedAt = null;
   let green = null;
-  for (;;) {
+  for (let polls = 1; ; polls += 1) {
     const read = readPrHead(root, branch);
     if (read.error) return { state: "error", error: read.error };
     const now = Date.now();
+    const pollsLeft = polls < timings.maxPolls;
     if (read.head === head && matchedAt === null) matchedAt = now;
     let verdict = read.head === head ? judgeChecks(read.checks) : { state: "stale", seen: read.head };
     if (verdict.state === "green") {
@@ -214,8 +218,8 @@ function waitForChecks(root, branch, head, timings) {
       if (green.polls < 2 || now - green.at < timings.graceMs) verdict = { state: "pending" };
     } else green = null;
     const waiting =
-      (verdict.state === "none" && now - matchedAt < timings.graceMs) ||
-      ((verdict.state === "pending" || verdict.state === "stale") && now - started < timings.timeoutMs);
+      (verdict.state === "none" && now - matchedAt < timings.graceMs && pollsLeft) ||
+      ((verdict.state === "pending" || verdict.state === "stale") && now - started < timings.timeoutMs && pollsLeft);
     if (!waiting) return { ...verdict, count: read.checks.length };
     sleep(timings.pollMs);
   }
@@ -223,19 +227,29 @@ function waitForChecks(root, branch, head, timings) {
 
 // Why GitHub's `mergeStateStatus` says the PR must not be merged now, or null.
 // The watch never updates the branch itself: a merge onto a base that moved
-// would land a tree no CI judged.
+// would land a tree no CI judged. `UNKNOWN` (GitHub still computing it, right
+// after a push; it can hide `BEHIND`) is read once more, then holds too.
 const MERGE_STATE_HOLDS = {
   BEHIND: (base) => `behind "${base}": update the branch and run \`ai-flow ship\` again`,
   DIRTY: (base) => `conflicts with "${base}": resolve them, push, and run \`ai-flow ship\` again`,
   BLOCKED: (base) => `GitHub reports the merge into "${base}" blocked (a rule or review it requires) — clear it, then run \`ai-flow ship\` again`,
+  DRAFT: () => "a draft: mark it ready for review, then run `ai-flow ship` again",
+  UNKNOWN: (base) => `not yet known by GitHub to be mergeable into "${base}" (mergeStateStatus UNKNOWN, read twice) — ${RERUN}`,
 };
-function mergeStateHold(root, branch, base) {
+function readMergeState(root, branch) {
   const res = runGh(["pr", "view", branch, "--json", "mergeStateStatus"], root);
   const data = res.code === 0 ? parse(res.stdout) : null;
-  if (!data || typeof data.mergeStateStatus !== "string") {
-    return `could not read whether the PR can merge into "${base}" (${firstLine(res.stderr) || "gh pr view failed"}) — ${RERUN}`;
+  if (!data || typeof data.mergeStateStatus !== "string") return { error: firstLine(res.stderr) || "gh pr view failed" };
+  return { status: data.mergeStateStatus };
+}
+function mergeStateHold(root, branch, base, pollMs) {
+  let read = readMergeState(root, branch);
+  if (read.status === "UNKNOWN") {
+    sleep(pollMs);
+    read = readMergeState(root, branch);
   }
-  const hold = MERGE_STATE_HOLDS[data.mergeStateStatus];
+  if (read.error) return `could not read whether the PR can merge into "${base}" (${read.error}) — ${RERUN}`;
+  const hold = MERGE_STATE_HOLDS[read.status];
   return hold ? hold(base) : null;
 }
 
@@ -269,7 +283,7 @@ function watchAndMerge(root, branch, base, { log, mergeMethod = "merge", head = 
     log(`Watch and merge: ${LEFT_OPEN[result.state](result, base, head)}. The PR is left open.`);
     return false;
   }
-  const hold = mergeStateHold(root, branch, base);
+  const hold = mergeStateHold(root, branch, base, timings.pollMs);
   if (hold) {
     log(`Watch and merge: every check is green, but the PR is ${hold.startsWith("could not") ? "not merged — " : ""}${hold}. The PR is left open.`);
     return false;
