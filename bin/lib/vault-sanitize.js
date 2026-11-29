@@ -21,8 +21,11 @@ const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}(T[0-9:.]+Z)?$/;
 const MONTH = /^\d{4}-\d{2}$/;
 const REPO_PATH = /^[\w@+-][\w.@+-]*(\/[\w.@+-]+)*$/;
-// An absolute path anywhere in a text: `/x/y`, `/etc`, `C:\x`, `C:/x`, `~/x`.
-const ABSOLUTE_IN_TEXT = /(^|[\s"'(=:])(\/[^\s]|[A-Za-z]:[\\/]|~\/)/;
+// An absolute path anywhere in a text: `/x/y`, `/etc`, `C:\x`, `C:/x`, `~/x`,
+// `~bob/x`, after the start or any character that is not a letter, a digit or
+// `_` (a space, a quote, a backtick, a bracket, a `*`…). So `a/b` is kept, and
+// so is no path: a title naming a slash command (`run /flow-run`) is dropped.
+const ABSOLUTE_IN_TEXT = /(^|[^A-Za-z0-9_])(\/[^\s]|[A-Za-z]:[\\/]|~[\w.-]*\/)/;
 // What else a title never carries: a backslash (`Users\bob\file`, `\\host`), a
 // URL (`file:///x`, `postgres://…`), credentials (`user:pass@`), an Obsidian
 // link or embed (`[[x]]`, `![[x]]`), and a line or paragraph separator or a
@@ -79,9 +82,17 @@ function stringsOf(value) {
   return [];
 }
 
+// A whole word only: `root` names someone in `story-07-root-cause` and in
+// `node_ms`, not in `uprooted`. Any character that is not a letter or a digit
+// (`-`, `_`, `.`, `/`, a space) bounds a word.
+function wordPattern(word) {
+  const literal = String(word).toLowerCase().replace(/[.*+?^$()|[\]{}\\]/g, "\\$&");
+  return new RegExp(`(^|[^a-z0-9])${literal}([^a-z0-9]|$)`);
+}
+
 function namesSomeone(value, identity) {
-  const words = identity.map((word) => String(word).toLowerCase());
-  return stringsOf(value).some((text) => words.some((word) => text.toLowerCase().includes(word)));
+  const words = identity.map(wordPattern);
+  return stringsOf(value).some((text) => words.some((word) => word.test(text.toLowerCase())));
 }
 
 function isCount(value) {
@@ -164,4 +175,4 @@ function sanitizePayload(payload, { patterns = getSecretPatterns(null), identity
   return refused ? { value: null, dropped, refused } : { value: kept, dropped, refused: null };
 }
 
-module.exports = { sanitizePayload, FIELDS };
+module.exports = { sanitizePayload, identityOf, FIELDS };

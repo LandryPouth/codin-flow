@@ -68,6 +68,15 @@ const HOSTILE = [
   ['a project naming the user', { project: 'someuser-app' }, 'project'],
   ['a file list naming the user', { files: ['home/someuser/a.js'] }, 'files'],
   ['a metric key naming the host', { metrics: { somehost_ms: 3 } }, 'metrics'],
+  // Review round 2: a path right after a backtick, a bracket or a `*`.
+  ['a title holding a path in backticks', { title: 'Broke `/home/bob/app`' }, 'title'],
+  ['a title holding a home path in backticks', { title: 'Leaked `~/.ssh/id_rsa`' }, 'title'],
+  ['a title holding a path in brackets', { title: 'Read [/etc/shadow]' }, 'title'],
+  ['a title holding a home path in stars', { title: 'Moved *~/secrets*' }, 'title'],
+  ['a title holding a path in braces', { title: 'Wrote {/var/log/x}' }, 'title'],
+  ["a title holding another user's home", { title: 'Copied ~bob/notes' }, 'title'],
+  // Documented, not a leak: a slash command reads as an absolute path.
+  ['a title naming a slash command', { title: 'Run /flow-run first' }, 'title'],
 ];
 
 for (const [name, extra, field] of HOSTILE) {
@@ -78,6 +87,19 @@ for (const [name, extra, field] of HOSTILE) {
     assert.equal(field in value, false);
   });
 }
+
+// Review round 2: the identity is matched on whole words, so a common user
+// name (`root`, `node`, `runner`) no longer drops every slug that contains it.
+test('the identity check matches whole words, not substrings', () => {
+  const identity = { identity: ['root', 'node'] };
+  const kept = sanitizePayload({ ...BASE, story: 'story-07-01-uprooted', epic: 'epic-07-nodes', title: 'Grassroots fix for nodemon' }, identity);
+  assert.deepEqual(kept.dropped, []);
+  assert.equal(kept.value.story, 'story-07-01-uprooted');
+  for (const [field, value] of [['story', 'story-07-01-root-cause'], ['title', 'Runs as root'], ['metrics', { node_ms: 3 }], ['files', ['lib/node/a.js']]]) {
+    const { dropped } = sanitizePayload({ ...BASE, [field]: value }, identity);
+    assert.ok(dropped.includes(field), `${field} naming a whole word is dropped`);
+  }
+});
 
 test('absolute and escaping paths are dropped from a file list, repo-relative ones kept', () => {
   const { value } = sanitizePayload({ ...BASE, files: ['/etc/passwd', 'src/a.js', '../outside.js', 'C:/x.js', '~/x'] }, IDENTITY);
