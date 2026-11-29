@@ -157,3 +157,15 @@ Round 1 fixes held; `test/ship-story.test.js` 30/30.
 - [x] P3 — a successful watch-and-merge does not land (`worktree-plan.js:552-558`); land right away. (fixed: `shipChain` flags `mergedByWatch`; `landOrShipChain` then runs `landChain`, the same `worktree land` fast-forward path; fake gh records the merge and can merge into the bare repository)
 - [x] P3 — the autoland message for a PR held by a dependency says "Once GitHub merged it" though nothing will merge it (`ai-flow.js:1073`); give the real next step. (fixed: `shipChain` flags `held`; autoland says to run `ai-flow ship` again from the worktree once the dependency is merged)
 - [x] P3 — `doneOnBase` (`ship-story.js:87`) falls back to the local base; use `origin/<base>` only. (fixed: reads `origin/<base>` only; an unreadable ref or file is not done (fails closed))
+
+### Round 3 — FAIL (fresh reviewer, lens: time and concurrency on GitHub)
+
+Rounds 1–2 fixes held (regression tests pin observable behaviour). Clean: push/force-push during a watch, branch ahead of the merged PR, closed PR, two `autoland` at once, dependency order.
+
+- [ ] P1 — `bin/lib/ship-story.js:270,278-290` + `bin/lib/worktree.js:1012` (`landedElsewhere`): under `ship: "story"`, `landGate` treats an OPEN PR as `{ merged: null }` and `worktree land` does a local merge — reproduced: exit 0, "Landed: … merged", main moved, worktree removed, while GitHub will merge the PR too (twice merged, local base diverges). Also a PR held by a dependency, and a transient OPEN read right after the watch's merge. Fix: under `story`, refuse when the PR is OPEN ("a pull request is open; GitHub merges it; run land once it is merged"), `--dry-run` too; decide CLOSED-unmerged explicitly; land locally only with no PR at all or no GitHub origin. Test with `openPrs` holding the branch: non-zero exit, main unchanged, worktree and branch kept.
+- [ ] P2 — `ship-story.js:196-211` `waitForChecks` merges on whatever checks exist at that poll; a later-registering workflow or external status is skipped. Require the same set of check names, all green, on two polls at least `graceMs` apart (or compare with the check names on `origin/<base>`'s last commit).
+- [ ] P2 — `ship-story.js:244`, `protect.js:217` (`strict: false`): sibling stories closing together each merge on checks run against the old base; the combined tree is never CI-judged. Read `mergeStateStatus` before the watch merge; on `BEHIND`, leave the PR open (or `gh pr update-branch` and watch the new head); document it.
+- [ ] P3 — `worktree.js:1136-1139` "already landed" shortcut removes worktree and branch while the PR is still open; under `story`, say the PR is still open.
+- [ ] P3 — protection switched off after arming: GitHub merges at once; one line in docs.
+
+Note (separate, pre-existing): a test placing a worktree printed "herdr: closed workspace" — a test may reach the user's real Herdr. Tracked outside this story.
