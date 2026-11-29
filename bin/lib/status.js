@@ -28,6 +28,7 @@ const {
 } = require("./harness");
 const { collectRecovery } = require("./recover");
 const { epicNumbers } = require("./epic-numbers");
+const { archivedStories } = require("./epic-index");
 const { withReadMemo } = require("./read-memo");
 
 // Indexes the worktrees by branch name. The worktree<->story mapping is
@@ -261,6 +262,42 @@ function looseWorktreeList(entries, mappedBranches) {
     }));
 }
 
+// An epic's archived stories (story 31-04), from `epics/INDEX.md`, and the
+// number a new story of it takes: past every story on disk and every archived
+// one, so an archived number is never handed out again.
+function archivedOf(records, epicName) {
+  return records
+    .filter((record) => record.epic === epicName)
+    .map((record) => ({ name: record.dir, path: record.rel, status: record.status, commit: record.sha }));
+}
+
+function nextStoryNumber(names) {
+  const numbers = names.map((name) => (name.match(/^story-\d+-(\d+)-/) || [])[1]).filter(Boolean);
+  const width = numbers.reduce((max, number) => Math.max(max, number.length), 2);
+  const highest = numbers.reduce((max, number) => Math.max(max, Number(number)), 0);
+  return String(highest + 1).padStart(width, "0");
+}
+
+function readArchivedRecords() {
+  try {
+    return archivedStories(cwd);
+  } catch {
+    return []; // an unreadable index hides no live story
+  }
+}
+
+function withArchiveFields(epics) {
+  const records = readArchivedRecords();
+  return epics.map((epic) => {
+    const archived = archivedOf(records, epic.name);
+    return {
+      ...epic,
+      archivedStories: archived,
+      nextStoryNumber: nextStoryNumber([...epic.stories.map((story) => story.name), ...archived.map((story) => story.name)]),
+    };
+  });
+}
+
 // The read model behind `status` — epics/stories enriched with their linked
 // worktree, loose worktrees, and the branch policy. Extracted so other reporting
 // commands (`next`) can read the exact same state without re-deriving it.
@@ -284,7 +321,7 @@ function readStatusModel(config) {
     verifyByRoot: new Map(),
   };
 
-  const epics = withLanded(storage.listEpics().map((epic) => ({
+  const epics = withLanded(withArchiveFields(storage.listEpics()).map((epic) => ({
     ...epic,
     stories: epic.stories.map((listed) => storyModel(config, listed, shared)),
   })));
@@ -504,7 +541,8 @@ function status({ json = false } = {}) {
     log("No epics found.");
   } else {
     for (const epic of epics) {
-      log(epic.name);
+      const archivedCount = epic.archivedStories ? epic.archivedStories.length : 0;
+      log(archivedCount > 0 ? `${epic.name}  archived (${archivedCount})` : epic.name);
 
       if (epic.stories.length === 0) {
         log("- no stories");
