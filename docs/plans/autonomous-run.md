@@ -148,6 +148,16 @@ Lane B: 19-05 fixers before the checks → 26-02 `ai-flow todo` (reader half) �
 - [x] 29-08 auto-merge waits for the checks — PR #67, auto-merged; — the tool protects the base (maintainer, 2026-11-25); STRICT, in series 2
 - [ ] 29-09 each story ships itself — `ship` setting, `"ship": "story"` here (after 29-08)
 
+### Wave 2c — what the cap left (epic 36) · alongside wave 2a, in the free slots (orchestrator, 2026-11-29)
+
+These are the follow-ups of the review cap on 19-11, 29-01 and 29-09, and two defects the wave hit. The files are disjoint, so the stories run in parallel, without taking the slot of a wave 2a story.
+
+- [ ] 36-01 a proof check that cannot read fails closed (STRICT)
+- [ ] 36-02 a regex does not stretch a function
+- [ ] 36-03 the scan is quiet on ordinary code
+- [ ] 36-04 the fake gh answers like GitHub
+- [ ] 36-05 the suite holds under load
+
 ### Wave 2a — the run spends its tokens on work (epic 31) · FIRST after wave 2, before 2b (maintainer, 2026-11-25) · *release 0.17.0* (epic 30 moves to 0.18.0)
 
 Measured on this run (148 agents): implementers 75 % of input tokens at ~220 k context per turn,
