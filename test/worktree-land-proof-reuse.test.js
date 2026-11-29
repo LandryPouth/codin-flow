@@ -36,7 +36,7 @@ function commitAll(cwd, message) {
 
 // The validation command: one line in `count.txt` (outside the repository, so
 // the tree token never sees it) per run, and red when `break.txt` exists.
-function setup(t, { fix } = {}) {
+function setup(t, { fix, ignoreRuns } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-land-reuse-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const repo = path.join(base, 'repo');
@@ -47,6 +47,9 @@ function setup(t, { fix } = {}) {
   sh(repo, 'git', ['config', 'user.name', 'Test']);
   fs.writeFileSync(path.join(repo, STORY, 'story.md'), '# Story\n');
   fs.mkdirSync(path.join(repo, '.coding-flow'), { recursive: true });
+  if (ignoreRuns) {
+    fs.writeFileSync(path.join(repo, '.gitignore'), '.coding-flow/runs/\n');
+  }
   const command =
     `node -e "require('fs').appendFileSync('${counter.replace(/\\/g, '/')}', 'run' + String.fromCharCode(10)); ` +
     `process.exit(require('fs').existsSync('break.txt') ? 1 : 0)"`;
@@ -224,4 +227,22 @@ test('a target-only .coding-flow/ state file (fixers declared) does not block th
   assert.equal(code, 0, output);
   assert.equal(runs(counter), 1, 'the suite ran once, in the story verify');
   assert.match(output, /re-verify skipped/);
+});
+
+test('gitignored run files, evidence never committed: land copies the reused proof into the target before the worktree goes', (t) => {
+  const { repo, storyWt, counter } = setup(t, { ignoreRuns: true });
+  // The real setup: the verify's run file stays ignored, nothing is committed.
+  const verified = cli(storyWt, ['verify', '--story', STORY]);
+  assert.equal(verified.code, 0, verified.output);
+  assert.equal(sh(storyWt, 'git', ['status', '--porcelain']), '', 'the ignored run files leave the worktree clean');
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 1, 'only the story verify ran the validation command');
+  assert.match(output, /re-verify skipped/);
+  assert.ok(!fs.existsSync(storyWt), 'the story worktree is removed');
+
+  const [record] = landRecords(repo);
+  assert.equal(record.provedBy.reused, true);
+  assert.ok(fs.existsSync(path.join(repo, record.provedBy.evidence)), 'the named proof was copied into the target checkout');
 });

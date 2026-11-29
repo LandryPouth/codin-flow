@@ -51,6 +51,7 @@ function judgeTree(root, input) {
   // The LAST verify of this tree under this policy decides, green or red: a red
   // run after a green one on the same tree (a flaky test, something outside the
   // tree) is what `audit --check` and `land` read too, so it is never skipped.
+  // Its `ok` is trusted as is: `config.validation` is inside the policy fingerprint (policy-fingerprint.js).
   const proof = collectAll(root)
     .filter((entry) => entry.type === "verify" && entry.treeToken === tree && entry.policyFingerprint === policy)
     .pop();

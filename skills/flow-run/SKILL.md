@@ -58,7 +58,8 @@ unchanged story replays its proof, so a re-run without an edit tells you nothing
 **Verify is the suite.** It runs the project's checks, so don't run the test
 command right before it. While fixing, run only the affected test files; run one
 `verify` before reporting. Don't merge the base branch into the story branch each
-time another story lands: landing merges it and proves the result.
+time another story lands: landing brings the base in (a rebase) and proves the
+result.
 
 - **Strict project: settle the criteria first.** An unticked `## Acceptance
   Criteria` item makes verify `NOT PROVEN`. Tick what is done (`[x]`), mark what you

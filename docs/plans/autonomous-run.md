@@ -20,7 +20,8 @@ stand-in for epic 20:
    TDD, `verify` until green, stops at `in-progress`. `verify` is the suite: no
    `npm test` right before it, only the affected test files while fixing, one
    `verify` before reporting, and no merge of `develop` into the story branch
-   each time another story lands — landing merges it and proves the result
+   each time another story lands — landing brings the base in (a rebase) and
+   proves the result
    (story 19-11; `worktree land` skips its re-verify when the fast-forwarded
    tree is the one the story's verify proved).
 2. A fresh independent reviewer (never the implementer); P0/P1 go back to the
