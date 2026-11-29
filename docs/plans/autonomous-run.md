@@ -129,12 +129,12 @@ Lane B: 19-05 fixers before the checks → 26-02 `ai-flow todo` (reader half) �
 - [x] 26-06 `ai-flow rules` — split at the cap (series 1: 4 rounds, P1 2/1/1/2; init change → new 26-08); series 2: P1 1/0; landed, re-proved, review captured
 - [x] 26-03 `docs check` — 4 rounds (P1 1/2/3/1), split at the cap → 26-09 (folder mentions under --changed); landed, re-proved
 - [x] 26-07 — PR #64, auto-merged 2026-11-25 (macOS symlinked tmp fix on the way)
-- [ ] 26-09 a moved folder is checked too (split from 26-03)
+- [x] 26-09 a moved folder is checked too (split from 26-03) — PR #69, auto-merged
 - [x] 26-08 init shows the rules it applies (split from 26-06) — STRICT, 2 rounds (P1 0/0), landed, re-proved, review captured
 - [x] 19-05 fixers run before the checks — re-scoped after 4 rounds; new series 4 rounds (P1 2/1/1/0), landed, re-proved, review captured
 - [x] 19-10 the fixers test holds under load (from the flaky harness-fixers runs: index copy newer than the index) — 2 rounds (P1 1/0), landed, re-proved, review captured
 - [x] 26-02 `ai-flow todo` (reader half; notify half after 24-02) — 4 rounds (P1 1/1/1/0), landed, re-proved, review captured
-   - [ ] 28-01
+   - [ ] 28-01 — PR #73 open, auto-merge armed
 - [x] 19-08 a reformatted test is not a stronger test — STRICT; series 1: 4 rounds (P1 every round) → re-scoped to a monotonic gate (efede92 verdict first); series 2: P1 1/1/0/0; landed, re-proved, review captured
 - [x] 19-09 a failed review is cleared by a review (maintainer request 2026-11-24) — 1 review round (0 P1, 8 P2 fixed), landed, re-proved, review captured
 - [x] 13-14 a deletion is a structural signal (QUICK; from 17-01's review) — landed, re-proved, review captured
@@ -147,11 +147,22 @@ Lane B: 19-05 fixers before the checks → 26-02 `ai-flow todo` (reader half) �
    - [ ] 26-10 notifications reach you before the factory (STANDARD; split from 26-02, creates `machine-config.js`, `ai-flow notify`, `story.landed`)
    - [ ] 35-02 a served app has an address (STRICT; `ai-flow serve` pulled out of 24-01)
    - [ ] 35-03 the address reaches your tailnet (after 26-10 and 35-02; opt-in, never Funnel)
+   - [ ] 35-04 a removed worktree leaves Herdr — any route (`git worktree remove`, a deleted folder); added by the maintainer 2026-11-29, next free slot
 - [ ] 19-11 one tree is proved once (from this run, 2026-11-25: land skips its re-verify on a fast-forward; flow-run stops running the suite before verify) — next free agent slot
 - [ ] 29-01 `ai-flow scan`
 - [x] 29-04 commands built to evade the guard (after 29-03; from its reviews) — 5 series; claim narrowed in series 5 (pieces joined only when they are the code's only literals); PR auto-merge
-- [ ] 29-08 auto-merge waits for the checks — the tool protects the base (maintainer, 2026-11-25); STRICT, in series 2
+- [x] 29-08 auto-merge waits for the checks — PR #67, auto-merged; — the tool protects the base (maintainer, 2026-11-25); STRICT, in series 2
 - [ ] 29-09 each story ships itself — `ship` setting, `"ship": "story"` here (after 29-08)
+
+### Wave 2c — what the cap left (epic 36) · alongside wave 2a, in the free slots (orchestrator, 2026-11-29)
+
+These are the follow-ups of the review cap on 19-11, 29-01 and 29-09, and two defects the wave hit. The files are disjoint, so the stories run in parallel, without taking the slot of a wave 2a story.
+
+- [ ] 36-01 a proof check that cannot read fails closed (STRICT)
+- [ ] 36-02 a regex does not stretch a function
+- [ ] 36-03 the scan is quiet on ordinary code
+- [ ] 36-04 the fake gh answers like GitHub
+- [ ] 36-05 the suite holds under load
 
 ### Wave 2a — the run spends its tokens on work (epic 31) · FIRST after wave 2, before 2b (maintainer, 2026-11-25) · *release 0.17.0* (epic 30 moves to 0.18.0)
 
@@ -164,7 +175,7 @@ Order: 31-01 (walking skeleton) → 31-02 ‖ 31-03 ‖ 31-04 (disjoint files); 
 
 - [ ] 31-01 a fix round starts from a brief
 - [ ] 31-02 the reviewer reads one pack
-- [ ] 31-04 a finished story leaves the checkout
+- [x] 31-04 a finished story leaves the checkout — PR #72, auto-merged 2026-11-29
 - [ ] 31-03 an open promise is split before code
 
 ### Wave 2a′ — the maintainer's bench (epic 32) · right after epic 31, before 2b (maintainer, 2026-11-25) · no npm release (evals/ only)
