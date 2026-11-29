@@ -15,7 +15,8 @@ to a file that does not exist, a `.only` — each with its file, line and fix.
   working tree. Only added lines are examined (`diff-scope.js`); a finding on
   a line the diff did not add is never reported.
 - **Four rules, TS/JS** (`.ts .tsx .mts .cts .js .jsx .mjs .cjs`; `dist/`,
-  `node_modules/`, generated and `.d.ts` files skipped). Each one is a defect,
+  `node_modules/`, `generated/` and `__generated__/` folders, `.d.ts` and `.min.js`
+  files skipped). Each one is a defect,
   never a style opinion, so there is no severity ladder:
 
   | Rule | Matches |
