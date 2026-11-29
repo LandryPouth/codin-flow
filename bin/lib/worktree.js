@@ -24,8 +24,7 @@ const { readConfig } = require("./config");
 const { baseBranchNames } = require("./diff-base");
 const { getStorage } = require("./storage");
 const { latestVerifyByStoryDir, isStale } = require("./audit");
-const { currentTreeToken, workingTreeSnapshot } = require("./identity");
-const { storyDigest, fixerRootsDigest } = require("./evidence");
+const { currentTreeToken } = require("./identity");
 const { policyFingerprint } = require("./policy-fingerprint");
 const { verifyStoryOnce, writeVerifyEvidence, printVerify, resolveValidationCommands } = require("./harness");
 const { commandTimeoutDefault } = require("./validation-run");
@@ -854,7 +853,7 @@ function previewLand(root, match, branch, found) {
   steps.push(
     `re-run the validation commands on the merged result (${commands.length ? commands.join(", ") : "the configured commands"}) ` +
       "and reset this checkout if they fail" +
-      (fastForward ? " — skipped when the landed tree and policy are exactly what the story's verify proved (--reverify runs it)" : ""),
+      (fastForward ? " — skipped when the landed tree token and policy fingerprint equal the story verify's and it ran each of these commands green (--reverify runs it)" : ""),
   );
   steps.push(`remove the worktree at ${match.path} and delete the branch "${branch}"`);
 
@@ -1110,7 +1109,7 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
 // proved — the re-verify is skipped then, only on an exact match (see
 // `reusableStoryProof`); `--reverify` always runs it. True when the land is done.
 function landOnStoryProof(root, match, branch, found, verifyEntry) {
-  const reused = reusableStoryProof(root, match.path, verifyEntry, found.story.path);
+  const reused = reusableStoryProof(root, match.path, verifyEntry);
   if (!reused) {
     return false;
   }
@@ -1132,12 +1131,11 @@ function finishLand(root, match, branch, found, proof) {
 // would run among the commands it ran green. Anything else: null, and land
 // re-verifies as before. Read after the fast-forward, in this checkout, so a
 // local config or a dirty file here that the story never saw is a mismatch.
-// What the tree token leaves out is checked the way the verify cache checks it
-// (`findReusableVerify`): the story's own text (`storyDigest`), and with fixers
-// declared the story roots and `.coding-flow/` (`fixerRootsDigest`). Gitignored
-// files, other stories' text and a hand-edited run file are not seen: see
-// docs/rules-and-limits.md.
-function reusableStoryProof(root, storyRoot, verifyEntry, storyPath) {
+// The story text and `.coding-flow/` are outside the tree token and are not
+// compared: the re-verify this replaces reads neither (`story: null`, no fixers),
+// and flow-run writes `## Status: done` after the green verify. Gitignored files
+// and a hand-edited run file are not seen either: see docs/rules-and-limits.md.
+function reusableStoryProof(root, storyRoot, verifyEntry) {
   if (!verifyEntry.file || !verifyEntry.treeToken || !verifyEntry.policyFingerprint) {
     return null;
   }
@@ -1154,12 +1152,6 @@ function reusableStoryProof(root, storyRoot, verifyEntry, storyPath) {
     const commands = resolveValidationCommands({ storyDir: null }).commands;
 
     if (proof.ok !== true || commands.length === 0 || !commands.every((command) => ranGreen.has(command))) {
-      return null;
-    }
-    if (!proof.storyDigest || proof.storyDigest !== storyDigest(path.join(root, storyPath))) {
-      return null;
-    }
-    if (proof.fixerRootsDigest && proof.fixerRootsDigest !== fixerRootsDigest(workingTreeSnapshot(root))) {
       return null;
     }
     return { tree, file: verifyEntry.file, source };

@@ -36,7 +36,7 @@ function commitAll(cwd, message) {
 
 // The validation command: one line in `count.txt` (outside the repository, so
 // the tree token never sees it) per run, and red when `break.txt` exists.
-function setup(t) {
+function setup(t, { fix } = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-land-reuse-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const repo = path.join(base, 'repo');
@@ -50,7 +50,7 @@ function setup(t) {
   const command =
     `node -e "require('fs').appendFileSync('${counter.replace(/\\/g, '/')}', 'run' + String.fromCharCode(10)); ` +
     `process.exit(require('fs').existsSync('break.txt') ? 1 : 0)"`;
-  fs.writeFileSync(path.join(repo, '.coding-flow', 'config.json'), JSON.stringify({ validation: { commands: [command] } }, null, 2));
+  fs.writeFileSync(path.join(repo, '.coding-flow', 'config.json'), JSON.stringify({ validation: { commands: [command], ...(fix ? { fix } : {}) } }, null, 2));
   commitAll(repo, 'init');
 
   const added = cli(repo, ['worktree', 'add', 'story-01']);
@@ -185,7 +185,7 @@ test('land --dry-run says when the re-verify can be skipped', (t) => {
   verifyStory(storyWt);
   const { code, output } = cli(repo, ['worktree', 'land', 'story-01', '--dry-run']);
   assert.equal(code, 0, output);
-  assert.match(output, /skipped when the landed tree and policy are exactly what the story's verify proved \(--reverify runs it\)/);
+  assert.match(output, /skipped when the landed tree token and policy fingerprint equal the story verify's and it ran each of these commands green \(--reverify runs it\)/);
 });
 
 test('a dirty target under the same policy re-verifies instead of reusing the proof', (t) => {
@@ -201,13 +201,27 @@ test('a dirty target under the same policy re-verifies instead of reusing the pr
   assert.equal(landRecords(repo)[0].provedBy.reused, false);
 });
 
-test('a target whose story text differs from the one the proof judged re-verifies (the tree token leaves epics/ out)', (t) => {
+test('a story text edited after the proof (Status: done) is reused: the re-verify never reads it, the suite runs once', (t) => {
   const { repo, storyWt, counter } = setup(t);
   verifyStory(storyWt);
-  fs.writeFileSync(path.join(repo, STORY, 'story.md'), '# Story\n\n## Test Exemption\n\nEdited in the target only.\n');
+  // What flow-run does right after the green verify: the story is marked done.
+  fs.writeFileSync(path.join(storyWt, STORY, 'story.md'), '# Story\n\n## Status: done\n\n## Result\n\nShipped.\n');
+  commitAll(storyWt, 'docs: story done');
 
   const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
   assert.equal(code, 0, output);
-  assert.equal(runs(counter), 2, 'the re-verify ran');
-  assert.doesNotMatch(output, /re-verify skipped/);
+  assert.equal(runs(counter), 1, 'only the story verify ran the validation command');
+  assert.match(output, /re-verify skipped: tree [0-9a-f]{12} was proved by/);
+  assert.equal(landRecords(repo)[0].provedBy.reused, true);
+});
+
+test('a target-only .coding-flow/ state file (fixers declared) does not block the reuse', (t) => {
+  const { repo, storyWt, counter } = setup(t, { fix: ['node -e 0'] });
+  verifyStory(storyWt);
+  fs.writeFileSync(path.join(repo, '.coding-flow', 'active-story.json'), '{}\n');
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 1, 'the suite ran once, in the story verify');
+  assert.match(output, /re-verify skipped/);
 });

@@ -19,10 +19,10 @@ const CHECKER = path.join(ROOT, 'scripts', 'tree-proved.js');
 
 const { reusableStoryProof, recordLand } = require('../bin/lib/worktree');
 const { judgeTree } = require('../scripts/tree-proved');
+const { syncLedger } = require('../bin/lib/audit');
 const { resolveValidationCommands } = require('../bin/lib/harness');
 const { currentTreeToken } = require('../bin/lib/identity');
 const { policyFingerprint } = require('../bin/lib/policy-fingerprint');
-const { storyDigest } = require('../bin/lib/evidence');
 
 const STORY = 'epics/epic-01/story-01';
 
@@ -73,7 +73,6 @@ function greenProof(repo, overrides = {}) {
   return {
     ok: true,
     results: commands.map((command) => ({ command, ok: true })),
-    storyDigest: storyDigest(path.join(repo, STORY)),
     ...overrides,
   };
 }
@@ -81,7 +80,7 @@ function greenProof(repo, overrides = {}) {
 test('reusableStoryProof: an exact match is reused, naming the tree and the proof', (t) => {
   const { repo } = repoFixture(t);
   const entry = provedEntry(repo, greenProof(repo));
-  const reused = reusableStoryProof(repo, repo, entry, STORY);
+  const reused = reusableStoryProof(repo, repo, entry);
   assert.ok(reused);
   assert.equal(reused.tree, entry.treeToken);
   assert.equal(reused.file, entry.file);
@@ -92,44 +91,42 @@ test('reusableStoryProof: evidence without a file, a tree token or a policy fing
   const { repo } = repoFixture(t);
   const entry = provedEntry(repo, greenProof(repo));
   for (const field of ['file', 'treeToken', 'policyFingerprint']) {
-    assert.equal(reusableStoryProof(repo, repo, { ...entry, [field]: undefined }, STORY), null, field);
+    assert.equal(reusableStoryProof(repo, repo, { ...entry, [field]: undefined }), null, field);
   }
 });
 
 test('reusableStoryProof: another tree or another policy is not reused', (t) => {
   const { repo } = repoFixture(t);
   const entry = provedEntry(repo, greenProof(repo));
-  assert.equal(reusableStoryProof(repo, repo, { ...entry, treeToken: 'other-tree' }, STORY), null);
-  assert.equal(reusableStoryProof(repo, repo, { ...entry, policyFingerprint: 'other-policy' }, STORY), null);
+  assert.equal(reusableStoryProof(repo, repo, { ...entry, treeToken: 'other-tree' }), null);
+  assert.equal(reusableStoryProof(repo, repo, { ...entry, policyFingerprint: 'other-policy' }), null);
 });
 
 test('reusableStoryProof: a red proof, or one that did not run every command green, is not reused', (t) => {
   const { repo } = repoFixture(t);
-  assert.equal(reusableStoryProof(repo, repo, provedEntry(repo, greenProof(repo, { ok: false })), STORY), null);
-  assert.equal(reusableStoryProof(repo, repo, provedEntry(repo, greenProof(repo, { results: [] })), STORY), null);
+  assert.equal(reusableStoryProof(repo, repo, provedEntry(repo, greenProof(repo, { ok: false }))), null);
+  assert.equal(reusableStoryProof(repo, repo, provedEntry(repo, greenProof(repo, { results: [] }))), null);
   const oneRed = greenProof(repo);
   oneRed.results[0] = { ...oneRed.results[0], ok: false };
-  assert.equal(reusableStoryProof(repo, repo, provedEntry(repo, oneRed), STORY), null);
+  assert.equal(reusableStoryProof(repo, repo, provedEntry(repo, oneRed)), null);
 });
 
-test('reusableStoryProof: a missing or different story digest is not reused', (t) => {
+test('reusableStoryProof: a story text or fixer roots changed after the proof are reused (the skipped re-verify reads neither)', (t) => {
   const { repo } = repoFixture(t);
-  assert.equal(reusableStoryProof(repo, repo, provedEntry(repo, greenProof(repo, { storyDigest: null })), STORY), null);
-  assert.equal(reusableStoryProof(repo, repo, provedEntry(repo, greenProof(repo, { storyDigest: 'f'.repeat(40) })), STORY), null);
-});
-
-test('reusableStoryProof: a fixer-roots digest that no longer matches is not reused', (t) => {
-  const { repo } = repoFixture(t);
-  assert.equal(reusableStoryProof(repo, repo, provedEntry(repo, greenProof(repo, { fixerRootsDigest: 'not-this-tree' })), STORY), null);
+  const entry = provedEntry(repo, greenProof(repo, { storyDigest: 'f'.repeat(40), fixerRootsDigest: 'not-this-tree' }));
+  const reused = reusableStoryProof(repo, repo, entry);
+  assert.ok(reused);
+  assert.equal(reused.file, entry.file);
+  assert.ok(reusableStoryProof(repo, repo, provedEntry(repo, greenProof(repo, { storyDigest: null }))), 'no story digest recorded');
 });
 
 test('reusableStoryProof: an unreadable or corrupt proof file is not reused', (t) => {
   const { repo } = repoFixture(t);
   const entry = provedEntry(repo, greenProof(repo));
   fs.writeFileSync(path.join(repo, entry.file), '{ not json');
-  assert.equal(reusableStoryProof(repo, repo, entry, STORY), null);
+  assert.equal(reusableStoryProof(repo, repo, entry), null);
   fs.rmSync(path.join(repo, entry.file));
-  assert.equal(reusableStoryProof(repo, repo, entry, STORY), null);
+  assert.equal(reusableStoryProof(repo, repo, entry), null);
 });
 
 function landRecords(repo) {
@@ -226,6 +223,34 @@ test('judgeTree: the last verify of the tree decides — red after green is not 
   const verdict = judgeTree(repo, '');
   assert.equal(verdict.proved, false);
   assert.match(verdict.reason, /^the last verify of tree [0-9a-f]{12} is red: \.coding-flow\/runs\/\S+-verify\.json$/);
+});
+
+// The ledger keeps a run's line after its file is gone (synced, then committed).
+function ledgerThenTrash(repo, file) {
+  syncLedger(repo);
+  commitAll(repo, 'chore: ledger');
+  fs.rmSync(path.join(repo, file));
+}
+
+test('judgeTree: a red last verify whose run file is gone still decides — the older green does not', (t) => {
+  const { repo, redFlag } = repoFixture(t);
+  assert.equal(verify(repo).status, 0);
+  fs.writeFileSync(redFlag, 'red\n');
+  assert.notEqual(verify(repo, ['--no-cache']).status, 0);
+  const red = judgeTree(repo, '').reason.match(/(\.coding-flow\/runs\/\S+-verify\.json)$/)[1];
+  ledgerThenTrash(repo, red);
+  assert.deepStrictEqual(judgeTree(repo, ''), { proved: false, reason: `the last verify of tree ${currentTreeToken(repo).slice(0, 12)} is red: ${red}` });
+});
+
+test('judgeTree: a green last verify whose run file is gone is not proved', (t) => {
+  const { repo } = repoFixture(t);
+  assert.equal(verify(repo).status, 0);
+  const green = judgeTree(repo, '').reason.match(/(\.coding-flow\/runs\/\S+-verify\.json)$/)[1];
+  ledgerThenTrash(repo, green);
+  assert.deepStrictEqual(judgeTree(repo, ''), {
+    proved: false,
+    reason: `the last verify of tree ${currentTreeToken(repo).slice(0, 12)} has no run file: ${green}`,
+  });
 });
 
 test('tree-proved main: exit 0 and "already proved" on a proved tree, exit 1 and the reason otherwise', (t) => {

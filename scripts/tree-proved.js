@@ -26,6 +26,8 @@ function git(root, args) {
 // The verdict on `root` for the pre-push lines in `input`: `{ proved, reason }`,
 // where `reason` is what the hook prints after "already proved — " or "not
 // proved yet (…)". Exported for the tests; `main` is the hook's entry point.
+// A ledger entry whose run file is gone still counts as the last verify and is
+// no proof: an older green never decides past it.
 function judgeTree(root, input) {
   const head = git(root, ["rev-parse", "HEAD"]);
   const pushed = input
@@ -51,14 +53,14 @@ function judgeTree(root, input) {
   // tree) is what `audit --check` and `land` read too, so it is never skipped.
   const proof = collectAll(root)
     .filter((entry) => entry.type === "verify" && entry.treeToken === tree && entry.policyFingerprint === policy)
-    .filter((entry) => !entry.file || fs.existsSync(path.join(root, entry.file)))
     .pop();
 
   if (!proof) {
     return { proved: false, reason: `no verify of tree ${tree.slice(0, 12)} under this policy` };
   }
-  if (proof.ok !== true) {
-    return { proved: false, reason: `the last verify of tree ${tree.slice(0, 12)} is red: ${proof.file || proof.id}` };
+  if (proof.ok !== true || (proof.file && !fs.existsSync(path.join(root, proof.file)))) {
+    const why = proof.ok !== true ? "is red" : "has no run file";
+    return { proved: false, reason: `the last verify of tree ${tree.slice(0, 12)} ${why}: ${proof.file || proof.id}` };
   }
   return { proved: true, reason: `tree ${tree.slice(0, 12)} by ${proof.file || proof.id}` };
 }
