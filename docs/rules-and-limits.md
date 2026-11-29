@@ -172,6 +172,18 @@ Story references point at the story's `spec.md` unless another file is named.
 | `status` open recovery findings shown | — | 5 | — | `status.js:314` |
 | `report` | — | 40 denials, 15 failures, 12 tail lines | — | `bin/lib/report.js:26-28` |
 
+### Vault (story 21-02, opt-in)
+
+| Rule | Default | Max / threshold | Change with | Source |
+|---|---|---|---|---|
+| On or off | off and silent: with no vault provided, no command writes or prints anything about one; only `vault status` says it is off | `AI_FLOW_VAULT=<absolute path>` wins over the config; `AI_FLOW_VAULT=0` turns it off even when a path is recorded | `ai-flow vault init <path>`, or the env | `bin/lib/vault.js` (`vaultState`) |
+| `vault.path` | none | absolute; refused when relative, a Windows path under WSL (the `/mnt/<drive>/…` form is suggested), or inside another repository's working tree (the root of its own repository is accepted); a non-empty folder without `coding-flow/` needs `--adopt` | `vault init`, in `$XDG_CONFIG_HOME/coding-flow/config.json` (else `~/.config/coding-flow/config.json`); an unreadable config is never overwritten | `vault.js` (`initRefusal`) |
+| `vault.commit` | `true`: when the vault is the root of its own git repository, the files just written, those alone, are committed (`vault: ai-flow <alias> <story>`); never pushed. Refused when the vault's index already holds staged changes | — | `"vault": { "commit": false }` in the global config | `vault.js` (`commitOwnFiles`) |
+| `vault.alias` | the main checkout's directory name | the first project to write an alias owns it (its first commit, hashed); another project with the same name is refused until its alias differs | `"vault": { "alias": "…" }` in `.coding-flow/config.json` | `vault.js` (`projectAlias`, `claimProject`) |
+| What is written | only under `coding-flow/`: `README.md` (when missing), `projects/<alias>/<alias>.md`, `landed/<yyyy-mm>.md` (one row per landed story), `events/<yyyy-mm>.jsonl`; never `Home.md`, `inbox/`, `preferences/`, `_templates/`, `AGENTS.md`. Each write is a temp file and a rename | a story already in `landed/` is never written twice | — | `vault.js` (`writeKind`, `landedStories`) |
+| Export points | every `worktree land` (and so `autoland`, and a land after a merged PR: proof `reused`), and `ai-flow vault export` (the stories whose written status is done) | a failing vault write or commit never fails the land: one `vault: …` line on stderr, the exit code unchanged | — | `bin/lib/worktree.js` (`worktreeLand`), `bin/lib/vault-land.js` |
+| Sanitizer | allowlist: declared fields with their declared shape (slugs, ids, categories, counts, short titles, repo-relative paths); anything else is dropped, and so is a title holding an absolute path, a newline, the user or host name | the project's secret patterns (the guard's) refuse the whole export, naming the field; nothing is written | `secretPatterns` in `harness.json` | `bin/lib/vault-sanitize.js` |
+
 ### Environment variables the tool reads
 
 | Variable | Effect | Source |
@@ -182,7 +194,8 @@ Story references point at the story's `spec.md` unless another file is named.
 | `CODING_FLOW_DEBUG` | prints stack traces | `bin/ai-flow.js:23` |
 | `CLAUDE_CONFIG_DIR`, `CLAUDE_PLUGIN_ROOT` | where the Claude plugin is looked for | `bin/lib/claude-plugin.js:28`, `:94` |
 | `CLAUDECODE`, `OPENCODE`, `CLAUDE_PID`, `OPENCODE_PID` | host detection at `init` | `bin/lib/detect.js:63`, `:94-109` |
-| `XDG_CONFIG_HOME` | OpenCode global config directory | `bin/lib/opencode-config.js:91` |
+| `XDG_CONFIG_HOME` | OpenCode global config directory; the user's Coding Flow config (`coding-flow/config.json`, the vault path) | `bin/lib/opencode-config.js:91`; `bin/lib/vault.js` |
+| `AI_FLOW_VAULT` | an absolute path names the vault for this shell; `0` turns the vault off | `bin/lib/vault.js` |
 | `SPECIFY_FEATURE_DIRECTORY` | pins the Spec Kit feature directory | `bin/lib/speckit.js:114` |
 
 ---
@@ -199,9 +212,8 @@ are recorded in `docs/plans/autonomous-factory.md` (*Maintainer to-do*),
 
 | Rule | Default | Max / threshold | Change with | Delivered by / source |
 |---|---|---|---|---|
-| User global config `~/.config/coding-flow/config.json` | holds machine settings (`run.maxAgents`, `verify.maxConcurrent`) and the vault path. A machine setting written in the project's `config.json` is ignored, with a doctor warning | — | edit the file | 19-03 (`spec.md:20-26`), 21-02 (`spec.md:19-20`), 24-02 (`spec.md:25-35`, `:80-82`) |
+| User global config `~/.config/coding-flow/config.json` | holds machine settings (`run.maxAgents`, `verify.maxConcurrent`); the vault keys are in force already (see Vault, Part 1). A machine setting written in the project's `config.json` is ignored, with a doctor warning | — | edit the file | 19-03 (`spec.md:20-26`), 21-02 (`spec.md:19-20`), 24-02 (`spec.md:25-35`, `:80-82`) |
 | `.coding-flow/autonomy.md` | absent topic → built-in levels: `ask` for product or business rules, money, production and push, destructive migrations, permissions, external services or cost, personal data; `decide-and-note` for deviations from the plan; `decide` for process | levels `decide`, `decide-and-note`, `ask` | edit the table | 22-01 (`spec.md:12-22`) |
-| `vault.alias` | the project directory name | — | `config.json` | 21-02 (`spec.md:49`) |
 
 ### Driven runs (planned)
 

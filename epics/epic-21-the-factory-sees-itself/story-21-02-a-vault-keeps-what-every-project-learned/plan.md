@@ -54,12 +54,40 @@ Temp folders for init/refusals; sanitizer table tests with hostile payloads
 
 ## Acceptance Traceability
 
-- 1–2 → `test/vault.test.js::init`
-- 3–4 → `test/vault-sanitize.test.js`
-- 5 → `test/vault.test.js::absent vault` (and `AI_FLOW_VAULT=0`)
-- 6 → `test/vault-land.test.js` (row appended, own-file commit, no duplicate)
-- 7 → `test/vault-land.test.js::a failing vault never fails the land`
-- 8 → observed YYYY-MM-DD in `## Result` (manual, maintainer's vault)
+- 1 (relative / inside another repo refused, own repo root accepted) →
+  `test/vault.test.js` "init: refuses a relative path…", "init: refuses a
+  folder inside another repository, accepts the root of its own", "init: a
+  Windows path is refused with the /mnt equivalent".
+- 2 (`--adopt` changes no file, adds only what is missing) →
+  `test/vault.test.js` "init --adopt on a scaffolded vault…".
+- 3 (fresh folder: layout, README, config records the path) →
+  `test/vault.test.js` "init: a fresh empty folder gets the layout and
+  README…"; dry run: "init --dry-run writes nothing…"; unreadable config kept:
+  "init never overwrites a global config it cannot parse".
+- 4 (command output / absolute paths absent from the vault file) →
+  `test/vault-sanitize.test.js` the `dropped: …` table, "absolute and escaping
+  paths are dropped…", "an events export with command output and absolute
+  paths writes neither".
+- 5 (secret detector: refused, field named, nothing written) →
+  `test/vault-sanitize.test.js` "the secret detector refuses the payload…",
+  "a payload the secret detector fires on is refused, the field named, nothing
+  written".
+- 6 (no vault / `AI_FLOW_VAULT=0`: nothing written, same output, same exit) →
+  `test/vault-land.test.js` "with no vault, or AI_FLOW_VAULT=0 over a recorded
+  one…"; `test/vault.test.js` "status: off with no vault, off with
+  AI_FLOW_VAULT=0…", "export with no vault…".
+- 7 (one row per land with rounds, findings, PR, duration; own-file commit; no
+  duplicate) → `test/vault-land.test.js` "a configured vault gets one row per
+  landed story, and that commit holds only its own files", "AI_FLOW_VAULT names
+  a vault for one shell; a land after a merged PR records the PR, proof
+  reused", "vault export backfills the done stories once…", "changes already
+  staged in the vault are never committed…", "two projects with the same
+  directory name…".
+- 8 (unwritable vault or failed commit: land succeeds, one stderr line) →
+  `test/vault-land.test.js` "an unwritable vault never fails the land…", "a
+  failing vault commit never fails the land…".
+- 9 (manual, maintainer's vault in Obsidian) → not run by the implementer;
+  the commands are in tasks.md `## Result`.
 
 ## Commands
 
