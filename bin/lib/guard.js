@@ -1023,7 +1023,8 @@ function absoluteGlob(cwd, operand) {
   while (parts[lead] === "..") {
     lead += 1;
   }
-  const base = path.isAbsolute(operand) ? "" : `${slashed(path.resolve(cwd, ...parts.slice(0, lead))).replace(/[*?[{\\]/g, "\\$&")}/`;
+  const dir = slashed(path.resolve(cwd, ...parts.slice(0, lead))).replace(/[*?[{\\]/g, "\\$&");
+  const base = path.isAbsolute(operand) ? "" : dir + "/";
   return base + parts.slice(lead).join("/");
 }
 
