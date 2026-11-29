@@ -117,3 +117,24 @@ npm test
 - [x] P3 — If the landed row is written but the event write fails, the next export never writes that event. (fixed: bin/lib/vault.js `eventStories`/`writeEntries`, what was written is committed before the error is said; test `test/vault-land.test.js` "a row written while its event failed…")
 - [x] P3 — Titles keep Obsidian embeds (`![[x]]`) and U+2028. (fixed: bin/lib/vault-sanitize.js `NEVER_IN_TEXT`; tests `test/vault-sanitize.test.js` "dropped: a title holding an Obsidian embed", "…a line separator", "…a bidi override")
 - [x] Coverage gaps — no test covers the autoland path (vault lines passed through, exit code unchanged with the vault on), a blocking hook or timeout, concurrent writes, or a project root used as the vault. (fixed: tests `test/worktree-autoland.test.js` "auto-land with a vault on…", "auto-land with a failing vault…"; the hanging hook, concurrency and project-root tests above)
+
+### Round 2 — PASS, no P0/P1 (fresh reviewer; lens: what the fixes broke)
+
+These held:
+- there is no deadlock between the two locks;
+- a row is written only on success, on all three paths;
+- with the vault off, the output is unchanged;
+- the config is read only from the user;
+- unexpected types fail closed.
+
+The P2s are fixed before round 3, which is the second clean round STRICT needs.
+
+- [ ] P2 — Absolute paths still get into titles when they follow a backtick, a bracket or a `*`: `` `/home/bob/app` ``, `` `~/.ssh/id_rsa` ``, `[/etc/shadow]`, `*~/secrets*` (`vault-sanitize.js:25`). Any non-word character before `/` or `~/` should start a path. Add these to the drop table.
+- [ ] P2 — On Windows, a timed-out commit leaves `.git/index.lock` (TerminateProcess gives git no chance to clean up), and every later vault commit then fails. The hang tests are skipped on win32, so the claim is unverified there. On timeout, remove an `index.lock` that appeared during the call and name it on stderr. Otherwise scope the claim to POSIX.
+- [ ] P2 — The identity check is a substring match. As user `root`, `node` or `runner`, a slug such as `story-07-01-root-cause` is dropped and the row is lost with no message. Match on word boundaries, and print `vault: no row written (…)` when the story is dropped.
+- [ ] P2 — The hang test's 1 s bound applies to every vault git call. Under load, a slow `rev-parse` makes `commitOwnFiles` return false silently, in the test and in production. Use about 3 s in the test, and make a timed-out `rev-parse` an error rather than "not a repo".
+- [ ] P3 — A hung `post-commit` reports "not committed" after the commit has happened. Compare HEAD before and after.
+- [ ] P3 — After a killed process leaves its lock, the next land waits up to 130 s with no output. Print a "waiting for the vault lock" line.
+- [ ] P3 — The lock's stale age (4× + 10 s) is below what the calls inside the lock can take (about 7× the timeout). Use 8× or more.
+- [ ] P3 — `coding-flow/.lock` and `*.tmp` can be committed by the owner's own tools (Obsidian Git, `git add -A`). Add `coding-flow/.gitignore`, or keep the lock under `.git/`.
+- [ ] P3 — Undocumented: a title that names a slash command is dropped.
