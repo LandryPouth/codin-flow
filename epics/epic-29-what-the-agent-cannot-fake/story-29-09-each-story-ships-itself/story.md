@@ -120,3 +120,15 @@ lookup `worktree land` uses (`worktree.js` `landedElsewhere`).
 
 Revert the commits; `"ship": "story"` in `.coding-flow/config.json` can be
 removed alone to return this repository to `manual`. No data migration.
+
+## Review findings
+
+### Round 1 — FAIL (fresh reviewer, lens: safety of anything that writes outside the machine)
+
+- [ ] P1 — `bin/lib/ship-story.js:128-133,181` (called from `ship.js:456-457`): the watch reads `gh pr checks <branch>` for whatever head GitHub reports, never checks it is the pushed `head`; a stale green rollup of the previous commit lets `merge --match-head-commit <new head>` land a commit no CI judged. Read `headRefOid` + `statusCheckRollup` in one `gh pr view` call, stay `pending` until `headRefOid === head`, refuse to watch when `head` is null. Test: fake gh returns a stale head with green checks → no merge.
+- [ ] P2 — `ship.js:694-705` `prIsOpen` fails open: any gh error, or a dependency not yet shipped, counts as "not blocking". Unblock only when the dependency's PR is MERGED or its story dir is already on the base; an unread state blocks.
+- [ ] P2 — tests missing: a head that moved (fake gh `pr merge` must honour `--match-head-commit`), a `pending` check reaching the time limit, `gh pr merge` failing after green, `epic` mode on an unprotected base never watch-merging.
+- [ ] P2 — `docs/rules-and-limits.md:152` "Auto-merge eligibility" row describes epic mode only; name the story-mode rule.
+- [ ] P3 — `worktree-plan.js:535`: `autoland` runs the up-to-45-min watch synchronously; a killed watch reports a failure. Print that `ai-flow ship` can be run again, and say so in flow-run.
+- [ ] P3 — `worktree.js:627` `fastForwardToMergedPr` skips the "commits the PR never had" check when `pr.head` is null, then `branch -D`. Refuse when head is missing.
+- [ ] P3 (pre-existing, not in scope) — `worktreeLand` ~237 lines; the story made it shorter. Leave.
