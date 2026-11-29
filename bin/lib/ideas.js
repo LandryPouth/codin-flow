@@ -278,8 +278,11 @@ function parseLine(line, index) {
 function readLedger(root) {
   const file = path.join(root, LEDGER);
   const content = readText(file);
-  const lines = content === null ? [] : content.split("\n");
-  return { file, content, lines, entries: lines.map(parseLine).filter(Boolean) };
+  // A CRLF ledger (Windows, core.autocrlf) reads like an LF one and is written
+  // back with its own line ending.
+  const eol = content !== null && content.includes("\r\n") ? "\r\n" : "\n";
+  const lines = content === null ? [] : content.split(/\r?\n/);
+  return { file, content, eol, lines, entries: lines.map(parseLine).filter(Boolean) };
 }
 
 const formatLine = (idea, status) =>
@@ -335,7 +338,7 @@ function writeLedger(ledger, { append = [], replace = null }) {
   }
 
   fs.mkdirSync(path.dirname(ledger.file), { recursive: true });
-  fs.writeFileSync(ledger.file, lines.join("\n"));
+  fs.writeFileSync(ledger.file, lines.join(ledger.eol || "\n"));
 }
 
 // A stale idea: written by the scan (a scan kind, a 6-hex id) and no longer in
@@ -353,8 +356,10 @@ function proposedIdeas(root, options) {
   const candidates = collectCandidates(root, options);
   const ledger = readLedger(root);
   const liveIds = new Set(candidates.map((idea) => idea.id));
+  const counts = idCounts(ledger.entries);
+  // An id on several lines is not shown: "ai-flow ideas" flags it, "idea" refuses it.
   const recorded = ledger.entries
-    .filter((entry) => entry.status === "proposed" && entry.source && !isStale(entry, liveIds))
+    .filter((entry) => entry.status === "proposed" && entry.source && counts.get(entry.id) === 1 && !isStale(entry, liveIds))
     .map((entry, order) => ({ id: entry.id, what: entry.what, size: entry.size, source: entry.source, kind: entry.kind, order }));
   const fresh = unrecorded(candidates, ledger).map((idea, order) => ({
     id: idea.id, what: idea.what, size: idea.size, source: `${idea.kind}:${idea.ref}`, kind: idea.kind, order: recorded.length + order,
@@ -386,14 +391,17 @@ function printIdeasBlock(ideas, write = log) {
 
 function scanIdeas(root, { dryRun = false } = {}) {
   const candidates = collectCandidates(root);
-  const add = () => {
+  const add = (write) => {
     const ledger = readLedger(root);
     const fresh = unrecorded(candidates, ledger);
-    if (fresh.length > 0 && !dryRun) writeLedger(ledger, { append: fresh.map((idea) => formatLine(idea, "proposed")) });
+    if (fresh.length > 0 && write) writeLedger(ledger, { append: fresh.map((idea) => formatLine(idea, "proposed")) });
     return fresh;
   };
+  const pending = add(false);
 
-  return dryRun ? add() : withFileLock(lockPath(root), add);
+  // The lock is taken only when there is something to write: a scan with
+  // nothing new creates no directory.
+  return dryRun || pending.length === 0 ? pending : withFileLock(lockPath(root), () => add(true));
 }
 
 function scanCommand(root, { dryRun }) {
@@ -412,8 +420,10 @@ function listCommand(root, { json }) {
   const candidates = collectCandidates(root);
   const ledger = readLedger(root);
   const liveIds = new Set(candidates.map((idea) => idea.id));
+  const counts = idCounts(ledger.entries);
   const ideas = ledger.entries.map((entry) => ({
     id: entry.id, status: entry.status, statusText: entry.statusText, what: entry.what, source: entry.source, size: entry.size, stale: isStale(entry, liveIds),
+    duplicate: counts.get(entry.id) > 1,
   }));
   const pending = unrecorded(candidates, ledger);
 
@@ -427,7 +437,7 @@ function listCommand(root, { json }) {
     return;
   }
 
-  ideas.forEach((idea) => log(`${(idea.stale ? "stale" : idea.status).padEnd(9)} ${idea.id}  ${idea.what} — ${idea.source || "no source"}`));
+  ideas.forEach((idea) => log(`${(idea.stale ? "stale" : idea.status).padEnd(9)} ${idea.id}  ${idea.what} — ${idea.source || "no source"}${idea.duplicate ? ` — duplicate id (${counts.get(idea.id)} lines)` : ""}`));
 
   if (pending.length > 0) {
     log(`+ ${pending.length} new idea(s) not in ${LEDGER} yet — ai-flow ideas scan`);
@@ -445,13 +455,33 @@ function checkReason(reason) {
   return oneLine(reason);
 }
 
+function idCounts(entries) {
+  const counts = new Map();
+  entries.forEach((entry) => counts.set(entry.id, (counts.get(entry.id) || 0) + 1));
+  return counts;
+}
+
+// The ledger line `id` names, refused when it is ambiguous (the id on several
+// lines) or killed (its reason is the user's: only --force replaces it).
+function changeableEntry(ledger, id, force) {
+  const matches = ledger.entries.filter((known) => known.id === id);
+
+  if (matches.length > 1) {
+    throw new Error(`id "${id}" appears ${matches.length} times in ${LEDGER}: give each line its own id, then retry.`);
+  }
+  if (matches[0] && matches[0].status === "killed" && !force) {
+    throw new Error(`idea "${id}" is [${matches[0].statusText}]: its reason would be lost — add --force to change it.`);
+  }
+  return matches[0] || null;
+}
+
 // Sets one idea's status: its ledger line, or a candidate not recorded yet
 // (appended with that status). Unknown ids are refused.
-function setIdeaStatus(root, id, status, { dryRun = false } = {}) {
+function setIdeaStatus(root, id, status, { dryRun = false, force = false } = {}) {
   const candidates = collectCandidates(root);
   const change = () => {
     const ledger = readLedger(root);
-    const entry = ledger.entries.find((known) => known.id === id);
+    const entry = changeableEntry(ledger, id, force);
     const idea = entry ? null : unrecorded(candidates, ledger).find((known) => known.id === id);
 
     if (!entry && !idea) {
@@ -468,9 +498,9 @@ function setIdeaStatus(root, id, status, { dryRun = false } = {}) {
 
 const VERBS = { plan: "planned", park: "parked", kill: "killed" };
 
-function ideaCommand(root, verb, id, { reason, dryRun }) {
+function ideaCommand(root, verb, id, { reason, dryRun, force }) {
   const status = verb === "kill" ? `killed: ${checkReason(reason)}` : VERBS[verb];
-  const result = setIdeaStatus(root, id, status, { dryRun });
+  const result = setIdeaStatus(root, id, status, { dryRun, force });
 
   log(`${dryRun ? "Would write" : "Wrote"} in ${LEDGER}${dryRun ? " (dry run: nothing written)" : ""}:`);
   log(`  ${result.line}`);
@@ -483,11 +513,11 @@ function ideaCommand(root, verb, id, { reason, dryRun }) {
   }
 }
 
-const IDEAS_FLAGS = new Set(["--json", "--dry-run"]);
+const IDEAS_FLAGS = { ideas: new Set(["--json", "--dry-run"]), idea: new Set(["--dry-run", "--force"]) };
 
-// `ai-flow ideas [scan] [--json|--dry-run]` and `ai-flow idea plan|park|kill <id> ["reason"] [--dry-run]`.
+// `ai-flow ideas [scan] [--json|--dry-run]` and `ai-flow idea plan|park|kill <id> ["reason"] [--dry-run] [--force]`.
 function ideasCli(root, command, args) {
-  const unknown = args.find((arg) => arg.startsWith("-") && !IDEAS_FLAGS.has(arg));
+  const unknown = args.find((arg) => arg.startsWith("-") && !(IDEAS_FLAGS[command] || IDEAS_FLAGS.ideas).has(arg));
   const words = args.filter((arg) => !arg.startsWith("-"));
   const dryRun = args.includes("--dry-run");
 
@@ -499,6 +529,7 @@ function ideasCli(root, command, args) {
     if (words.length > 1 || (words.length === 1 && words[0] !== "scan")) {
       throw new Error(`unexpected argument "${words[words.length - 1]}": ai-flow ideas [scan].`);
     }
+    if (words[0] === "scan" && args.includes("--json")) throw new Error('--json only applies to "ai-flow ideas": "ideas scan" prints what it adds.');
     if (words[0] === "scan") return scanCommand(root, { dryRun });
     if (dryRun) throw new Error('--dry-run only applies to "ideas scan": "ai-flow ideas" writes nothing.');
     return listCommand(root, { json: args.includes("--json") });
@@ -510,7 +541,7 @@ function ideasCli(root, command, args) {
     throw new Error('usage: ai-flow idea plan|park <id>, or ai-flow idea kill <id> "<reason>" (ids are printed by "ai-flow ideas").');
   }
 
-  return ideaCommand(root, verb, id, { reason, dryRun });
+  return ideaCommand(root, verb, id, { reason, dryRun, force: args.includes("--force") });
 }
 
 module.exports = { ideasCli, shownIdeas, printIdeasBlock, collectCandidates, readLedger, parseLine, ideaId, LEDGER };

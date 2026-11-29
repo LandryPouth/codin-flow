@@ -23,6 +23,17 @@
 
 ## Decisions
 
+- **Review round 1 fixes.** A CRLF ledger is split on `\r?\n` and written
+  back with its own line ending. A `killed:` line is changed (plan, park, or a
+  new kill) only with `idea … --force`: the reason is the user's. An id on
+  several ledger lines is refused by `idea` ("appears N times"), flagged
+  `duplicate id` by `ideas` (`duplicate: true` in `--json`) and not shown by
+  `next` until the user gives each line its own id — changing every line would
+  guess which one the user meant. `ideas scan` takes the lock only when it has
+  something to write. `ideas scan --json` is refused. The 12-character prefix
+  match stays and is documented: a new idea whose wording starts with a line
+  already in the ledger (killed included) is not added — a longer roadmap item
+  under a killed short one is read as the same idea, the safe side for a kill.
 - **`next` never writes.** It shows the ledger's `proposed` ideas plus the
   candidates the scan would add, computed in memory; only `ideas scan` and
   `idea plan|park|kill` write `docs/ideas.md`. A `next` that dirtied the tree
@@ -92,11 +103,11 @@ npm run lint
 
 ### Round 1 — FAIL (fresh reviewer, 2026-11-29)
 
-- [ ] P1 bin/lib/ideas.js:281/:242 — a CRLF ledger (Windows, `core.autocrlf=true`) parses as empty: a re-scan duplicates ideas (criterion 2) and a `[killed: …]` line comes back as proposed (criterion 3) — fix: split on `/\r?\n/` (or strip `\r`), write back with the file's own line ending, CRLF test.
-- [ ] P2 bin/lib/ideas.js:461 — `idea plan|park` on a killed idea overwrites the user's kill reason silently — fix: refuse to change a `killed:` line without `--force`, print the current status.
-- [ ] P2 bin/lib/ideas.js:454 vs :356 — duplicate ids: only the first line changes, the second still shows in `next` — fix: change every line with the id, or refuse with "id appears N times"; `ideas` flags duplicates.
-- [ ] P3 bin/lib/ideas.js:317/:396 — `ideas scan` with nothing to add creates `.coding-flow/` in a non-git dir — take the lock only when writing.
-- [ ] P3 bin/lib/ideas.js:299 — 12-char prefix match against killed lines hides a new longer roadmap item — compare against non-killed entries or full normalized text, or document.
-- [ ] P3 spec.md says `planned → <epic path>`, code writes `planned` — align the spec (or note deferred).
-- [ ] P3 bin/lib/ideas.js:486 — `ideas scan --json` accepted and ignored — refuse or emit JSON.
-- [ ] P3 bin/lib/next.js:335 — Ideas block hidden when the queue only holds `command: null` items — state it in spec/docs.
+- [x] P1 bin/lib/ideas.js:281/:242 — a CRLF ledger (Windows, `core.autocrlf=true`) parses as empty: a re-scan duplicates ideas (criterion 2) and a `[killed: …]` line comes back as proposed (criterion 3) — fix: split on `/\r?\n/` (or strip `\r`), write back with the file's own line ending, CRLF test.
+- [x] P2 bin/lib/ideas.js:461 — `idea plan|park` on a killed idea overwrites the user's kill reason silently — fix: refuse to change a `killed:` line without `--force`, print the current status.
+- [x] P2 bin/lib/ideas.js:454 vs :356 — duplicate ids: only the first line changes, the second still shows in `next` — fix: change every line with the id, or refuse with "id appears N times"; `ideas` flags duplicates.
+- [x] P3 bin/lib/ideas.js:317/:396 — `ideas scan` with nothing to add creates `.coding-flow/` in a non-git dir — take the lock only when writing.
+- [x] P3 bin/lib/ideas.js:299 — 12-char prefix match against killed lines hides a new longer roadmap item — compare against non-killed entries or full normalized text, or document.
+- [x] P3 spec.md says `planned → <epic path>`, code writes `planned` — align the spec (or note deferred).
+- [x] P3 bin/lib/ideas.js:486 — `ideas scan --json` accepted and ignored — refuse or emit JSON.
+- [x] P3 bin/lib/next.js:335 — Ideas block hidden when the queue only holds `command: null` items — state it in spec/docs.

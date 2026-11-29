@@ -416,3 +416,96 @@ test('a hand-written ledger is kept: its lines, its ids, and an idea it already 
   assert.match(readLedger(repo), /^- \[parked\] Push notifications — why: asked twice/m);
   assert.match(readLedger(repo), /— id: agency-module — plan: epics\/epic-45$/m);
 });
+
+// Review round 1 (P1): a CRLF ledger (Windows, core.autocrlf=true) is read
+// like an LF one and written back with its own line ending.
+test('a CRLF ledger: a re-scan adds nothing and a killed idea stays out of next', (t) => {
+  const repo = initRepo(t);
+  fixture(repo);
+  run(repo, ['ideas', 'scan']);
+  const id = idOf(ledgerLines(repo).find((line) => line.includes('Push notifications')));
+  assert.equal(run(repo, ['idea', 'kill', id, 'no mobile app planned']).code, 0);
+  const file = path.join(repo, LEDGER);
+  fs.writeFileSync(file, readLedger(repo).replace(/\n/g, '\r\n'));
+  const crlf = readLedger(repo);
+
+  const rescan = run(repo, ['ideas', 'scan']);
+  assert.equal(rescan.code, 0, rescan.output);
+  assert.match(rescan.output, /No new idea/);
+  assert.equal(readLedger(repo), crlf, 'a scan with nothing to add leaves the CRLF ledger unchanged');
+
+  const next = run(repo, ['next']);
+  assert.ok(!next.output.includes('Push notifications'), next.output);
+
+  const other = idOf(ledgerLines(repo).find((line) => line.includes('Advanced search')));
+  assert.equal(run(repo, ['idea', 'park', other]).code, 0);
+  const after = readLedger(repo);
+  assert.ok(!/[^\r]\n/.test(after), 'every line still ends with CRLF');
+  assert.match(after, /- \[parked\] Advanced search/);
+  assert.equal(after.split('\r\n').filter((line) => /^- \[/.test(line)).length, 4);
+});
+
+// Review round 1 (P2): a kill reason is the user's.
+test('plan or park on a killed idea is refused without --force, and allowed with it', (t) => {
+  const repo = initRepo(t);
+  fixture(repo);
+  run(repo, ['ideas', 'scan']);
+  const id = idOf(ledgerLines(repo).find((line) => line.includes('Push notifications')));
+  assert.equal(run(repo, ['idea', 'kill', id, 'no mobile app planned']).code, 0);
+  const before = readLedger(repo);
+
+  for (const verb of ['plan', 'park']) {
+    const refused = run(repo, ['idea', verb, id]);
+    assert.equal(refused.code, 1, refused.output);
+    assert.match(refused.output, /killed: no mobile app planned/);
+    assert.match(refused.output, /--force/);
+    assert.equal(readLedger(repo), before);
+  }
+
+  const forced = run(repo, ['idea', 'park', id, '--force']);
+  assert.equal(forced.code, 0, forced.output);
+  assert.ok(ledgerLines(repo).some((line) => line.startsWith('- [parked] Push notifications')));
+});
+
+// Review round 1 (P2): an id on two lines is ambiguous.
+test('an id on two ledger lines is refused by idea, flagged by ideas, and not shown by next', (t) => {
+  const repo = initRepo(t);
+  fixture(repo);
+  write(repo, LEDGER, [
+    '# Ideas',
+    '',
+    '- [proposed] Dark mode — why: asked — source: roadmap:docs/roadmap.md:9 — size: epic — id: dark-mode',
+    '- [proposed] Dark theme — why: asked — source: roadmap:docs/roadmap.md:10 — size: epic — id: dark-mode',
+    '',
+  ].join('\n'));
+  const before = readLedger(repo);
+
+  const refused = run(repo, ['idea', 'plan', 'dark-mode']);
+  assert.equal(refused.code, 1, refused.output);
+  assert.match(refused.output, /appears 2 times/);
+  assert.equal(readLedger(repo), before);
+
+  const list = run(repo, ['ideas']);
+  assert.match(list.output, /Dark mode .*duplicate id/);
+  assert.match(list.output, /Dark theme .*duplicate id/);
+  assert.equal(JSON.parse(run(repo, ['ideas', '--json']).output).ideas.filter((idea) => idea.duplicate).length, 2);
+
+  const next = JSON.parse(run(repo, ['next', '--json']).output);
+  assert.ok(!next.ideas.some((idea) => idea.id === 'dark-mode'), JSON.stringify(next.ideas));
+});
+
+// Review round 1 (P3).
+test('ideas scan with nothing to add creates no directory outside git; scan --json is refused', (t) => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-ideas-nogit-')));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  const scan = run(base, ['ideas', 'scan']);
+  assert.equal(scan.code, 0, scan.output);
+  assert.match(scan.output, /No new idea/);
+  assert.ok(!fs.existsSync(path.join(base, '.coding-flow')), '.coding-flow/ was created');
+  assert.ok(!fs.existsSync(path.join(base, 'docs')), 'docs/ was created');
+
+  const json = run(base, ['ideas', 'scan', '--json']);
+  assert.equal(json.code, 1, json.output);
+  assert.match(json.output, /--json/);
+});

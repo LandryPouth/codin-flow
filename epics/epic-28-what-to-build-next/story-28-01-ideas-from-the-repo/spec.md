@@ -11,7 +11,7 @@ plan, park or kill each in one command.
 
 - **Ledger.** `docs/ideas.md`, created on first write, one line per idea:
   `- [<status>] <what> — why: <one line> — source: <kind>:<ref> — size: story|epic — id: <id>`
-  - `status`: `proposed`, `planned → <epic path>`, `parked`, `killed: <reason>`.
+  - `status`: `proposed`, `planned` (a hand-written `planned → <epic path>` is read as `planned`; see plan.md Decisions), `parked`, `killed: <reason>`.
   - `kind`: `deferred` (story path + criterion), `assumption` (epic path),
     `roadmap` (file:line), `later` (epic index path + item), `marker`
     (file:line), `user-stated` (date), `repo-observed` (path, 28-02).
@@ -31,15 +31,18 @@ plan, park or kill each in one command.
     and generated code.
   New candidates are appended `proposed`; existing ids (any status) are
   never re-added.
-- **`next` Ideas block.** Printed only when no tier yields a command (below
+- **`next` Ideas block.** Printed only when no tier yields an item — one
+  without a command (a blocked story, a STRICT story waiting on `/flow-review`)
+  hides it too (below
   the 26-07 We need you block if any): three `proposed` ideas at most,
   ordered roadmap → deferred → assumption → later → marker, then oldest
   first; one line each (`<id> <what> (size) — <kind>`), then
   `ai-flow idea plan <id>` as the suggested command. `--json` adds `ideas`.
 - **Commands.** `ai-flow idea plan <id>` marks `planned` and prints the
   `/flow-plan` prompt to paste (idea text + source); `park <id>`;
-  `kill <id> "<reason>"` (reason required); `ai-flow ideas` lists all with
-  status.
+  `kill <id> "<reason>"` (reason required); a `killed:` line is changed only
+  with `--force`, and an id on several lines is refused ("appears N times");
+  `ai-flow ideas` lists all with status, duplicates flagged.
 - **Never more.** No idea is shown while a story has something to run; no
   idea without a source; no automatic planning.
 
