@@ -87,3 +87,16 @@ npm run lint
 ## Verify gate (orchestrator, 2026-11-26)
 
 - [ ] verify NOT PROVEN on function size only (commands green): `bin/lib/next.js:164` `rankQueue` 89 lines > 80 (evidence .coding-flow/runs/2026-11-26T00-50-25-512Z-verify.json) — extract the ideas step out of `rankQueue`, behaviour unchanged; then one verify. Review round 1 follows.
+
+## Review
+
+### Round 1 — FAIL (fresh reviewer, 2026-11-29)
+
+- [ ] P1 bin/lib/ideas.js:281/:242 — a CRLF ledger (Windows, `core.autocrlf=true`) parses as empty: a re-scan duplicates ideas (criterion 2) and a `[killed: …]` line comes back as proposed (criterion 3) — fix: split on `/\r?\n/` (or strip `\r`), write back with the file's own line ending, CRLF test.
+- [ ] P2 bin/lib/ideas.js:461 — `idea plan|park` on a killed idea overwrites the user's kill reason silently — fix: refuse to change a `killed:` line without `--force`, print the current status.
+- [ ] P2 bin/lib/ideas.js:454 vs :356 — duplicate ids: only the first line changes, the second still shows in `next` — fix: change every line with the id, or refuse with "id appears N times"; `ideas` flags duplicates.
+- [ ] P3 bin/lib/ideas.js:317/:396 — `ideas scan` with nothing to add creates `.coding-flow/` in a non-git dir — take the lock only when writing.
+- [ ] P3 bin/lib/ideas.js:299 — 12-char prefix match against killed lines hides a new longer roadmap item — compare against non-killed entries or full normalized text, or document.
+- [ ] P3 spec.md says `planned → <epic path>`, code writes `planned` — align the spec (or note deferred).
+- [ ] P3 bin/lib/ideas.js:486 — `ideas scan --json` accepted and ignored — refuse or emit JSON.
+- [ ] P3 bin/lib/next.js:335 — Ideas block hidden when the queue only holds `command: null` items — state it in spec/docs.
