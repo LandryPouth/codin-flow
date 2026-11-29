@@ -111,3 +111,14 @@ npm run lint
 - [x] P3 spec.md says `planned → <epic path>`, code writes `planned` — align the spec (or note deferred).
 - [x] P3 bin/lib/ideas.js:486 — `ideas scan --json` accepted and ignored — refuse or emit JSON.
 - [x] P3 bin/lib/next.js:335 — Ideas block hidden when the queue only holds `command: null` items — state it in spec/docs.
+
+### Round 2 — PASS (fresh reviewer, lens: the user's own text and --force); P2s fixed before landing
+
+- [ ] P2 bin/ideas.js:254 — an item whose text contains ` — id: ` is re-added on every scan (`parseLine` takes the first match): breaks criterion 2 — anchor on the last field and/or escape the separator in `formatLine`; test.
+- [ ] P2 bin/ideas.js:466-476/:491 — any hand-written status other than `killed` (`[parked: until Q3 budget]`, `[wip]`) is replaced without `--force` — refuse unless the status is a bare `proposed`/`planned`/`parked`; docs ledger row.
+- [ ] P3 bin/ideas.js:54 `clip` cuts by UTF-16 unit (split emoji → U+FFFD) — slice on code points.
+- [ ] P3 bin/ideas.js:341 a status change rewrites every line with the detected EOL (mixed file) — keep each line's ending, or document.
+- [ ] P3 bin/ideas.js:334 an append drops the user's trailing blank lines — keep them, or document.
+- [ ] P3 bin/ideas.js:496 a refused `idea plan nope` outside git creates `.coding-flow/` — resolve the entry before the lock.
+- [ ] P3 bin/ideas.js:411 "docs/ideas.md already holds everything" when the file does not exist — say "No idea found; docs/ideas.md not created."
+- [ ] P3 bin/lib/usage.js:15 usage suggests `scan --json` and `ideas --dry-run` — `ai-flow ideas [--json]` / `ai-flow ideas scan [--dry-run]`.
