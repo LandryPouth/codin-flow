@@ -108,3 +108,11 @@ No wrong reuse found. But the normal flow never reuses:
 - [x] P1 bin/lib/worktree.js:1159-1164 `reusableStoryProof` — the `storyDigest` and `fixerRootsDigest` checks (added in round 1) block reuse on the prescribed path: flow-run writes `## Status: done`/`## Result` after the green verify, and any target-only `.coding-flow/` state file changes the fixer-roots digest, so land always re-runs the suite. The skipped re-verify (`verifyStoryOnce({ story: null, skipCoverage: true, runFix: false })`, worktree.js:1080) never reads the story text nor runs fixers, and `isStale` (:1012) already accepts a story text edited after its verify — fix: drop both conditions (keep tree token, policy fingerprint, `ok`, commands green); turn test/worktree-land-proof-reuse.test.js:204 into "story text edited after the proof is reused, suite count 1"; align docs/rules-and-limits.md:137 and the CHANGELOG. Reproductions: scratchpad repro1911.sh (`plain`|`done`), repro-fix.sh (`plain`|`plain local`).
 - [x] P3 scripts/tree-proved.js:54 — a red run whose file was trashed (ledger line kept) is dropped, so an older green decides and pre-push skips — keep ledger entries with a missing file; a latest matching entry with no file is not proved.
 - [x] P3 bin/lib/worktree.js:856 — `land --dry-run` wording narrower than the code (also requires the commands ran green) — align after P1.
+
+### Round 3 — PASS (fresh reviewer, lens: shipped behaviour matches the claims end to end)
+
+No P0/P1. 44/44 on the four touched test files.
+
+- [ ] P2 — `test/worktree-land-proof-reuse.test.js:64-68`: `verifyStory` commits the run files, so no end-to-end test exercises the real case where `.coding-flow/runs/` is gitignored and `recordLand` must copy the proof (`worktree.js:1201-1204`) before the worktree is removed. Add one end-to-end variant with `.coding-flow/runs/` ignored and no evidence commit; assert `provedBy.evidence` exists in the target after land and the counter is 1.
+- [ ] P3 — `templates/.claude/skills/flow-run/SKILL.md:60` and `docs/plans/autonomous-run.md:23` say "landing merges it"; land rebases then fast-forwards. Reword: "landing brings the base in (a rebase) and proves the result".
+- [ ] P3 — `scripts/tree-proved.js:482-484` trusts any `ok` verify of the tree+policy; it holds because `config.validation` is in the policy fingerprint. Say so in one comment line.
