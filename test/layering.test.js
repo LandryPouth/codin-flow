@@ -16,7 +16,7 @@ const LIB = path.join(__dirname, '..', 'bin', 'lib');
 const CORE = [
   'archive-members', 'audit', 'claim', 'complexity', 'config', 'context', 'coverage', 'coverage-gate', 'destructive', 'detect', 'diff-base',
   'diff-scope', 'epic-index', 'evidence', 'guard', 'harness', 'harness-config', 'harness-report',
-  'identity', 'mutation', 'policy', 'policy-drift', 'policy-fingerprint', 'red-at-base', 'report', 'risk', 'rules-registry', 'scan', 'scan-imports',
+  'identity', 'mutation', 'policy', 'policy-drift', 'policy-fingerprint', 'read-memo', 'red-at-base', 'report', 'risk', 'rules-registry', 'scan', 'scan-imports',
   'security-policy', 'shell-writes', 'spec-drift', 'story', 'test-tokens', 'util', 'validation-run',
 ];
 
@@ -31,12 +31,14 @@ const PURE = ['shell-writes', 'test-tokens'];
 const LAYER = [
   'archive', 'doctor', 'epic-numbers', 'backbone', 'claude-plugin', 'next', 'placement-store', 'plugin', 'recover',
   'fix-recipes', 'quality-recipes', 'review', 'run', 'security-recipes', 'ship', 'skills', 'speckit', 'status', 'story-links', 'templates', 'todo', 'worktree',
-  'worktree-plan',
+  'worktree-plan', 'herdr',
   // install, platform wiring and CLI plumbing: not needed to guard or prove
   'bootstrap', 'ci', 'codex-probe', 'codex-settings', 'commands', 'hook',
   'opencode', 'opencode-config', 'rules', 'settings', 'trace', 'uninstall', 'unwire', 'usage',
   // story 26-03: reads the project's docs for stale references; doctor and rules call it
   'docs-check', 'docs-markdown',
+  // story 29-08: GitHub branch protection; init, ship and doctor call it
+  'protect',
   'platforms/*', 'storage/*',
 ];
 

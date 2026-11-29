@@ -47,8 +47,8 @@ in epic indexes and agent memory and are recalled by hand.
 
 - The three notify criteria (`[~]`) and the `run.end` todo count: they need the
   user global config (`~/.config/coding-flow/config.json`), which 24-02 creates.
-  Owner: the notify half of this story, run after 24-02 lands (recorded in
-  plan.md, *Split*).
+  Owner: story 26-10 (split out 2026-11-28; it creates that config itself and
+  no longer waits for 24-02).
 - Open browser checks and open risks in `ai-flow todo`: they need 26-01's risk
   register. Owner: 26-07 (a task in its tasks.md).
 
