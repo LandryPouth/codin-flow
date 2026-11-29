@@ -181,6 +181,7 @@ npm run release
 | [`plans/plugin-directory-submission.md`](plans/plugin-directory-submission.md) | Submitting to the official Claude Code plugin directory: the channel, the payload, the prepared security answers, and the pre-submission install check |
 | [`plans/multi-agent-install.md`](plans/multi-agent-install.md) | Per-agent install targeting, plus a verified capability table: what Claude Code, Codex and OpenCode can each actually enforce |
 | [`plans/storage-backends.md`](plans/storage-backends.md) | Storage seam, project config, branch policy (github backend deferred) |
+| [`plans/remote-agents.md`](plans/remote-agents.md) | The maintainer's remote setup (herdr TUI, herdr-mobile, Tailscale SSH, ntfy) and how Coding Flow plugs in: `notify` (26-10), `serve` (35-02), `--tailnet` (35-03) |
 | [`experiments/reliability-benchmark.md`](experiments/reliability-benchmark.md) | The benchmark validating the reliability claim |
 | [`../evals/benchmark/README.md`](../evals/benchmark/README.md) | The benchmark's fixture app and five tasks: what each one traps, how the grader works, and how the harness was validated |
 
