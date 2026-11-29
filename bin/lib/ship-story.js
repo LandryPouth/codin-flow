@@ -2,13 +2,15 @@
 
 // Story 29-09: each story ships itself. With `ship: "story"` a proven story's
 // branch goes out as its own pull request, auto-merged on green:
-//   - its PR is armed only once no story it depends on (the epic's dependency
-//     tree; directory order without one) still has an open PR;
+//   - its PR is armed only once every story it depends on (the epic's
+//     dependency tree; directory order without one) has shipped: done on
+//     `origin/<base>`, or its PR MERGED — anything unread holds it;
 //   - on a base that cannot be protected (a private repository on GitHub Free,
 //     auto-merge disabled), `ship` watches the PR's own checks and merges it
 //     only when every one is green — never a PR with no checks at all;
 //   - `worktree land` recognizes a story whose PR GitHub merged: it
-//     fast-forwards the base to the remote, never merging a second time.
+//     fast-forwards the base to the remote, never merging a second time; a PR
+//     gh cannot read is never landed by a local merge.
 // Every GitHub call goes through `gh`; nothing here pushes or merges locally.
 
 const fs = require("fs");
@@ -80,15 +82,14 @@ function dependencyBlockers(root, found, isOpenPr) {
   return deps.filter((dir) => dir !== found.story.name && isOpenPr(dir));
 }
 
-// Whether `storyPath` is finished on the base GitHub holds (`origin/<base>`,
-// else the local `<base>`): its `## Status:` there is done or verified.
+// Whether `storyPath` is finished on the base GitHub holds, `origin/<base>`
+// only (a local base can hold what never reached GitHub): its `## Status:`
+// there is done or verified. A ref or file that cannot be read is not done.
 function doneOnBase(root, base, storyPath) {
   const posix = storyPath.replace(/\\/g, "/");
-  for (const ref of [`origin/${base}`, base]) {
-    for (const file of ["tasks.md", "story.md"]) {
-      const res = spawnSync("git", ["show", `${ref}:${posix}/${file}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-      if (res.status === 0) return ["done", "verified"].includes(readWrittenStatus(res.stdout || ""));
-    }
+  for (const file of ["tasks.md", "story.md"]) {
+    const res = spawnSync("git", ["show", `origin/${base}:${posix}/${file}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    if (res.status === 0) return ["done", "verified"].includes(readWrittenStatus(res.stdout || ""));
   }
   return false;
 }
@@ -254,14 +255,39 @@ function originIsGitHub(root) {
   return res.status === 0 && /github\.com/i.test(res.stdout || "");
 }
 
-// The branch's PR when GitHub merged it, `{ base, number, head }`, else null.
-// Asked only of a GitHub origin with `gh` there; any failure reads as not merged.
+// What GitHub says of the branch's PR: `{ merged: { base, number, head } }`
+// once merged, `{ merged: null }` when it is not (or there is no PR),
+// `{ merged: null, unread }` when gh could not answer (missing,
+// unauthenticated, offline, 5xx), `{ merged: null, local }` without a GitHub
+// origin, where no PR can exist.
 function mergedPullRequest(root, branch) {
-  if (!branch || !originIsGitHub(root)) return null;
+  if (!branch) return { merged: null };
+  if (!originIsGitHub(root)) return { merged: null, local: "origin is not a GitHub remote" };
   const res = runGh(["pr", "view", branch, "--json", "state,baseRefName,number,headRefOid"], root);
+  if (res.code !== 0 && /no pull requests? found/i.test(res.stderr)) return { merged: null };
   const data = res.code === 0 ? parse(res.stdout) : null;
-  if (!data || data.state !== "MERGED" || !data.baseRefName) return null;
-  return { base: data.baseRefName, number: data.number, head: data.headRefOid || null };
+  if (!data) return { merged: null, unread: res.code === 127 ? "gh is not installed or not on PATH" : firstLine(res.stderr) || "gh pr view failed" };
+  if (data.state !== "MERGED" || !data.baseRefName) return { merged: null };
+  return { merged: { base: data.baseRefName, number: data.number, head: data.headRefOid || null } };
+}
+
+// Whether `land` may merge `branch` locally, per ship mode. Under `manual` and
+// `epic` an unread PR reads as not merged, as before. Under `story` a PR gh
+// cannot read refuses the land (GitHub may have merged it: a local merge would
+// merge it twice); no GitHub origin lands locally and says why.
+function landGate(root, branch, mode) {
+  const read = mergedPullRequest(root, branch);
+  if (mode !== "story" || read.merged) return { merged: read.merged };
+  if (read.unread) {
+    return {
+      merged: null,
+      refuse:
+        `ship is "story" and the pull request of "${branch}" could not be read (${read.unread}) — nothing was merged or removed: ` +
+        'GitHub may already have merged it, and a local merge would merge it a second time. Make gh work here (install, `gh auth login`, network), or set "ship": "manual", then run land again.',
+    };
+  }
+  if (read.local) return { merged: null, note: `ship: story needs a GitHub origin and gh (${read.local}) — landing locally: no pull request exists that could be merged twice.` };
+  return { merged: null };
 }
 
 module.exports = {
@@ -273,4 +299,6 @@ module.exports = {
   judgeChecks,
   watchAndMerge,
   mergedPullRequest,
+  landGate,
+  originIsGitHub,
 };

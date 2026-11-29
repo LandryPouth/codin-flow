@@ -20,7 +20,7 @@ const path = require("path");
 
 const { hasStoryContent } = require("./story");
 const { readJson, writeJson, canonicalPath, relativePath, samePath } = require("./util");
-const { readConfig } = require("./config");
+const { readConfig, shipMode } = require("./config");
 const { baseBranchNames } = require("./diff-base");
 const { getStorage } = require("./storage");
 const { latestVerifyByStoryDir, isStale } = require("./audit");
@@ -34,7 +34,7 @@ const { commandTimeoutDefault } = require("./validation-run");
 const { parseBackbone, labelForDir } = require("./backbone");
 const { clearChainPlacement, gitCommonDir, withFileLock } = require("./placement-store");
 const { herdrOpenWorktree, herdrCloseWorktree } = require("./herdr");
-const { mergedPullRequest } = require("./ship-story");
+const { landGate } = require("./ship-story");
 
 function log(message) {
   process.stdout.write(`${message}\n`);
@@ -822,7 +822,7 @@ function previewLand(root, match, branch, found) {
     return;
   }
 
-  const pr = mergedPullRequest(root, branch);
+  const pr = mergedOrRefuse(root, branch, fail);
   if (pr) {
     log("Dry run — nothing was changed.");
     log(`Merged on GitHub (PR #${pr.number}): land would fast-forward this checkout to origin/${pr.base} (no second merge), remove the worktree at ${match.path} and delete the branch "${branch}".`);
@@ -1130,7 +1130,8 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
 // True when there is nothing to merge: the target already has the branch
 // (cleanup only, as always), or — story 29-09 — GitHub merged the branch's PR:
 // this checkout fast-forwards to the remote base, then the worktree and branch
-// go. Throws, nothing removed, when that cannot be done safely.
+// go. Throws, nothing removed, when that cannot be done safely — or when,
+// under `ship: "story"`, gh cannot say whether GitHub merged it.
 function landedElsewhere(root, match, branch, found) {
   if (git(root, ["merge-base", "--is-ancestor", branch, "HEAD"], { allowFail: true }).code === 0) {
     landCleanup(root, match, branch, found);
@@ -1138,7 +1139,9 @@ function landedElsewhere(root, match, branch, found) {
     return true;
   }
 
-  const pr = mergedPullRequest(root, branch);
+  const pr = mergedOrRefuse(root, branch, (message) => {
+    throw new Error(message);
+  });
   if (!pr) return false;
 
   fastForwardToMergedPr(root, branch, pr);
@@ -1149,6 +1152,16 @@ function landedElsewhere(root, match, branch, found) {
   );
   sayDeployTodos(root, found);
   return true;
+}
+
+// The branch's merged PR, or null; `refuse(message)` when the ship mode says a
+// local land is not safe (story 29-09, `landGate`), and says why it lands
+// locally when there is no GitHub origin.
+function mergedOrRefuse(root, branch, refuse) {
+  const gate = landGate(root, branch, shipMode(readConfig(root)));
+  if (gate.refuse) refuse(gate.refuse);
+  if (gate.note) log(gate.note);
+  return gate.merged;
 }
 
 // Brings this checkout to the remote base that holds the merged PR. Refuses a

@@ -23,8 +23,14 @@
 // `pr merge --match-head-commit <sha>` fails unless <sha> is the PR's current
 // head (`state.mergeHead`, else the real tip); `state.mergeError` fails every
 // merge; `state.killWatch` kills the process polling (an interrupted watch).
+// `state.prStateError` also fails the merged-PR read (`--json
+// state,baseRefName,number,headRefOid`). A merge that succeeds (not `--auto`) records the PR
+// in `state.mergedPrs`; with `state.mergeBare` (a bare repository's path) it
+// also merges the branch into that repository's base, as GitHub would.
 
 const fs = require("fs");
+const os = require("os");
+const path = require("path");
 const { execFileSync } = require("child_process");
 
 const args = process.argv.slice(2);
@@ -84,6 +90,21 @@ function realTip(branch) {
 function asRollup({ name, bucket }) {
   const conclusion = { pass: "SUCCESS", fail: "FAILURE", skipping: "SKIPPED", cancel: "CANCELLED" }[bucket] || "";
   return { __typename: "CheckRun", name, status: bucket === "pending" ? "IN_PROGRESS" : "COMPLETED", conclusion };
+}
+
+// GitHub merging `branch` (head `head`) into main: the PR reads as MERGED from
+// now on, and with `state.mergeBare` main gets a merge commit there.
+function recordMerge(branch, head) {
+  if (state.mergeBare) {
+    const clone = fs.mkdtempSync(path.join(os.tmpdir(), "fake-gh-merge-"));
+    const run = (cwd, argv) => execFileSync("git", ["-c", "user.name=gh", "-c", "user.email=gh@example.com", ...argv], { cwd, stdio: "ignore" });
+    run(clone, ["clone", "-q", state.mergeBare, "."]);
+    run(clone, ["merge", "-q", "--no-ff", "-m", `Merge pull request #7 from ${branch}`, `origin/${branch}`]);
+    run(clone, ["push", "-q", "origin", "main"]);
+    fs.rmSync(clone, { recursive: true, force: true });
+  }
+  state.mergedPrs = { ...(state.mergedPrs || {}), [branch]: { base: "main", number: 7, head } };
+  save();
 }
 
 if (args[0] === "--version") out("gh version 2.99.0 (fake)");
@@ -169,6 +190,7 @@ if (args[0] === "pr") {
     fail("no pull requests found");
   }
   if (args[1] === "view" && fields === "state,baseRefName,number,headRefOid") {
+    if (state.prStateError) fail(state.prStateError);
     const merged = (state.mergedPrs || {})[args[2]];
     if (merged) out({ state: "MERGED", baseRefName: merged.base, number: merged.number, headRefOid: merged.head });
     if ((state.openPrs || []).includes(args[2])) out({ state: "OPEN", baseRefName: "main", number: 7, headRefOid: null });
@@ -196,6 +218,8 @@ if (args[0] === "pr") {
     if (pinned && pinned !== (state.mergeHead || realTip(args[2]))) {
       fail("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)");
     }
+    // `--auto` only arms the merge: GitHub merges later, on green.
+    if (!args.includes("--auto")) recordMerge(args[2], pinned || state.mergeHead || realTip(args[2]));
     out("");
   }
   if (args[1] === "view" && fields === "url,state") {

@@ -554,12 +554,12 @@ s2
 2. [story-01-02-b](story-01-02-b/story.md)
 `;
 
-function closedInItsWorktree(t, config, state = baseState()) {
+function closedInItsWorktree(t, config, state = baseState(), { index = SIBLINGS_INDEX, names = ["story-01-01-a", "story-01-02-b"] } = {}) {
   const sb = sandbox(t, state, {
     config: { validation: { commands: ['node -e "process.exit(0)"'] }, ...config },
-    index: SIBLINGS_INDEX,
+    index,
   });
-  for (const name of ["story-01-01-a", "story-01-02-b"]) {
+  for (const name of names) {
     fs.mkdirSync(path.join(sb.repo, "epics", "epic-01-x", name), { recursive: true });
     fs.writeFileSync(path.join(sb.repo, "epics", "epic-01-x", name, "story.md"), `# ${name}\n`);
   }
@@ -674,4 +674,196 @@ test("this repository ships each story itself, and rules shows it", () => {
   assert.equal(res.status, 0, res.stderr);
   const ship = JSON.parse(res.stdout).rules.find((rule) => rule.key === "ship");
   assert.deepEqual([ship.value, ship.source], ["story", "project"]);
+});
+
+// Round 2 review, P1: under ship: "story", a PR gh cannot read is never landed
+// by a local merge — GitHub may already have merged it. Under manual, an
+// unread PR still reads as not merged, as before.
+function ghLessEnv(sb) {
+  const bin = path.join(sb.dir, "no-gh-bin");
+  fs.mkdirSync(bin);
+  const which = (name) => execFileSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).trim();
+  fs.symlinkSync(which("git"), path.join(bin, "git"));
+  fs.symlinkSync(process.execPath, path.join(bin, "node"));
+  return { ...sb.env, PATH: bin };
+}
+
+test("worktree land under ship: story refuses when gh cannot read the PR: no merge commit, base unchanged, worktree kept", { skip }, (t) => {
+  for (const variant of ["gh fails", "gh absent"]) {
+    const state = baseState(variant === "gh fails" ? { prStateError: "gh: Server Error (HTTP 502)" } : {});
+    const { sb, wt } = closedInItsWorktree(t, { ship: "story" }, state);
+    if (variant === "gh absent") sb.env = ghLessEnv(sb);
+    const before = mainSha(sb.repo);
+
+    const res = cli(sb, ["worktree", "land", path.basename(wt)]);
+
+    assert.notEqual(res.code, 0, `${variant}: ${res.out}`);
+    assert.match(res.out, /ship is "story" and the pull request of "story-01-02-b" could not be read \(.+\) — nothing was merged or removed/, variant);
+    assert.match(res.out, variant === "gh fails" ? /HTTP 502/ : /gh is not installed or not on PATH/, variant);
+    assert.equal(mainSha(sb.repo), before, `${variant}: no merge commit, base unchanged`);
+    assert.ok(fs.existsSync(wt), `${variant}: the worktree is kept`);
+    assert.notEqual(git(sb.repo, ["branch", "--list", "story-01-02-b"]).trim(), "", `${variant}: the branch is kept`);
+  }
+});
+
+test("worktree land under ship: manual still lands locally when gh cannot read the PR, as before", { skip }, (t) => {
+  const { sb, wt } = closedInItsWorktree(t, { ship: "manual" }, baseState({ prStateError: "gh: Server Error (HTTP 502)" }));
+  const before = mainSha(sb.repo);
+
+  const res = cli(sb, ["worktree", "land", path.basename(wt)]);
+
+  assert.equal(res.code, 0, res.out);
+  assert.notEqual(mainSha(sb.repo), before, "merged locally");
+  assert.ok(!fs.existsSync(wt));
+});
+
+// Round 2 review, P2: with no GitHub origin no PR can exist, so ship: story
+// lands locally and says why; doctor warns ship_story_no_pr.
+test("closing a story under ship: story with no GitHub origin lands locally and says why", { skip }, (t) => {
+  for (const remote of ["non-GitHub", "none"]) {
+    const { sb, wt, epic, story } = closedInItsWorktree(t, { ship: "story" });
+    if (remote === "none") git(sb.repo, ["remote", "remove", "origin"]);
+    else git(sb.repo, ["remote", "set-url", "origin", sb.bare]);
+    const before = mainSha(sb.repo);
+
+    const res = cli(sb, ["worktree", "autoland", "--epic", epic, "--story", story], wt);
+
+    assert.equal(res.code, 0, `${remote}: ${res.out}`);
+    assert.match(res.out, /ship: story needs a GitHub origin and gh \(origin is not a GitHub remote\) — landed locally: no pull request exists that could be merged twice/);
+    assert.match(res.out, /Landed: chain s2/);
+    assert.notEqual(mainSha(sb.repo), before, `${remote}: landed locally`);
+    assert.ok(!fs.existsSync(wt), `${remote}: the worktree is removed`);
+    for (const sub of ["create", "edit", "merge"]) assert.equal(sb.prCalls(sub).length, 0, `${remote}: no gh pr ${sub}`);
+  }
+});
+
+test("doctor warns ship_story_no_pr under ship: story with no GitHub origin, and not with one", { skip }, (t) => {
+  const local = sandbox(t, baseState());
+  git(local.repo, ["remote", "set-url", "origin", local.bare]);
+  const warned = doctorJson(local, { ship: "story" }).warnings.find((entry) => entry.code === "ship_story_no_pr");
+  assert.ok(warned, "warned");
+  assert.match(warned.message, /^ship is "story" but origin is not a GitHub remote, so no pull request is managed/);
+  assert.match(warned.message, /set "ship": "manual"/);
+
+  const github = doctorJson(sandbox(t, baseState()), { ship: "story" });
+  assert.ok(!github.warnings.some((entry) => entry.code === "ship_story_no_pr"), JSON.stringify(github.warnings));
+
+  const manual = sandbox(t, baseState());
+  git(manual.repo, ["remote", "set-url", "origin", manual.bare]);
+  assert.ok(!doctorJson(manual, { ship: "manual" }).warnings.some((entry) => entry.code === "ship_story_no_pr"));
+});
+
+// Round 2 review, P2: once GitHub merged the PR, `ship` reports it and stops,
+// and `next` recommends `worktree land`.
+test("ship: story on a branch whose PR GitHub merged reports it and stops: no push, no arm, no watch", { skip }, (t) => {
+  const sb = sandbox(t, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }] }), { config: { ship: "story" } });
+  storyBranch(sb, "story-01-01-a");
+  const state = JSON.parse(fs.readFileSync(path.join(sb.dir, "gh-state.json"), "utf8"));
+  state.mergedPrs = { "story-01-01-a": { base: "main", number: 4, head: git(sb.repo, ["rev-parse", "HEAD"]).trim() } };
+  fs.writeFileSync(path.join(sb.dir, "gh-state.json"), JSON.stringify(state));
+
+  const res = cli(sb, ["ship"]);
+
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /PR #4 of "story-01-01-a" was already merged into "main" on GitHub — nothing pushed, armed or watched/);
+  assert.match(res.out, /Next: `ai-flow worktree land story-01-01-a`/);
+  assert.equal(execFileSync("git", ["--git-dir", sb.bare, "branch", "--list", "story-01-01-a"], { encoding: "utf8" }).trim(), "", "nothing pushed");
+  for (const sub of ["create", "edit", "merge"]) assert.equal(sb.prCalls(sub).length, 0, `no gh pr ${sub}`);
+  assert.equal(polls(sb).length, 0, "no watch");
+});
+
+test("next under ship: story recommends worktree land once GitHub merged the story's PR", { skip }, (t) => {
+  const { sb, wt } = closedInItsWorktree(t, { ship: "story" });
+  const before = JSON.parse(cli(sb, ["next", "--json"]).stdout);
+  assert.match(JSON.stringify(before), /ai-flow ship/, "not merged yet: ship is next");
+
+  const state = JSON.parse(fs.readFileSync(path.join(sb.dir, "gh-state.json"), "utf8"));
+  state.mergedPrs = { "story-01-02-b": { base: "main", number: 5, head: git(wt, ["rev-parse", "HEAD"]).trim() } };
+  fs.writeFileSync(path.join(sb.dir, "gh-state.json"), JSON.stringify(state));
+
+  const after = cli(sb, ["next", "--json"]);
+  assert.equal(after.code, 0, after.out);
+  const text = JSON.stringify(JSON.parse(after.stdout));
+  assert.match(text, /was merged on GitHub \(PR #5\)/);
+  assert.match(text, new RegExp(`ai-flow worktree land ${path.basename(wt)}`));
+  assert.doesNotMatch(text, /ai-flow ship/);
+});
+
+// Round 2 review, P3: a watch that merged the PR lands right away, through
+// the same fast-forward as `land` after a merged PR.
+test("closing a story under ship: story whose watch merges the PR lands right away by fast-forward", { skip }, (t) => {
+  const { sb, wt, epic, story } = closedInItsWorktree(t, { ship: "story" }, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }] }));
+  const state = JSON.parse(fs.readFileSync(path.join(sb.dir, "gh-state.json"), "utf8"));
+  fs.writeFileSync(path.join(sb.dir, "gh-state.json"), JSON.stringify({ ...state, mergeBare: sb.bare }));
+  // `land` fetches: origin resolves to the bare repository through a path that
+  // still reads as GitHub, for `ship` (`remote get-url`) as for `land`.
+  const githubPath = path.join(sb.dir, "github.com", "acme", "app.git");
+  fs.mkdirSync(path.dirname(githubPath), { recursive: true });
+  fs.symlinkSync(sb.bare, githubPath);
+  git(sb.repo, ["config", `url.${githubPath}.insteadOf`, "https://github.com/acme/app.git"]);
+
+  const res = cli(sb, ["worktree", "autoland", "--epic", epic, "--story", story], wt);
+
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /Watch and merge: all 1 check\(s\) green — merged into "main"/);
+  assert.match(res.out, /Landed: chain s2/);
+  const remoteMain = execFileSync("git", ["--git-dir", sb.bare, "rev-parse", "main"], { encoding: "utf8" }).trim();
+  assert.equal(mainSha(sb.repo), remoteMain, "main is exactly GitHub's main: fast-forwarded, no second merge");
+  assert.ok(!fs.existsSync(wt), "the worktree is removed");
+  assert.equal(git(sb.repo, ["branch", "--list", "story-01-02-b"]).trim(), "", "the branch is deleted");
+});
+
+// Round 2 review, P3: a PR held by a dependency is not merged by anyone; the
+// autoland message says to ship again once the dependency is merged.
+// s1 forks into s2 and s3: s2 gets its own chain (its own worktree) and
+// depends on s1.
+const FORK_INDEX = `# Epic X
+
+## Backbone
+
+\`\`\`text
+s1
+├── s2
+└── s3
+\`\`\`
+
+## Stories
+
+1. [story-01-01-a](story-01-01-a/story.md)
+2. [story-01-02-b](story-01-02-b/story.md)
+3. [story-01-03-c](story-01-03-c/story.md)
+`;
+
+test("closing a story under ship: story held by a dependency says to run ai-flow ship again once it is merged", { skip }, (t) => {
+  const { sb, wt, epic, story } = closedInItsWorktree(t, { ship: "story" }, baseState({ openPrs: ["story-01-01-a"] }), {
+    index: FORK_INDEX,
+    names: ["story-01-01-a", "story-01-02-b", "story-01-03-c"],
+  });
+
+  const res = cli(sb, ["worktree", "autoland", "--epic", epic, "--story", story], wt);
+
+  assert.equal(res.code, 0, res.out);
+  assert.equal(armed(sb).length, 0, "not armed");
+  assert.match(res.out, /The PR is held — nothing will merge it yet: once the story it depends on is merged, run `ai-flow ship` again from .*story-01-02-b to arm it/);
+  assert.doesNotMatch(res.out, /Once GitHub merged it/);
+});
+
+// Round 2 review, P3: a dependency counts as done only on origin/<base>; a
+// local base that GitHub never saw, or no origin/<base> at all, holds it.
+test("ship: story holds a dependency done on the local base only, or with no origin base to read", { skip }, (t) => {
+  for (const variant of ["local only", "no origin base"]) {
+    const sb = sandbox(t, baseState(), { config: { ship: "story" }, index: TREE_INDEX });
+    fs.mkdirSync(path.join(sb.repo, "epics", "epic-01-x", "story-01-01-a"), { recursive: true });
+    fs.writeFileSync(path.join(sb.repo, "epics", "epic-01-x", "story-01-01-a", "story.md"), "# a\n\n## Status: done\n");
+    git(sb.repo, ["add", "-A"]);
+    git(sb.repo, ["commit", "-q", "-m", "a done, never pushed"]);
+    if (variant === "no origin base") git(sb.repo, ["update-ref", "-d", "refs/remotes/origin/main"]);
+    storyBranch(sb, "story-01-02-b");
+
+    const res = cli(sb, ["ship"]);
+
+    assert.equal(res.code, 0, `${variant}: ${res.out}`);
+    assert.equal(armed(sb).length, 0, `${variant}: not armed`);
+    assert.match(res.out, /waiting for story-01-01-a \(a story this one depends on\) to merge first: story-01-01-a — it has no PR yet/, variant);
+  }
 });

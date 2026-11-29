@@ -27,7 +27,7 @@ const { describeScope, resolveDiffBase } = require("./diff-base");
 const { latestVerifyByStoryDir } = require("./audit");
 const { ensureBaseGated } = require("./protect");
 const { openDeployTodos, printDeployTodos } = require("./todo");
-const { openSiblingsAhead, storyReadiness, dependencyHold, watchAndMerge } = require("./ship-story");
+const { openSiblingsAhead, storyReadiness, dependencyHold, watchAndMerge, mergedPullRequest } = require("./ship-story");
 
 // Idempotent markers: the evidence section is replaced between them, never the
 // human text around it. Ship can thus refresh the proof without overwriting the
@@ -810,12 +810,63 @@ function logDryRunMerge(root, autoMergeEnabled, config, targetBase) {
   }
   log(
     autoMergeEnabled === "story"
-      ? "  merge  : auto-merge on (ship: story) — armed once this story is proven, no story it depends on has an open PR, and the PR is conflict-free; a base that cannot be protected is watched and merged only when every check is green"
+      ? "  merge  : auto-merge on (ship: story) — armed once this story is proven, every story it depends on has shipped (done on origin/<base>, or its PR merged — anything unread holds it), and the PR is conflict-free; a base that cannot be protected is watched and merged only when every check is green"
       : "  merge  : auto-merge on — merged once the epic is fully done and the PR is conflict-free",
   );
   if (config.protectBranches !== false && ensureBaseGated(root, targetBase, { dryRun: true }).wouldProtect) {
     log(`  protect : the real run may first write a branch protection on "${targetBase}" (when it has no required checks) — \`ai-flow protect --dry-run\` shows it`);
   }
+}
+
+// What `ship --dry-run` would do, said without pushing or writing anything.
+function logDryRun(root, { branch, targetBase, draft, commit, commitResult, dirty, github, canPr, includeEvidence, evidence, deployTodos, autoMergeEnabled, config }) {
+  log("Dry run — nothing is pushed.");
+  log(`  branch : ${branch}`);
+  log(`  base   : ${targetBase}`);
+  if (commitResult.dirty && commit && commitResult.include.length === 0) {
+    log(`  commit : nothing in this story's scope to commit`);
+    log(`  exclude: ${commitResult.exclude.join(", ")}  (--all to include)`);
+  } else if (commitResult.dirty && commit) {
+    if (commitResult.warning) log(`  warning: ${commitResult.warning}`);
+    log(`  commit : would commit as "${commitResult.message}"`);
+    log(`  include: ${commitResult.include.length ? commitResult.include.join(", ") : "(nothing)"}`);
+    if (commitResult.exclude.length > 0) {
+      log(`  exclude: ${commitResult.exclude.join(", ")}  (not in this story's scope; --all to include)`);
+    }
+  } else if (dirty) {
+    log("  note   : dirty working tree (uncommitted changes will not be pushed; --no-commit).");
+  }
+  log(`  push   : git push -u origin ${branch}`);
+  if (canPr) {
+    log(`  PR     : ${draft ? "draft " : ""}${targetBase} <- ${branch} (created if absent, otherwise updated)`);
+    logDryRunMerge(root, autoMergeEnabled, config, targetBase);
+  } else if (github) {
+    log("  PR     : gh absent — the compare URL will be printed.");
+  } else {
+    log("  PR     : non-GitHub remote — PR not managed, push only.");
+  }
+  if (includeEvidence && canPr) {
+    if (evidence) {
+      log(`  evidence: latest verify (${evidence.ok ? "passed" : "FAILED"}) will be attached to the PR body.`);
+    } else {
+      log("  evidence: none (run `ai-flow verify --story <dir>` before you ship to attach the proof).");
+    }
+  }
+  printDeployTodos(deployTodos, (line) => log(`  ${line}`));
+}
+
+// Story 29-09: under `ship: "story"`, a branch whose PR GitHub already merged
+// is not shipped again — nothing pushed, armed or watched; `land` is next. A PR
+// gh cannot read is left to the steps below, which report it.
+function stopsOnMergedPr(root, config, branch, remoteUrl) {
+  if (shipMode(config) !== "story" || !isGitHubRemote(remoteUrl) || !ghAvailable()) return false;
+  const { merged } = mergedPullRequest(root, branch);
+  if (!merged) return false;
+  log(
+    `PR #${merged.number} of "${branch}" was already merged into "${merged.base}" on GitHub — nothing pushed, armed or watched. ` +
+      `Next: \`ai-flow worktree land ${branch}\` from a checkout of "${merged.base}" (fast-forward, no second merge).`,
+  );
+  return true;
 }
 
 function ship({
@@ -847,6 +898,7 @@ function ship({
     fail("no 'origin' remote. Add it with: git remote add origin <url>.");
   }
   const remoteUrl = originUrl.stdout.trim();
+  if (stopsOnMergedPr(root, config, branch, remoteUrl)) return;
 
   const commitResult = commit ? autoCommitDirtyTree(root, config, branch, { dryRun, all }) : { committed: false, dirty: false };
 
@@ -868,39 +920,7 @@ function ship({
   const evidence = includeEvidence ? latestVerifyEvidence(root) : null;
 
   if (dryRun) {
-    log("Dry run — nothing is pushed.");
-    log(`  branch : ${branch}`);
-    log(`  base   : ${targetBase}`);
-    if (commitResult.dirty && commit && commitResult.include.length === 0) {
-      log(`  commit : nothing in this story's scope to commit`);
-      log(`  exclude: ${commitResult.exclude.join(", ")}  (--all to include)`);
-    } else if (commitResult.dirty && commit) {
-      if (commitResult.warning) log(`  warning: ${commitResult.warning}`);
-      log(`  commit : would commit as "${commitResult.message}"`);
-      log(`  include: ${commitResult.include.length ? commitResult.include.join(", ") : "(nothing)"}`);
-      if (commitResult.exclude.length > 0) {
-        log(`  exclude: ${commitResult.exclude.join(", ")}  (not in this story's scope; --all to include)`);
-      }
-    } else if (dirty) {
-      log("  note   : dirty working tree (uncommitted changes will not be pushed; --no-commit).");
-    }
-    log(`  push   : git push -u origin ${branch}`);
-    if (canPr) {
-      log(`  PR     : ${draft ? "draft " : ""}${targetBase} <- ${branch} (created if absent, otherwise updated)`);
-      logDryRunMerge(root, autoMergeEnabled, config, targetBase);
-    } else if (github) {
-      log("  PR     : gh absent — the compare URL will be printed.");
-    } else {
-      log("  PR     : non-GitHub remote — PR not managed, push only.");
-    }
-    if (includeEvidence && canPr) {
-      if (evidence) {
-        log(`  evidence: latest verify (${evidence.ok ? "passed" : "FAILED"}) will be attached to the PR body.`);
-      } else {
-        log("  evidence: none (run `ai-flow verify --story <dir>` before you ship to attach the proof).");
-      }
-    }
-    printDeployTodos(deployTodos, (line) => log(`  ${line}`));
+    logDryRun(root, { branch, targetBase, draft, commit, commitResult, dirty, github, canPr, includeEvidence, evidence, deployTodos, autoMergeEnabled, config });
     return;
   }
 

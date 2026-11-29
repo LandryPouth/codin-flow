@@ -1047,6 +1047,8 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
   if (flags.has("--json")) {
     log(JSON.stringify(result, null, 2));
   } else if (result.landed) {
+    if (result.output) log(result.output);
+    if (result.note) log(result.note);
     log(`Landed: chain ${result.chainId} ("${result.worktreeName}") merged and its worktree removed.`);
     let stories = [story];
     try {
@@ -1057,9 +1059,11 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
     sayDeployTodos(cwd, { stories });
   } else if (result.shipped) {
     log(result.output);
+    log(`Shipped (ship: story): chain ${result.chainId} goes out through its own pull request — nothing was merged locally.`);
     log(
-      `Shipped (ship: story): chain ${result.chainId} goes out through its own pull request — nothing was merged locally. ` +
-        `Once GitHub merged it, run \`ai-flow worktree land ${result.worktreeName}\` from the primary checkout (or autoland again).`,
+      result.held
+        ? `The PR is held — nothing will merge it yet: once the story it depends on is merged, run \`ai-flow ship\` again from ${result.held} to arm it.`
+        : `Once GitHub merged it, run \`ai-flow worktree land ${result.worktreeName}\` from the primary checkout (or autoland again).`,
     );
     if (result.rerun) log(`The PR is still open: ${result.rerun}.`);
   } else if (result.reason === "chain-not-finished") {

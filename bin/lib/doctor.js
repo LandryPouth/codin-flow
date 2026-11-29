@@ -245,6 +245,23 @@ function checkAutoMergeGate(warnings) {
   for (const problem of ungatedBases(cwd)) warnings.push(autoMergeGateWarning(problem, on));
 }
 
+// Story 29-09: `ship: "story"` ships through a GitHub PR read with gh. With no
+// GitHub origin, `autoland` lands locally; with no gh, `land` refuses (it
+// cannot tell whether GitHub merged the PR). Either way, no PR is managed.
+function checkShipStoryRemote(warnings) {
+  if (shipMode(readConfig(cwd)) !== "story") return;
+  const { originIsGitHub } = require("./ship-story");
+  const missing = !originIsGitHub(cwd) ? "origin is not a GitHub remote" : !isCommandAvailable("gh") ? "gh is not installed" : null;
+  if (!missing) return;
+  warnings.push({
+    code: "ship_story_no_pr",
+    file: ".coding-flow/config.json",
+    message:
+      `ship is "story" but ${missing}, so no pull request is managed — without a GitHub origin autoland lands locally; ` +
+      'without gh, land refuses until gh can read the PR. Add a GitHub origin and gh, or set "ship": "manual"',
+  });
+}
+
 // `autoMergeEpic: true` still reads as `ship: "epic"`; doctor names the key
 // that replaces it.
 function checkShipAlias(notes) {
@@ -261,6 +278,7 @@ function checkEvidenceAndRecovery(warnings, notes) {
   checkEvidenceBlocked(warnings);
   checkRecoveryExposure(warnings, notes);
   checkAutoMergeGate(warnings);
+  checkShipStoryRemote(warnings);
   checkShipAlias(notes);
 }
 

@@ -333,12 +333,16 @@ story in the current branch's epic has an actual captured green verify (a writte
 skill), and never on a draft PR or one that conflicts with the base. With
 `"story"`, each story ships itself: closing it (`ai-flow worktree autoland`) runs
 `ship` for its branch and arms auto-merge on that PR once the story is proven and
-no story it depends on (the epic's dependency tree) still has an open PR — never a
-local merge. On a base that cannot be protected (a private repository on GitHub
-Free, "Allow auto-merge" off), it watches the PR's own checks and merges only when
-every one is green, never a PR with no checks. Once GitHub merged it, `ai-flow
-worktree land` fast-forwards the base to the remote and removes the worktree and
-branch, with no second merge. `ai-flow rules ship` shows the mode in force:
+every story it depends on (the epic's dependency tree; directory order without
+one) has shipped — `done` on `origin/<base>`, or its PR merged; anything unread
+holds it — never a local merge. On a base that cannot be protected (a private
+repository on GitHub Free, "Allow auto-merge" off), it watches the PR's own checks
+and merges only when every one is green, never a PR with no checks, then lands.
+Once GitHub merged it, `ai-flow worktree land` fast-forwards the base to the remote
+and removes the worktree and branch, with no second merge (`ai-flow next` says
+so); a PR `gh` cannot read is never landed by a local merge. With no GitHub origin
+no PR can exist, so the story lands locally and says why (`doctor` warns
+`ship_story_no_pr`). `ai-flow rules ship` shows the mode in force:
 
 ```bash
 ai-flow ship --auto-merge                          # force-enable for this run
