@@ -38,6 +38,7 @@ const { defaultBranch, currentBranch } = require("./policy");
 const { resolveDiffBase } = require("./diff-base");
 const { collectNeedsYou } = require("./todo");
 const { shownIdeas, printIdeasBlock } = require("./ideas");
+const { withReadMemo } = require("./read-memo");
 
 const TIER_LABELS = {
   1: "blocked",
@@ -272,8 +273,9 @@ function rankQueue() {
   return { items, epics: model.epics };
 }
 
+// Read-only: shares one memo with the status model it builds (story 34-02).
 function buildQueue() {
-  return rankQueue().items;
+  return withReadMemo(rankQueue).items;
 }
 
 function printItem(item, index) {
@@ -329,8 +331,8 @@ function printNeedsYouLines(entries) {
 }
 
 function next({ all = false, json = false } = {}) {
-  const { items, epics } = rankQueue();
-  const needsYou = collectNeedsYou(cwd);
+  // One memo for both reads: the to-do scan lists the same epics again (story 34-02).
+  const { items, epics, needsYou } = withReadMemo(() => ({ ...rankQueue(), needsYou: collectNeedsYou(cwd) }));
   // story-28-01: ideas only when no tier has a command — they never outrank work.
   const ideas = items.length === 0 ? shownIdeas(cwd, { epics }) : [];
 

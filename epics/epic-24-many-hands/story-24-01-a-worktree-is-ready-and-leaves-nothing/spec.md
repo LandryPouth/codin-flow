@@ -19,10 +19,9 @@ closes the remaining worktree rows of both DOGFOODING logs.
   warns when a listed file is missing in the primary.
 - **Setup commands**: `worktree.setup` (20-02) runs on every `add`, driven or
   interactive; `--no-setup` skips it for one call.
-- **Servers**: `ai-flow serve -- <cmd>` (or the project's dev script through
-  it) records the pid in `.coding-flow/worktree-processes.json` inside the
-  worktree; `worktree remove` and `land` stop those processes (SIGTERM, then
-  SIGKILL after 10 s) and report them.
+- **Servers**: moved to story 35-02 (2026-11-28), which ships `ai-flow serve`,
+  `.coding-flow/worktree-processes.json`, the port per worktree and the stop
+  on `worktree remove` / `land`. This story builds on it.
 - **Land when clean**: `land --wait` waits (max `land.waitMinutes`, default
   30) for the primary checkout to be clean instead of refusing; driven runs
   use it.
@@ -49,8 +48,6 @@ closes the remaining worktree rows of both DOGFOODING logs.
 
 - [ ] Given a pnpm + Turbopack fixture, when `worktree add` runs without a
       deps flag, then dependencies are installed, not linked.
-- [ ] Given a server started with `ai-flow serve` in a worktree, when the
-      worktree is removed, then the process is stopped and reported.
 - [ ] Given a dirty primary, when `land --wait` runs and the primary becomes
       clean within the wait, then the land completes.
 - [ ] Given an epic worktree with all stories proven, when `land --epic`
@@ -68,7 +65,7 @@ closes the remaining worktree rows of both DOGFOODING logs.
 ## Edge Cases
 
 - A process that ignores SIGTERM: SIGKILL after 10 s, reported.
-- `ai-flow serve` not used: nothing is tracked; remove says so once.
+- `ai-flow serve` not used: nothing is tracked (35-02's behaviour).
 
 ## Out of Scope
 
