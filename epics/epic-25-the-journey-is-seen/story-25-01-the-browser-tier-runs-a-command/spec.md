@@ -11,7 +11,7 @@ ran", not "the boxes were ticked".
 
 - `validation.tiers.browser`: `{ command, serve, healthUrl, checklist }`.
   `serve` is the project's dev or start script, run through `ai-flow serve`
-  (24-01) on a port from `serve.ports`; `healthUrl` is polled until 2xx (max
+  (35-02; this story adds a detached mode) on a port from `serve.ports`; `healthUrl` is polled until 2xx (max
   `validation.tiers.browser.startTimeoutSec`, default 120); `command` gets `BASE_URL`.
 - The served processes are stopped after the tier, pass or fail; a server
   that will not start is a tool error (not a red), naming the last log
@@ -49,4 +49,4 @@ ran", not "the boxes were ticked".
 
 - The command is declared in `config.json`, never in a story (unattended
   rule).
-- Served processes are the tier's own, stopped by recorded pid (24-01 rule).
+- Served processes are the tier's own, stopped by recorded pid (35-02 rule).

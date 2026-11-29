@@ -25,6 +25,7 @@ const { coverageTier } = require("./coverage");
 const { describeMutation } = require("./mutation");
 const { describeScope, resolveDiffBase } = require("./diff-base");
 const { latestVerifyByStoryDir } = require("./audit");
+const { ensureBaseGated } = require("./protect");
 const { openDeployTodos, printDeployTodos } = require("./todo");
 
 // Idempotent markers: the evidence section is replaced between them, never the
@@ -718,7 +719,8 @@ function prIsOpen(root, branchName) {
 }
 
 // Merges the PR on its own once its epic is fully done — via GitHub's native
-// auto-merge (`--auto`), so required checks still gate the actual merge. Never
+// auto-merge (`--auto`), armed only on a base with required checks, so they
+// really gate the actual merge. Never
 // attempted on a conflicting PR: conflicts are a human's call, not something
 // ship resolves for you. Nor ahead of an earlier sibling story still open —
 // see `openSiblingsAhead`.
@@ -756,6 +758,19 @@ function maybeAutoMerge(root, config, branch, targetBase, { autoMerge, mergeMeth
     }
   }
 
+  // Story 29-08: `--auto` waits only on REQUIRED checks. On a base with none,
+  // GitHub merges at once, CI or not — so the base is protected first when it
+  // can be, and auto-merge stays off when it cannot.
+  const gate = ensureBaseGated(root, targetBase, { protectBranches: config.protectBranches !== false });
+  if (gate.protected) {
+    log(`Branch protection: ${gate.protected}`);
+  }
+  if (!gate.gated) {
+    const why = gate.why || `"${targetBase}" has no required status checks, so GitHub would merge at once (${gate.reason})`;
+    log(`Auto-merge: not armed — ${why}.${gate.next ? ` Next: ${gate.next}.` : ""}${gate.manual ? "" : " Merge the PR once its checks pass."}`);
+    return;
+  }
+
   const merge = gh(["pr", "merge", branch, `--${mergeMethod}`, "--auto", "--delete-branch"], root);
   if (merge.code === 0) {
     log(
@@ -764,6 +779,20 @@ function maybeAutoMerge(root, config, branch, targetBase, { autoMerge, mergeMeth
     );
   } else {
     log(`Auto-merge: could not enable — ${merge.stderr.trim() || "unknown gh error"}. Merge the PR manually.`);
+  }
+}
+
+// Dry run: what the merge would do, and the protection the real run may write
+// first (story 29-08: auto-merge is armed only on a base with required checks).
+// Said only when the real run would write one: GitHub is read, nothing sent.
+function logDryRunMerge(root, autoMergeEnabled, config, targetBase) {
+  if (!autoMergeEnabled) {
+    log("  merge  : auto-merge off");
+    return;
+  }
+  log("  merge  : auto-merge on — merged once the epic is fully done and the PR is conflict-free");
+  if (config.protectBranches !== false && ensureBaseGated(root, targetBase, { dryRun: true }).wouldProtect) {
+    log(`  protect : the real run may first write a branch protection on "${targetBase}" (when it has no required checks) — \`ai-flow protect --dry-run\` shows it`);
   }
 }
 
@@ -836,13 +865,7 @@ function ship({
     log(`  push   : git push -u origin ${branch}`);
     if (canPr) {
       log(`  PR     : ${draft ? "draft " : ""}${targetBase} <- ${branch} (created if absent, otherwise updated)`);
-      log(
-        `  merge  : ${
-          autoMergeEnabled
-            ? "auto-merge on — merged once the epic is fully done and the PR is conflict-free"
-            : "auto-merge off"
-        }`,
-      );
+      logDryRunMerge(root, autoMergeEnabled, config, targetBase);
     } else if (github) {
       log("  PR     : gh absent — the compare URL will be printed.");
     } else {

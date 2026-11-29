@@ -8,7 +8,7 @@
   `bin/lib/worktree.js`
   (`conflictingFiles`, scratch worktree), `bin/lib/backbone.js`,
   `bin/lib/drivers/claude.js` (crossing review), `bin/lib/machine-config.js`
-  (new, global config shared with 19-03), `skills/flow-plan/SKILL.md` and
+  (created by 26-10 for `notify.*`; this story adds `run.maxAgents`, shared with 19-03), `skills/flow-plan/SKILL.md` and
   its template copy (*Shared identifiers* line), tests
   `test/merge-queue.test.js` (new), `test/agent-slots.test.js` (new),
   `test/run.test.js`.
