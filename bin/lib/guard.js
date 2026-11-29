@@ -1286,20 +1286,27 @@ const realOrSame = (dir) => {
 // Where the shell finds `word` from `cwd`: its directory resolved by the kernel
 // (`link/..` is the link target's parent, not `.`) up to the first glob component;
 // the rest as written. A directory that does not exist is resolved by its words.
-function onDisk(cwd, word, memo = null) {
-  const parts = word.split("/");
+// An absolute word is the platform's: `C:\Users\x/sub/c.txt` on Windows, where `\`
+// separates as `/` does (a Windows CI run read it as relative to the cwd, and allowed it).
+// `host` (`{ path, real }`) is for the tests: `path.win32` with a fake `real`.
+function onDisk(cwd, word, memo = null, { path: p = path, real = realOrSame } = {}) {
+  const parts = word.split(p.sep === "\\" ? /[\\/]/ : "/");
   const name = parts.pop();
   const globAt = parts.findIndex((part) => GLOB_WORD.test(part));
   const dirParts = globAt === -1 ? parts : parts.slice(0, globAt);
   const rest = globAt === -1 ? [name] : [...parts.slice(globAt), name];
-  const joined = word.startsWith("/") ? dirParts.join("/") || "/" : [cwd, ...dirParts].join("/");
+  const absolute = p.isAbsolute(word);
+  let joined = absolute ? dirParts.join("/") : [cwd, ...dirParts].join("/");
+  if (absolute && !p.isAbsolute(joined)) {
+    joined += "/"; // the root alone: `/`, or `C:/` (`C:` is the drive's cwd)
+  }
   if (!memo) {
-    return path.join(realOrSame(joined), ...rest);
+    return p.join(real(joined), ...rest);
   }
   if (!memo.has(`dir:${joined}`)) {
-    memo.set(`dir:${joined}`, realOrSame(joined));
+    memo.set(`dir:${joined}`, real(joined));
   }
-  return path.join(memo.get(`dir:${joined}`), ...rest);
+  return p.join(memo.get(`dir:${joined}`), ...rest);
 }
 
 function gitDirOf(cwd) {
@@ -1955,4 +1962,4 @@ function evaluate(hook, root) {
   }
 }
 
-module.exports = { guardCommand, decide, evaluate, recordUnchecked, uncheckedLine, isShellLimit, shellWriteTargets, shellWrites, loadPolicy, destructivePolicy, effectiveDestructivePolicy, shellBlockedPaths };
+module.exports = { guardCommand, decide, evaluate, recordUnchecked, uncheckedLine, isShellLimit, shellWriteTargets, shellWrites, loadPolicy, destructivePolicy, effectiveDestructivePolicy, shellBlockedPaths, onDisk };

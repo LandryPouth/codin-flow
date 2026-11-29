@@ -14,7 +14,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { decide } = require('../bin/lib/guard');
+const { decide, onDisk } = require('../bin/lib/guard');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -961,6 +961,33 @@ test("series 2 round 3: a path in another repository is checked in that reposito
   fs.writeFileSync(path.join(locked, '.git', 'HEAD'), 'garbage\n');
   const result = run(wt, 'rm ../locked/sub/c.txt');
   assert.notEqual(result.decision, 'allow', result.reason);
+});
+
+// The Windows CI run (windows-latest, Node 22): `rm C:\\...\\locked/sub/c.txt` was read as a
+// path under the cwd, so the other repository was never asked. Proven here on any platform.
+test('series 2 round 3: an absolute Windows path is the drive\'s, with either separator', () => {
+  const asked = [];
+  // The disk expands an 8.3 short name, as fs.realpathSync.native does on Windows.
+  const real = (dir) => (asked.push(dir), path.win32.resolve(dir.replace('RUNNER~1', 'runneradmin')));
+  const host = { path: path.win32, real };
+  const wt = 'C:\\Users\\RUNNER~1\\Temp\\x\\wt';
+  const cases = [
+    ['C:\\Users\\RUNNER~1\\Temp\\x\\locked/sub/c.txt', 'C:\\Users\\runneradmin\\Temp\\x\\locked\\sub\\c.txt'],
+    ['C:\\Users\\RUNNER~1\\Temp\\x\\locked\\sub\\c.txt', 'C:\\Users\\runneradmin\\Temp\\x\\locked\\sub\\c.txt'],
+    ['C:/Users/RUNNER~1/Temp/x/locked/sub/deep/*.txt', 'C:\\Users\\runneradmin\\Temp\\x\\locked\\sub\\deep\\*.txt'],
+    ['C:\\top.txt', 'C:\\top.txt'],
+    ['../locked/sub/c.txt', 'C:\\Users\\runneradmin\\Temp\\x\\locked\\sub\\c.txt'],
+  ];
+  for (const [word, expected] of cases) {
+    assert.equal(onDisk(wt, word, null, host), expected, word);
+  }
+  // The root alone is the drive's root, never `C:` (the drive's cwd).
+  assert.ok(asked.includes('C:/'), asked.join(' | '));
+  // POSIX is unchanged: a backslash is part of a file name there.
+  const posix = { path: path.posix, real: (dir) => path.posix.resolve(dir) };
+  assert.equal(onDisk('/w', '/a/b\\c.txt', null, posix), '/a/b\\c.txt');
+  assert.equal(onDisk('/w', '/c.txt', null, posix), '/c.txt');
+  assert.equal(onDisk('/w', 'sub/c.txt', null, posix), '/w/sub/c.txt');
 });
 
 test('series 2 round 3: a path through a symlinked directory is not answered from the index', (t) => {
