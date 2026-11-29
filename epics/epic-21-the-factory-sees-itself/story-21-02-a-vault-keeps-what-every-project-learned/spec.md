@@ -28,7 +28,8 @@ enough for a real backend.
   (`Home.md`, `inbox/`, `preferences/`, `_templates/`, `AGENTS.md`). It never
   runs git in the vault: committing and pushing are the maintainer's (the
   vault's own hook pushes each commit).
-- `ai-flow vault status`: path, project alias, last export, counts.
+- `ai-flow vault status`: on/off and which source decided, path, project
+  alias, last export, counts.
 - Layout (Obsidian-compatible: YAML frontmatter, `[[wikilinks]]`, one note per
   subject):
   - `coding-flow/projects/<alias>/insights/<date>.md`
@@ -39,16 +40,45 @@ enough for a real backend.
   - `preferences/<topic>.md` — human-owned, read by 22-06, never written.
 - `bin/lib/vault.js` is the only writer (storage seam): `vault.write(kind,
   subject, content)`; callers never touch paths.
-- Export points: `insights --export`, the end of a driven run (20-07), and
-  `ai-flow vault export` (manual).
+- **Opt-in, like Herdr** (maintainer, 2026-11-29: "le vault doit être
+  optionnel, ce n'est pas tout le monde qui le voudra. Comme herdr avec sa
+  variable à 0. Si on fournit le vault la variable change"):
+  - Off by default: with no vault provided, no command writes, reads or prints
+    anything about a vault.
+  - Providing one turns it on: `ai-flow vault init <path>` records the path in
+    the user's global config (`$XDG_CONFIG_HOME/coding-flow/config.json`, else
+    `~/.config/coding-flow/config.json`, key `vault.path`), or
+    `AI_FLOW_VAULT=<absolute path>` names it for one shell.
+  - `AI_FLOW_VAULT=0` turns it off even when a path is recorded.
+  - `ai-flow vault status` says which source decided: config, env, or off.
+- Export points:
+  - **every landed story**: `worktree land`, `autoland`, and a land after a
+    merged PR. Each appends one row to
+    `coding-flow/projects/<alias>/landed/<yyyy-mm>.md`: date, story slug and
+    title, mode, review rounds and their verdicts, P0–P3 counts, PR number,
+    whether the proof was reused, and duration. It also appends one sanitized
+    event to `events/<yyyy-mm>.jsonl`. This is what makes every project feed
+    the vault with no agent remembering to.
+  - `ai-flow vault export`: backfills the rows from this checkout's land
+    records, idempotently. A row already written is never duplicated.
+  - `insights --export` (21-01) and the end of a driven run (20-07) attach to
+    the same writer once those stories land. They are out of this story.
+- **Commit**: when the vault is the root of its own git repository, the CLI
+  commits only the files it just wrote (`git -C <vault> add <those paths>`,
+  then commit `vault: ai-flow <alias> <story>`). It never pushes (the vault's
+  own hook does), never stages another file, and never commits when the index
+  already holds staged changes it did not make. `vault.commit: false` turns
+  this off.
+- A failing vault write never fails the land: it prints one line on stderr
+  and the land's exit code is unchanged.
 - Sanitization (allowlist, not blocklist): only repo-relative paths, metric
   values, categories, ids, story/epic slugs and titles, short finding titles.
   No source, command output, transcript text, env values, absolute paths,
   hostnames or usernames. Every payload passes the existing secret detector;
   a hit refuses that export and names the field.
 - Project alias: default directory name; `config.json` `vault.alias`.
-- Absent vault: every export prints one line ("no vault configured — `ai-flow
-  vault init <path>`") and succeeds.
+- Absent vault, or `AI_FLOW_VAULT=0`: silent. No hint is printed and nothing
+  is written. Only `vault status` says it is off.
 - One way: nothing in a run reads the vault (epic 22-02 reads it only through
   a sanitized, quoted, explicitly requested search).
 
@@ -65,11 +95,21 @@ enough for a real backend.
       path, then those fields are absent from the vault file.
 - [ ] Given a payload where the secret detector fires, then that export is
       refused, the field is named, and nothing is written.
-- [ ] Given no vault configured, when a driven run ends, then the run succeeds
-      and prints the one-line hint.
+- [ ] Given no vault configured, or `AI_FLOW_VAULT=0` with one configured, when
+      a story lands, then nothing is written, the output is byte-identical to
+      the output without the feature, and the exit code is unchanged.
+- [ ] Given a vault configured (in the config, or `AI_FLOW_VAULT=<path>`),
+      when a story lands, then one row is appended to
+      `coding-flow/projects/<alias>/landed/<yyyy-mm>.md` with its rounds,
+      findings counts, PR and duration. Given the vault is its own git
+      repository, that file alone is committed. Given `vault export` runs
+      twice, then no row is duplicated.
+- [ ] Given the vault is unwritable or the commit fails, when a story lands,
+      then the land succeeds and one stderr line names the cause.
 - [ ] Given the maintainer's real vault path (manual, recorded in `## Result`),
-      when `vault init` and `insights --export` run on coding-flow and bethl,
-      then both projects' notes open in Obsidian with working links.
+      when `vault init --adopt` and `vault export` run on coding-flow, then its
+      landed rows open in Obsidian with working links, and the vault's other
+      files are unchanged.
 
 ## Edge Cases
 
