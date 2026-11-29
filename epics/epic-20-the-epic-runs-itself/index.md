@@ -29,6 +29,8 @@ epic-wide review and one report the maintainer reads instead of every story.
   headless guard self-test before the batch.
 - **Premise change:** design-decisions entry 15.
 
+- **Needs epic 37 first** (maintainer, 2026-11-30). Epic 37 decides when a driven agent decides alone and when it parks a story for the maintainer. 20-05 reads the `## Needs you` shape that 37-03 writes, and does not define its own.
+
 ## Scope
 
 **In scope**
