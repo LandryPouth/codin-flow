@@ -25,7 +25,7 @@ const {
 const { collectHarnessReport } = require("./harness");
 const { harnessConfigPath, EVIDENCE_BLOCKED_PATHS } = require("./harness-config");
 const { trackedOpenSecurityFindings } = require("./recover");
-const { readConfig, activeTargets } = require("./config");
+const { readConfig, activeTargets, shipMode, SHIP_MODES } = require("./config");
 const { CODEX_SKILLS_DIR } = require("./platforms/codex");
 const { COMMAND_PLATFORMS } = require("./platforms/registry");
 const { scanProject } = require("./bootstrap");
@@ -208,9 +208,8 @@ function checkRecoveryExposure(warnings, notes) {
 // once, CI or not. Read from GitHub only when `gh` is there and auto-merge is on;
 // a repository it cannot read says nothing. Each warning names the real
 // blocker and the step that clears it.
-function autoMergeGateWarning({ branch, kind, repo, error }) {
+function autoMergeGateWarning({ branch, kind, repo, error }, on = "autoMergeEpic is on but") {
   const { PLAN_LIMIT, PLAN_NEXT, RULESET_UNGATED, rulesetNext } = require("./protect");
-  const on = "autoMergeEpic is on but";
   const warnings = {
     disabled: {
       code: "auto_merge_disabled",
@@ -234,11 +233,27 @@ function autoMergeGateWarning({ branch, kind, repo, error }) {
   return warnings[kind];
 }
 
+// Story 29-09: auto-merge is on in `ship: "story"` and `"epic"` alike; the
+// warning names the key that turned it on.
 function checkAutoMergeGate(warnings) {
-  if (!readConfig(cwd).autoMergeEpic || !isCommandAvailable("gh")) return;
+  const config = readConfig(cwd);
+  const mode = shipMode(config);
+  if (mode === "manual" || !isCommandAvailable("gh")) return;
 
+  const on = SHIP_MODES.includes(config.ship) ? `ship is "${mode}" but` : "autoMergeEpic is on but";
   const { ungatedBases } = require("./protect");
-  for (const problem of ungatedBases(cwd)) warnings.push(autoMergeGateWarning(problem));
+  for (const problem of ungatedBases(cwd)) warnings.push(autoMergeGateWarning(problem, on));
+}
+
+// `autoMergeEpic: true` still reads as `ship: "epic"`; doctor names the key
+// that replaces it.
+function checkShipAlias(notes) {
+  const config = readConfig(cwd);
+  if (config.autoMergeEpic !== true || SHIP_MODES.includes(config.ship)) return;
+  notes.push({
+    code: "ship_alias",
+    message: '`autoMergeEpic: true` is read as `"ship": "epic"` — write `"ship": "epic"` in .coding-flow/config.json (or `"story"`: each story ships through its own auto-merged PR)',
+  });
 }
 
 // Both reports run these together, so neither report function grows.
@@ -246,6 +261,7 @@ function checkEvidenceAndRecovery(warnings, notes) {
   checkEvidenceBlocked(warnings);
   checkRecoveryExposure(warnings, notes);
   checkAutoMergeGate(warnings);
+  checkShipAlias(notes);
 }
 
 const GENERATED_DIR_NAMES = new Set(["generated", "__generated__", "gen"]);
