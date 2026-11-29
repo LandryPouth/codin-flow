@@ -132,3 +132,7 @@ No P0/P1. 44/44 on the four touched test files.
 ### Orchestrator decision after round 4 (cap reached) — narrow the claim
 
 Four rounds is the cap. The claim is narrowed rather than iterated: **land reuses a story proof only when the target holds no verify of that tree and policy other than the story's own** (any verify of the same tree in the target — red, or simply different — sends land back to a full re-verify). That is strictly more conservative than the P1 fix the reviewer proposed and cannot reuse a proof a later run contradicts. P2 and P3 are fixed in the same pass. One focused confirmation of the narrowed rule closes the story.
+
+### Confirmation of the narrowed rule — PASS (fresh reviewer)
+
+No P0/P1; 35/35 on the two reuse test files; reverting `targetRanTree` turns the red-then-land test red (count 2, not 3). P3s left for a follow-up: an unparseable red run file is skipped by `collectAll` (`audit.js:233-235`, same as pre-push); a ledger entry naming file X with another id hides a different file at X (`audit.js:268-270`); `targetRanTree` runs outside the `try` after the fast-forward (`worktree.js:1167`), so a throw leaves the merged tree unverified with no reset — fail closed by catching it as "ran".
