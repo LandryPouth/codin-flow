@@ -33,7 +33,7 @@ const { execFileSync } = require("child_process");
 const { defaultHarnessConfig, harnessMode } = require("./harness-config");
 const { getSecretPatterns, findSecretsInContent, isHeuristicAllowlisted } = require("./security-policy");
 const { matchesPattern, isAllowedEnvExample, normalizePortable } = require("./util");
-const { shellWrites: readShellWrites, splitSegments, tokenize, commandOf, expandHome: expandHomeIn, isShellLimit, SHELLS, ARCHIVE, UNREAD_TREE } = require("./shell-writes");
+const { shellWrites: readShellWrites, splitSegments, tokenize, commandOf, expandHome: expandHomeIn, nativeShellPath, isShellLimit, SHELLS, ARCHIVE, UNREAD_TREE } = require("./shell-writes");
 
 // Tools that write to disk through a structured file_path. The others (Read,
 // Grep…) are not our business here: immediate allow.
@@ -1286,10 +1286,14 @@ const realOrSame = (dir) => {
 // Where the shell finds `word` from `cwd`: its directory resolved by the kernel
 // (`link/..` is the link target's parent, not `.`) up to the first glob component;
 // the rest as written. A directory that does not exist is resolved by its words.
-// An absolute word is the platform's: `C:\Users\x/sub/c.txt` on Windows, where `\`
-// separates as `/` does (a Windows CI run read it as relative to the cwd, and allowed it).
-// `host` (`{ path, real }`) is for the tests: `path.win32` with a fake `real`.
-function onDisk(cwd, word, memo = null, { path: p = path, real = realOrSame } = {}) {
+// An absolute word is the platform's: `'C:\Users\x/sub/c.txt'` on Windows, where `\`
+// separates as `/` does. Unquoted, bash takes each `\` as an escape (`C:Usersx/…`),
+// as the tokenizer does: that word names no file of another repository.
+// A Git Bash word (`/c/Users/x`, what the agent types there) is the drive's too: read
+// as written it is `\c\Users\x` on the cwd's drive, in no repository, and allowed.
+// `host` (`{ path, real, platform }`) is for the tests: `path.win32` with a fake `real`.
+function onDisk(cwd, shellWord, memo = null, { path: p = path, real = realOrSame, platform = process.platform } = {}) {
+  const word = nativeShellPath(shellWord, platform);
   const parts = word.split(p.sep === "\\" ? /[\\/]/ : "/");
   const name = parts.pop();
   const globAt = parts.findIndex((part) => GLOB_WORD.test(part));

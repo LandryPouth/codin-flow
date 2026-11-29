@@ -926,6 +926,10 @@ test('series 2 round 2: a git error is no answer, and a pathspec word cannot emp
 
 // --- series 2 round 3 -------------------------------------------------------------------
 
+// A path as the agent's shell writes it: on Windows Git Bash spells `C:\x\y` as
+// `/c/x/y`, and an unquoted `\` there is an escape; elsewhere a path is already in shell form.
+const bashPath = (file) => (process.platform === 'win32' ? file.replace(/^([A-Za-z]):/, (_, drive) => `/${drive.toLowerCase()}`).replace(/\\/g, '/') : file);
+
 // A primary checkout `locked/` (subRepo's layout: sub/c.txt and sub/deep/e.txt modified,
 // top.txt clean) with a linked worktree `wt/` beside it.
 function linkedLayout(t) {
@@ -948,15 +952,16 @@ test("series 2 round 3: a path in another repository is checked in that reposito
   const { locked, wt } = linkedLayout(t);
   expectAll(wt, 'deny', [
     'rm ../locked/sub/c.txt',
-    `rm ${locked}/sub/c.txt`,
+    `rm ${bashPath(locked)}/sub/c.txt`,
+    `rm '${locked}/sub/c.txt'`,
     'unlink ../locked/sub/deep/e.txt',
     'rm ../locked/sub/*.txt',
-    `rm -f ${locked}/sub/deep/*.txt`,
+    `rm -f ${bashPath(locked)}/sub/deep/*.txt`,
     'rm top.txt ../locked/sub/c.txt',
     'cd ../locked && rm sub/c.txt',
   ]);
   // Clean or missing files of the other repository are not lost.
-  expectAll(wt, 'allow', ['rm ../locked/top.txt', `rm ${locked}/top.txt`, 'rm ../locked/nothing.txt', 'rm top.txt']);
+  expectAll(wt, 'allow', ['rm ../locked/top.txt', `rm ${bashPath(locked)}/top.txt`, 'rm ../locked/nothing.txt', 'rm top.txt']);
   // A repository git will not answer for is no answer, never clean.
   fs.writeFileSync(path.join(locked, '.git', 'HEAD'), 'garbage\n');
   const result = run(wt, 'rm ../locked/sub/c.txt');
@@ -983,11 +988,32 @@ test('series 2 round 3: an absolute Windows path is the drive\'s, with either se
   }
   // The root alone is the drive's root, never `C:` (the drive's cwd).
   assert.ok(asked.includes('C:/'), asked.join(' | '));
+  // Git Bash's own spelling of a drive (`/c/…`) is that drive, not `\\c\\…` on the cwd's.
+  const win = { ...host, platform: 'win32' };
+  const dWt = 'D:\\a\\coding-flow\\wt';
+  assert.equal(onDisk(dWt, '/c/Users/RUNNER~1/Temp/x/locked/sub/c.txt', null, win), 'C:\\Users\\runneradmin\\Temp\\x\\locked\\sub\\c.txt');
+  assert.equal(onDisk(dWt, '/c', null, win), 'C:\\');
   // POSIX is unchanged: a backslash is part of a file name there.
   const posix = { path: path.posix, real: (dir) => path.posix.resolve(dir) };
   assert.equal(onDisk('/w', '/a/b\\c.txt', null, posix), '/a/b\\c.txt');
   assert.equal(onDisk('/w', '/c.txt', null, posix), '/c.txt');
   assert.equal(onDisk('/w', 'sub/c.txt', null, posix), '/w/sub/c.txt');
+});
+
+// The Windows CI command, from its string to the file `rm` is checked on: bash (Git Bash
+// on Windows) takes an unquoted `\` as an escape, so only the quoted or the `/c/…` form
+// names the other repository's file; the unquoted one names a file in no repository.
+test('series 2 round 3: a Windows command names the file bash would remove', () => {
+  const { tokenize } = require('../bin/lib/shell-writes');
+  const real = (dir) => path.win32.resolve(dir.replace('RUNNER~1', 'runneradmin'));
+  const win = { path: path.win32, real, platform: 'win32' };
+  const wt = 'D:\\a\\coding-flow\\wt';
+  const target = 'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\x\\locked\\sub\\c.txt';
+  const fileOf = (command) => onDisk(wt, tokenize(command)[1], null, win);
+  assert.equal(fileOf('rm /c/Users/RUNNER~1/AppData/Local/Temp/x/locked/sub/c.txt'), target);
+  assert.equal(fileOf("rm 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\x\\locked/sub/c.txt'"), target);
+  assert.equal(fileOf('rm C:/Users/RUNNER~1/AppData/Local/Temp/x/locked/sub/c.txt'), target);
+  assert.notEqual(fileOf('rm C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\x\\locked/sub/c.txt'), target);
 });
 
 test('series 2 round 3: a path through a symlinked directory is not answered from the index', (t) => {
