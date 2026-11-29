@@ -521,14 +521,18 @@ function landOrShipChain({ cliPath, mainRoot, here, worktreeName, chainId }) {
 
 // `ai-flow ship` from the chain's worktree: pushes, opens or updates its PR
 // with the proof, arms auto-merge (or watches and merges). Nothing is merged
-// locally; the worktree stays until the PR is merged and `land` runs.
+// locally; the worktree stays until the PR is merged and `land` runs. A watch
+// that stopped early (time limit, killed) can be resumed: `ship` is idempotent.
 function shipChain({ cliPath, here, worktreeName, chainId }) {
+  const rerun = `\`ai-flow ship\` can be run again from ${here} — it updates the same PR and resumes the watch`;
   try {
     const output = execFileSync(process.execPath, [cliPath, "ship"], { cwd: here, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-    return { landed: false, shipped: true, reason: "shipped", ship: "story", chainId, worktreeName, output: output.trim() };
+    const leftOpen = /Watch and merge: .*The PR is left open/.test(output);
+    return { landed: false, shipped: true, reason: "shipped", ship: "story", chainId, worktreeName, output: output.trim(), ...(leftOpen ? { rerun } : {}) };
   } catch (err) {
     const message = `${err.stdout || ""}${err.stderr || ""}`.trim() || err.message;
-    throw new Error(`worktree autoland (ship: story): ship failed — ${message}`);
+    const how = err.signal ? `ship was interrupted (${err.signal})` : "ship failed";
+    throw new Error(`worktree autoland (ship: story): ${how} — ${message}\nThe PR is not merged: ${rerun}.`);
   }
 }
 

@@ -1152,15 +1152,19 @@ function landedElsewhere(root, match, branch, found) {
 }
 
 // Brings this checkout to the remote base that holds the merged PR. Refuses a
-// checkout on another branch, a branch with commits its PR never had (they
-// would be lost with the branch), and a base that cannot fast-forward.
+// checkout on another branch, a PR whose head GitHub did not report, a branch
+// with commits its PR never had (they would be lost with the branch), and a
+// base that cannot fast-forward.
 function fastForwardToMergedPr(root, branch, pr) {
   const here = git(root, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true }).stdout.trim();
   if (here !== pr.base) {
     throw new Error(`"${branch}"'s pull request was merged into "${pr.base}" on GitHub, but this checkout is on "${here}" — run land from a checkout of "${pr.base}".`);
   }
+  if (!pr.head) {
+    throw new Error(`"${branch}": GitHub did not report the head commit of its merged pull request #${pr.number} — nothing was removed; the branch may hold commits the PR never had. Check the PR, then run land again.`);
+  }
   const tip = git(root, ["rev-parse", branch], { allowFail: true }).stdout.trim();
-  if (pr.head && tip !== pr.head && git(root, ["merge-base", "--is-ancestor", branch, pr.head], { allowFail: true }).code !== 0) {
+  if (tip !== pr.head && git(root, ["merge-base", "--is-ancestor", branch, pr.head], { allowFail: true }).code !== 0) {
     throw new Error(`"${branch}" has commits that are not in its merged pull request #${pr.number} — nothing was removed; ship them in a new pull request first.`);
   }
   const fetch = git(root, ["fetch", "origin", pr.base], { allowFail: true });

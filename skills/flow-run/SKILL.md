@@ -115,7 +115,9 @@ Machinery that scales with intensity:
   the story is landed, `ship` is the user's step; `story` — `autoland` ran `ship`
   instead of landing: report the PR, whether auto-merge was armed (or why not, or
   what the watch-and-merge said), and that `ai-flow worktree land` cleans up once
-  GitHub merged it — never merge it locally; `epic` — the PR auto-merges once
+  GitHub merged it — never merge it locally. A watch that reached its time limit
+  or was killed leaves the PR open: say that `ai-flow ship` can be run again from
+  the story's worktree (it updates the same PR and resumes the watch); `epic` — the PR auto-merges once
   every story of the epic is proven.
 - Red or partial verify: `## Status: blocked`, with what failed. The lock stays.
 - `NOT PROVEN` is not done: `in-progress` until a test covers it or an exemption is

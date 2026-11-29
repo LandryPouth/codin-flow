@@ -27,7 +27,7 @@ const { describeScope, resolveDiffBase } = require("./diff-base");
 const { latestVerifyByStoryDir } = require("./audit");
 const { ensureBaseGated } = require("./protect");
 const { openDeployTodos, printDeployTodos } = require("./todo");
-const { openSiblingsAhead, storyReadiness, watchAndMerge } = require("./ship-story");
+const { openSiblingsAhead, storyReadiness, dependencyHold, watchAndMerge } = require("./ship-story");
 
 // Idempotent markers: the evidence section is replaced between them, never the
 // human text around it. Ship can thus refresh the proof without overwriting the
@@ -715,10 +715,14 @@ function autoMergeMode(config, flag) {
 
 // Whether the PR may be armed in this mode: `{ ready, done }` or `{ message }`.
 // "epic": every story of the epic proven, no earlier sibling's PR still open.
-// "story": this story proven, no story it depends on with an open PR.
-function mergeReadiness(root, config, branch, mode) {
+// "story": this story proven, every story it depends on shipped (merged, or
+// done on the base) — fails closed on anything unread.
+function mergeReadiness(root, config, branch, mode, base) {
+  if (mode === "story") {
+    const found = findStoryAndEpic(root, config, branch);
+    return storyReadiness(root, found, (name) => dependencyHold(root, base, found.epic, name));
+  }
   const isOpen = (name) => prIsOpen(root, name);
-  if (mode === "story") return storyReadiness(root, findStoryAndEpic(root, config, branch), isOpen);
 
   const completeness = epicCompleteness(root, config, branch);
   if (!completeness.eligible) {
@@ -757,7 +761,7 @@ function maybeAutoMerge(root, config, branch, targetBase, { autoMerge, mergeMeth
     return;
   }
 
-  const readiness = mergeReadiness(root, config, branch, autoMerge);
+  const readiness = mergeReadiness(root, config, branch, autoMerge, targetBase);
   if (!readiness.ready) {
     log(readiness.message);
     return;

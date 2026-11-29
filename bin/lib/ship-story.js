@@ -17,6 +17,7 @@ const { spawnSync } = require("child_process");
 
 const { parseBackbone, labelForDir, dirForLabel } = require("./backbone");
 const { latestVerifyByStoryDir } = require("./audit");
+const { readWrittenStatus } = require("./storage/local");
 
 function runGh(args, cwd) {
   const res = spawnSync("gh", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -79,10 +80,38 @@ function dependencyBlockers(root, found, isOpenPr) {
   return deps.filter((dir) => dir !== found.story.name && isOpenPr(dir));
 }
 
+// Whether `storyPath` is finished on the base GitHub holds (`origin/<base>`,
+// else the local `<base>`): its `## Status:` there is done or verified.
+function doneOnBase(root, base, storyPath) {
+  const posix = storyPath.replace(/\\/g, "/");
+  for (const ref of [`origin/${base}`, base]) {
+    for (const file of ["tasks.md", "story.md"]) {
+      const res = spawnSync("git", ["show", `${ref}:${posix}/${file}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      if (res.status === 0) return ["done", "verified"].includes(readWrittenStatus(res.stdout || ""));
+    }
+  }
+  return false;
+}
+
+// Why the dependency `name` still holds this story back, or null once it
+// shipped: done on the base, or its PR MERGED on GitHub. Fails closed — a
+// dependency with no PR yet, a closed one, or a PR gh cannot read, blocks.
+function dependencyHold(root, base, epic, name) {
+  const story = epic.stories.find((s) => s.name === name);
+  if (doneOnBase(root, base, story ? story.path : `${epic.path}/${name}`)) return null;
+  const res = runGh(["pr", "view", name, "--json", "state"], root);
+  const data = res.code === 0 ? parse(res.stdout) : null;
+  if (data && data.state === "MERGED") return null;
+  if (data && data.state === "OPEN") return "its PR is still open";
+  if (data && data.state === "CLOSED") return "its PR was closed without merging";
+  if (/no pull requests? found/i.test(res.stderr)) return `it has no PR yet and is not done on "${base}"`;
+  return `its PR could not be read (${firstLine(res.stderr) || "gh pr view failed"})`;
+}
+
 // `ship: "story"`: may this branch's PR be armed? Its own story needs a
 // captured green verify (a written "done" is not proof, as for an epic), and
-// no story it depends on may still have an open PR.
-function storyReadiness(root, found, isOpenPr) {
+// no story it depends on may be held (`hold(name)`: why it is, or null).
+function storyReadiness(root, found, hold) {
   if (!found) {
     return { ready: false, message: "Auto-merge: branch is not linked to a known story — skipped." };
   }
@@ -93,13 +122,19 @@ function storyReadiness(root, found, isOpenPr) {
       message: `Auto-merge: story "${found.story.name}" has no captured green verify (a written "done" is not proof) — skipped.`,
     };
   }
-  const blockers = dependencyBlockers(root, found, isOpenPr);
+  const reasons = new Map();
+  const blocks = (name) => {
+    const why = hold(name);
+    if (why) reasons.set(name, why === true ? "its PR is still open" : why);
+    return Boolean(why);
+  };
+  const blockers = dependencyBlockers(root, found, blocks);
   if (blockers.length > 0) {
     return {
       ready: false,
       message:
-        `Auto-merge: not armed — waiting for ${blockers.join(", ")} (a story this one depends on) to merge first; ` +
-        "ship again once it has.",
+        `Auto-merge: not armed — waiting for ${blockers.join(", ")} (a story this one depends on) to merge first: ` +
+        `${blockers.map((name) => `${name} — ${reasons.get(name)}`).join("; ")}. Ship again once it has.`,
     };
   }
   return { ready: true, done: `story "${found.story.name}" proven` };
@@ -124,13 +159,24 @@ function sleep(ms) {
   if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-// The PR's own checks as `{ checks: [{ name, bucket }] }`, or `{ error }`.
-function readPrChecks(root, branch) {
-  const res = runGh(["pr", "checks", branch, "--json", "name,bucket"], root);
-  const data = parse(res.stdout);
-  if (Array.isArray(data)) return { checks: data };
-  if (/no checks reported/i.test(res.stderr)) return { checks: [] };
-  return { error: firstLine(res.stderr) || "gh pr checks failed" };
+// GitHub's statusCheckRollup entry as a `gh pr checks` bucket. Anything not
+// known to be green reads as not green (the safe side).
+const RUN_BUCKETS = { SUCCESS: "pass", SKIPPED: "skipping", NEUTRAL: "skipping", CANCELLED: "cancel" };
+const STATUS_BUCKETS = { SUCCESS: "pass", PENDING: "pending", EXPECTED: "pending" };
+function rollupBucket(entry) {
+  if (entry.__typename === "StatusContext" || (entry.context && !entry.name)) return STATUS_BUCKETS[entry.state] || "fail";
+  if (entry.status && entry.status !== "COMPLETED") return "pending";
+  return RUN_BUCKETS[entry.conclusion] || "fail";
+}
+
+// The head GitHub reports for the PR and that head's checks, read together in
+// one call: `{ head, checks: [{ name, bucket }] }`, or `{ error }`.
+function readPrHead(root, branch) {
+  const res = runGh(["pr", "view", branch, "--json", "headRefOid,statusCheckRollup"], root);
+  const data = res.code === 0 ? parse(res.stdout) : null;
+  if (!data || typeof data.headRefOid !== "string") return { error: firstLine(res.stderr) || "gh pr view failed" };
+  const rollup = Array.isArray(data.statusCheckRollup) ? data.statusCheckRollup : [];
+  return { head: data.headRefOid, checks: rollup.map((entry) => ({ name: entry.name || entry.context || "?", bucket: rollupBucket(entry) })) };
 }
 
 // "none", "pending", "red" (with the checks that are not green) or "green".
@@ -143,42 +189,58 @@ function judgeChecks(checks) {
   return { state: "green" };
 }
 
-// Polls the PR's checks until they settle or time runs out.
-function waitForChecks(root, branch, timings) {
+// Polls the PR until the checks of exactly `head` settle, or time runs out.
+// A head GitHub reports other than the pushed one is "stale": its checks
+// judge another commit, so the watch keeps waiting.
+function waitForChecks(root, branch, head, timings) {
   const started = Date.now();
+  let matchedAt = null;
   for (;;) {
-    const read = readPrChecks(root, branch);
+    const read = readPrHead(root, branch);
     if (read.error) return { state: "error", error: read.error };
-    const verdict = judgeChecks(read.checks);
-    const elapsed = Date.now() - started;
-    const waiting = (verdict.state === "none" && elapsed < timings.graceMs) || (verdict.state === "pending" && elapsed < timings.timeoutMs);
+    const now = Date.now();
+    if (read.head === head && matchedAt === null) matchedAt = now;
+    const verdict = read.head === head ? judgeChecks(read.checks) : { state: "stale", seen: read.head };
+    const waiting =
+      (verdict.state === "none" && now - matchedAt < timings.graceMs) ||
+      ((verdict.state === "pending" || verdict.state === "stale") && now - started < timings.timeoutMs);
     if (!waiting) return { ...verdict, count: read.checks.length };
     sleep(timings.pollMs);
   }
 }
 
+const short = (sha) => String(sha || "none").slice(0, 12);
+const RERUN = "`ai-flow ship` can be run again to keep watching";
+
 // Why the watch leaves the PR open, per settled state other than green.
 const LEFT_OPEN = {
   error: (result) => `could not read the PR's checks (${result.error})`,
   none: (result, base) => `no CI runs on pull requests into "${base}" — a PR with no checks is never merged`,
-  pending: () => "the checks were still running at the time limit; ship again to keep watching",
+  pending: () => `the checks were still running at the time limit — ${RERUN}`,
+  stale: (result, base, head) =>
+    `GitHub still reports head ${short(result.seen)}, not the pushed ${short(head)}, at the time limit — checks of another commit are never trusted; ${RERUN}`,
   red: (result) => `not every check is green — ${result.notGreen.map((check) => `${check.name} (${check.bucket})`).join(", ")}`,
 };
 
-// The fallback when auto-merge cannot be armed: wait for the PR's own checks,
-// merge with `gh pr merge --<method>` only when every one is green, pinned to
-// the head commit whose checks were read. Never merges a PR with no checks.
+// The fallback when auto-merge cannot be armed: wait for the checks of the
+// pushed `head` itself, merge with `gh pr merge --<method>` only when every one
+// is green, pinned to that head. Never merges a PR with no checks, and never
+// watches without knowing the head.
 function watchAndMerge(root, branch, base, { log, mergeMethod = "merge", head = null }) {
+  if (!head) {
+    log("Watch and merge: not started — the pushed head commit could not be read, so no check could be tied to it. The PR is left open; merge it once its checks pass.");
+    return false;
+  }
   const timings = watchTimings();
-  log(`Watch and merge: waiting for the PR's own checks (up to ${Math.round(timings.timeoutMs / 60000)} min) — merged only when every check is green.`);
-  const result = waitForChecks(root, branch, timings);
+  log(`Watch and merge: waiting for the checks of ${short(head)} (up to ${Math.round(timings.timeoutMs / 60000)} min) — merged only when every check is green.`);
+  const result = waitForChecks(root, branch, head, timings);
 
   if (LEFT_OPEN[result.state]) {
-    log(`Watch and merge: ${LEFT_OPEN[result.state](result, base)}. The PR is left open.`);
+    log(`Watch and merge: ${LEFT_OPEN[result.state](result, base, head)}. The PR is left open.`);
     return false;
   }
 
-  const merge = runGh(["pr", "merge", branch, `--${mergeMethod}`, ...(head ? ["--match-head-commit", head] : [])], root);
+  const merge = runGh(["pr", "merge", branch, `--${mergeMethod}`, "--match-head-commit", head], root);
   if (merge.code !== 0) {
     log(`Watch and merge: every check is green, but the merge failed — ${firstLine(merge.stderr) || "unknown gh error"}. The PR is left open.`);
     return false;
@@ -206,6 +268,7 @@ module.exports = {
   openSiblingsAhead,
   ancestorsOf,
   dependencyBlockers,
+  dependencyHold,
   storyReadiness,
   judgeChecks,
   watchAndMerge,

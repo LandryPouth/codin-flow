@@ -1061,6 +1061,7 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
       `Shipped (ship: story): chain ${result.chainId} goes out through its own pull request — nothing was merged locally. ` +
         `Once GitHub merged it, run \`ai-flow worktree land ${result.worktreeName}\` from the primary checkout (or autoland again).`,
     );
+    if (result.rerun) log(`The PR is still open: ${result.rerun}.`);
   } else if (result.reason === "chain-not-finished") {
     log(`Chain ${result.chainId} is not finished yet — nothing to land.`);
   } else if (reviewGateMessages[result.reason]) {

@@ -111,6 +111,9 @@ function storyBranch(sb, name, { verified = true } = {}) {
 
 const mainSha = (cwd) => git(cwd, ["rev-parse", "main"]).trim();
 const armed = (sb) => sb.prCalls("merge").filter((call) => call.args.includes("--auto"));
+// The watch's polls: the PR's head and its checks, read together.
+const isPoll = (call) => call.args[0] === "pr" && call.args[1] === "view" && call.args.includes("headRefOid,statusCheckRollup");
+const polls = (sb) => sb.calls().filter(isPoll);
 
 // Criterion 1 (through `ship`).
 test("ship: story on a protected base opens one PR with the proof and arms auto-merge, merging nothing locally", { skip }, (t) => {
@@ -165,6 +168,47 @@ test("ship: story holds a story behind the one it depends on, and arms a sibling
   assert.equal(free.code, 0, free.out);
   assert.equal(armed(sibling).length, 1, "a sibling with no edge is armed");
   assert.doesNotMatch(free.out, /waiting for/);
+});
+
+// Round 1 review, P2: the dependency order fails closed. A dependency
+// unblocks only once its PR is MERGED or its story is done on the base.
+test("ship: story holds a story whose dependency's PR cannot be read, or that has not shipped yet, and names why", { skip }, (t) => {
+  for (const [extra, why] of [
+    [{ prStateError: "gh: Server Error (HTTP 502)" }, /story-01-01-a — its PR could not be read \(gh: Server Error \(HTTP 502\)\)/],
+    [{}, /story-01-01-a — it has no PR yet and is not done on "main"/],
+    [{ closedPrs: ["story-01-01-a"] }, /story-01-01-a — its PR was closed without merging/],
+  ]) {
+    const sb = sandbox(t, baseState(extra), { config: { ship: "story" }, index: TREE_INDEX });
+    storyBranch(sb, "story-01-02-b");
+
+    const res = cli(sb, ["ship"]);
+
+    assert.equal(res.code, 0, res.out);
+    assert.equal(sb.prCalls("create").length, 1, "its PR still opens");
+    assert.equal(sb.prCalls("merge").length, 0, `not armed: ${JSON.stringify(extra)}`);
+    assert.match(res.out, /Auto-merge: not armed — waiting for story-01-01-a \(a story this one depends on\) to merge first/);
+    assert.match(res.out, why);
+  }
+});
+
+test("ship: story arms a story once its dependency's PR is merged, or its story is done on the base", { skip }, (t) => {
+  const merged = sandbox(t, baseState({ mergedPrs: { "story-01-01-a": { base: "main", number: 3, head: "c".repeat(40) } } }), { config: { ship: "story" }, index: TREE_INDEX });
+  storyBranch(merged, "story-01-02-b");
+  const viaGitHub = cli(merged, ["ship"]);
+  assert.equal(viaGitHub.code, 0, viaGitHub.out);
+  assert.equal(armed(merged).length, 1, viaGitHub.out);
+
+  const onBase = sandbox(t, baseState({ prStateError: "gh: must not be asked" }), { config: { ship: "story" }, index: TREE_INDEX });
+  fs.mkdirSync(path.join(onBase.repo, "epics", "epic-01-x", "story-01-01-a"), { recursive: true });
+  fs.writeFileSync(path.join(onBase.repo, "epics", "epic-01-x", "story-01-01-a", "story.md"), "# a\n\n## Status: done\n");
+  git(onBase.repo, ["add", "-A"]);
+  git(onBase.repo, ["commit", "-q", "-m", "land a"]);
+  git(onBase.repo, ["push", "-q", "origin", "main"]);
+  storyBranch(onBase, "story-01-02-b");
+  const viaBase = cli(onBase, ["ship"]);
+  assert.equal(viaBase.code, 0, viaBase.out);
+  assert.equal(armed(onBase).length, 1, viaBase.out);
+  assert.ok(!onBase.calls().some((call) => call.args[1] === "view" && call.args[2] === "story-01-01-a"), "a story done on the base needs no gh read");
 });
 
 test("dependencies follow the tree's edges, transitively; without a tree, directory order", (t) => {
@@ -252,7 +296,7 @@ test("ship: story on a base that cannot be protected opens the PR without auto-m
   assert.ok(!merges[0].args.includes("--auto"));
   const head = git(sb.repo, ["rev-parse", "HEAD"]).trim();
   assert.deepEqual(merges[0].args.slice(-2), ["--match-head-commit", head], "pinned to the commit whose checks were read");
-  assert.ok(sb.prCalls("checks").length >= 3, "the checks were polled until green");
+  assert.ok(polls(sb).length >= 3, "the checks were polled until green");
   assert.match(res.out, /Watch and merge: all 2 check\(s\) green — merged into "main"/);
   assert.equal(mainSha(sb.repo), before, "nothing merged locally");
 });
@@ -305,8 +349,102 @@ test("a base whose protection cannot be read is not watched and merged", { skip 
 
   assert.equal(res.code, 0, res.out);
   assert.equal(sb.prCalls("merge").length, 0);
-  assert.equal(sb.prCalls("checks").length, 0);
+  assert.equal(polls(sb).length, 0);
   assert.doesNotMatch(res.out, /Watch and merge/);
+});
+
+// Round 1 review, P1: the checks judged are the pushed head's, never a stale
+// rollup GitHub still reports for the previous commit.
+test("watch and merge waits for the pushed head: green checks on a stale head never merge it", { skip }, (t) => {
+  const stale = "f".repeat(40);
+  const sb = sandbox(t, baseState({ planLimit: true, prHeadSeq: [stale, stale, null], prChecks: [{ name: "test", bucket: "pass" }] }), { config: { ship: "story" } });
+  storyBranch(sb, "story-01-01-a");
+  const head = git(sb.repo, ["rev-parse", "HEAD"]).trim();
+
+  const res = cli(sb, ["ship"]);
+
+  assert.equal(res.code, 0, res.out);
+  const calls = sb.calls();
+  const mergeAt = calls.findIndex((call) => call.args[0] === "pr" && call.args[1] === "merge");
+  assert.notEqual(mergeAt, -1, `merged once GitHub reports the pushed head\n${res.out}`);
+  assert.equal(calls.slice(0, mergeAt).filter(isPoll).length, 3, "nothing merged while GitHub still reported the stale head");
+  assert.deepEqual(calls[mergeAt].args.slice(-2), ["--match-head-commit", head]);
+  assert.match(res.out, /Watch and merge: all 1 check\(s\) green — merged into "main"/);
+});
+
+test("watch and merge leaves the PR open when GitHub never reports the pushed head before the time limit", { skip }, (t) => {
+  const stale = "f".repeat(40);
+  const sb = sandbox(t, baseState({ planLimit: true, prHeadSeq: [stale], prChecks: [{ name: "test", bucket: "pass" }] }), { config: { ship: "story" } });
+  storyBranch(sb, "story-01-01-a");
+  Object.assign(sb.env, { CODING_FLOW_WATCH_POLL_MS: "20", CODING_FLOW_WATCH_TIMEOUT_MS: "200" });
+
+  const res = cli(sb, ["ship"]);
+
+  assert.equal(res.code, 0, res.out);
+  assert.equal(sb.prCalls("merge").length, 0);
+  assert.match(res.out, /GitHub still reports head ffffffffffff, not the pushed [0-9a-f]{12}, at the time limit/);
+  assert.match(res.out, /`ai-flow ship` can be run again/);
+  assert.match(res.out, /The PR is left open/);
+});
+
+test("watch and merge refuses to watch when the pushed head is unknown, and says why", { skip }, (t) => {
+  const sb = sandbox(t, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }] }));
+  const script = `require(${JSON.stringify(path.join(ROOT, "bin", "lib", "ship-story.js"))})` +
+    `.watchAndMerge(process.cwd(), "story-01-01-a", "main", { log: console.log, head: null }) || process.exit(3);`;
+
+  const res = spawnSync(process.execPath, ["-e", script], { cwd: sb.repo, env: sb.env, encoding: "utf8" });
+
+  assert.equal(res.status, 3, `${res.stdout}${res.stderr}`);
+  assert.match(res.stdout, /Watch and merge: not started — the pushed head commit could not be read/);
+  assert.equal(sb.calls().length, 0, "gh is never asked");
+});
+
+// Round 1 review, P2: the missing watch tests.
+test("watch and merge stops at the time limit while a check is pending: no merge, and it says so", { skip }, (t) => {
+  const sb = sandbox(t, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }, { name: "windows", bucket: "pending" }] }), { config: { ship: "story" } });
+  storyBranch(sb, "story-01-01-a");
+  Object.assign(sb.env, { CODING_FLOW_WATCH_POLL_MS: "20", CODING_FLOW_WATCH_TIMEOUT_MS: "200" });
+
+  const res = cli(sb, ["ship"]);
+
+  assert.equal(res.code, 0, res.out);
+  assert.equal(sb.prCalls("merge").length, 0);
+  assert.ok(polls(sb).length >= 2, "it kept polling until the limit");
+  assert.match(res.out, /the checks were still running at the time limit — `ai-flow ship` can be run again to keep watching\. The PR is left open/);
+});
+
+test("watch and merge reports a merge that fails after every check is green, and leaves the PR open", { skip }, (t) => {
+  for (const [extra, why] of [
+    [{ mergeHead: "e".repeat(40) }, /merge failed — GraphQL: Head branch was modified/],
+    [{ mergeError: "gh: Pull request is not mergeable (HTTP 405)" }, /merge failed — gh: Pull request is not mergeable \(HTTP 405\)/],
+  ]) {
+    const sb = sandbox(t, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }], ...extra }), { config: { ship: "story" } });
+    storyBranch(sb, "story-01-01-a");
+
+    const res = cli(sb, ["ship"]);
+
+    assert.equal(res.code, 0, res.out);
+    assert.equal(sb.prCalls("merge").length, 1, "the merge was tried once");
+    assert.match(res.out, /Watch and merge: every check is green, but the/);
+    assert.match(res.out, why);
+    assert.match(res.out, /The PR is left open/);
+    assert.doesNotMatch(res.out, /merged into "main"/);
+  }
+});
+
+test("epic mode on a base that cannot be protected never watches or merges", { skip }, (t) => {
+  for (const config of [{ ship: "epic" }, { autoMergeEpic: true }]) {
+    const sb = sandbox(t, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pass" }] }), { config });
+    storyBranch(sb, "story-01-01-a");
+
+    const res = cli(sb, ["ship"]);
+
+    assert.equal(res.code, 0, res.out);
+    assert.match(res.out, /Auto-merge: not armed — "main" cannot be protected/);
+    assert.equal(sb.prCalls("merge").length, 0, JSON.stringify(config));
+    assert.equal(polls(sb).length, 0, "the PR's checks are never watched");
+    assert.doesNotMatch(res.out, /Watch and merge/);
+  }
 });
 
 test("judgeChecks: green only when every check passed", () => {
@@ -326,7 +464,7 @@ test("protect on a plan without branch protection reports it in one line, not th
 });
 
 // Criterion 6.
-function mergedOnGitHub(t, { extraLocalCommit = false } = {}) {
+function mergedOnGitHub(t, { extraLocalCommit = false, reportHead = true } = {}) {
   const sb = sandbox(t, baseState(), { fetchFromBare: true });
   const wt = path.join(sb.dir, "repo-worktrees", "story-01-01-a");
   git(sb.repo, ["worktree", "add", "-q", "-b", "story-01-01-a", wt]);
@@ -348,7 +486,8 @@ function mergedOnGitHub(t, { extraLocalCommit = false } = {}) {
     git(wt, ["add", "-A"]);
     git(wt, ["commit", "-q", "-m", "feat: never pushed"]);
   }
-  fs.writeFileSync(path.join(sb.dir, "gh-state.json"), JSON.stringify(baseState({ mergedPrs: { "story-01-01-a": { base: "main", number: 9, head } } })));
+  const merged = { base: "main", number: 9, ...(reportHead ? { head } : {}) };
+  fs.writeFileSync(path.join(sb.dir, "gh-state.json"), JSON.stringify(baseState({ mergedPrs: { "story-01-01-a": merged } })));
   return { sb, wt, remoteMain };
 }
 
@@ -381,6 +520,21 @@ test("worktree land refuses a merged PR's branch that has commits the PR never h
   assert.equal(mainSha(sb.repo), before);
 });
 
+// Round 1 review, P3: without the PR's head, "commits the PR never had"
+// cannot be checked, so nothing is removed.
+test("worktree land refuses a merged PR whose head GitHub did not report, and removes nothing", { skip }, (t) => {
+  const { sb, wt } = mergedOnGitHub(t, { reportHead: false });
+  const before = mainSha(sb.repo);
+
+  const res = cli(sb, ["worktree", "land", "story-01-01-a"]);
+
+  assert.notEqual(res.code, 0, res.out);
+  assert.match(res.out, /GitHub did not report the head commit of its merged pull request #9 — nothing was removed/);
+  assert.ok(fs.existsSync(wt), "the worktree stays");
+  assert.notEqual(git(sb.repo, ["branch", "--list", "story-01-01-a"]).trim(), "", "the branch stays");
+  assert.equal(mainSha(sb.repo), before);
+});
+
 // Criteria 1 and 2 at closure: flow-run closes a story with `worktree
 // autoland`, which reads the setting. Two sibling chains: s1 stays in the
 // primary checkout, s2 gets its own worktree and closes there.
@@ -400,8 +554,8 @@ s2
 2. [story-01-02-b](story-01-02-b/story.md)
 `;
 
-function closedInItsWorktree(t, config) {
-  const sb = sandbox(t, baseState(), {
+function closedInItsWorktree(t, config, state = baseState()) {
+  const sb = sandbox(t, state, {
     config: { validation: { commands: ['node -e "process.exit(0)"'] }, ...config },
     index: SIBLINGS_INDEX,
   });
@@ -444,6 +598,31 @@ test("closing a story under ship: story ships its branch through one PR, arms au
   assert.match(res.out, /Shipped \(ship: story\): chain s2 goes out through its own pull request — nothing was merged locally/);
   assert.equal(mainSha(sb.repo), before, "nothing merged locally");
   assert.ok(fs.existsSync(wt), "the worktree stays until the PR is merged");
+});
+
+// Round 1 review, P3: a watch that stops early (time limit, killed) says
+// that `ai-flow ship` can be run again.
+test("closing a story under ship: story whose watch reaches the time limit says ai-flow ship can be run again", { skip }, (t) => {
+  const { sb, wt, epic, story } = closedInItsWorktree(t, { ship: "story" }, baseState({ planLimit: true, prChecks: [{ name: "test", bucket: "pending" }] }));
+  Object.assign(sb.env, { CODING_FLOW_WATCH_POLL_MS: "20", CODING_FLOW_WATCH_TIMEOUT_MS: "200" });
+
+  const res = cli(sb, ["worktree", "autoland", "--epic", epic, "--story", story], wt);
+
+  assert.equal(res.code, 0, res.out);
+  assert.equal(sb.prCalls("merge").length, 0);
+  assert.match(res.out, /The PR is still open: `ai-flow ship` can be run again from .*story-01-02-b — it updates the same PR and resumes the watch/);
+});
+
+test("closing a story under ship: story whose watch is killed says ai-flow ship can be run again", { skip }, (t) => {
+  const { sb, wt, epic, story } = closedInItsWorktree(t, { ship: "story" }, baseState({ planLimit: true, killWatch: true }));
+
+  const res = cli(sb, ["worktree", "autoland", "--epic", epic, "--story", story], wt);
+
+  assert.notEqual(res.code, 0, res.out);
+  assert.equal(sb.prCalls("merge").length, 0);
+  assert.match(res.out, /ship was interrupted \(SIGTERM\)/);
+  assert.match(res.out, /`ai-flow ship` can be run again from .*story-01-02-b — it updates the same PR and resumes the watch/);
+  assert.ok(fs.existsSync(wt), "the worktree stays");
 });
 
 test("closing a story under ship: manual (or no setting) opens no PR and lands locally, as today", { skip }, (t) => {
