@@ -59,3 +59,14 @@ repo; payload scan for env values set in the test.
 ```bash
 npm test
 ```
+
+## Review rounds
+
+### Round 1 — FAIL (lens: what a user-declared notify command can leak, hang or break)
+
+- **P1 — Windows CI goes red.** `test/notify.test.js` (hang test, `echo NOISE; exit 3`, `cat >`) relies on `/bin/sh` syntax, `/proc` and `sleep`; on win32 a string command runs through `cmd.exe`. Fix: skip the shell-syntax tests on `win32` like other suites do; keep the argv-based recorder tests on every platform.
+- **P2 — Windows timeout leaves grandchildren alive.** `notify-runner.js` `child.kill` ends only `cmd.exe`, while `docs/rules-and-limits.md` claims `/bin/sh -c` and a group kill. Fix: `taskkill /pid <pid> /T /F` on win32, and document how a string runs on each platform.
+- **P3 — "already landed" sends nothing, untested.** Add a test that lands twice and asserts one event.
+- **P3 — `report` may name a path outside the repository** (`path.relative` gives `../..`, another drive stays absolute). Drop `report` when it is not inside root.
+- **P3 — `oneLine` strips only C0 and DEL.** Widen to C1 (U+0080–U+009F) and bidi overrides (U+202A–U+202E, U+2066–U+2069).
+- **P3 — `XDG_CONFIG_HOME` chooses the config file read.** One sentence in the spec Security section / docs.
