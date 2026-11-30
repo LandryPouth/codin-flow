@@ -31,7 +31,8 @@ const RULES = [
   // .coding-flow/config.json
   { key: "storage", file: "config", scope: "project", default: "local", cap: "`local` or `github` (reserved)", doc: "Where epics and stories live." },
   { key: "branchPerEpic", file: "config", scope: "project", default: true, cap: "advisory: status warns on the default branch", doc: "One epic, one branch, never main." },
-  { key: "autoMergeEpic", file: "config", scope: "project", default: false, doc: "ship merges the epic's PR once every story is proven." },
+  { key: "ship", file: "config", scope: "project", default: "manual", story: "29-09", cap: "`manual`, `story` or `epic`", doc: "How a proven story reaches the base: by hand, its own auto-merged PR, or the epic's." },
+  { key: "autoMergeEpic", file: "config", scope: "project", default: false, doc: "Alias: `true` reads as `ship: \"epic\"` when `ship` is not set." },
   { key: "protectBranches", file: "config", scope: "project", default: true, story: "29-08", doc: "init and ship protect the GitHub base with the CI checks as required checks." },
   { key: "skills", file: "config", scope: "project", default: "project", cap: "`plugin` or `project`", doc: "Where the skills come from." },
   { key: "install", file: "config", scope: "project", default: "full", cap: "`full` or `minimal`", doc: "How much of the tool this project installed." },

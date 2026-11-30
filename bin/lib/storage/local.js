@@ -222,4 +222,4 @@ function createLocalStorage(cwd) {
   };
 }
 
-module.exports = { createLocalStorage, inferStoryStatus, storyTitle, writtenStatus };
+module.exports = { createLocalStorage, inferStoryStatus, readWrittenStatus, storyTitle, writtenStatus };

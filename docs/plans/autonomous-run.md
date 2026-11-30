@@ -214,6 +214,17 @@ per-repository branches).
 - [ ] 30-04 the workspace guard holds in each repo  - [ ] 30-06 a workspace is installed in one command
 - [ ] 30-05 one PR per repo and a status that sees them
 
+### Wave 2d — the factory decides (epic 37) · before wave 3 and epic 20 (maintainer, 2026-11-30: "planifie l'epic et passe-la avant l'epic 20")
+
+The agent decides everything it can alone, writes each decision down and keeps going. Secrets, production, money, deleting data, publishing and irreversible product choices are the maintainer's, and park only the story that needs the answer. Epic 20 (20-05's `## Needs you`) consumes the shape this epic defines.
+
+Order: 37-01 (walking skeleton) → 37-02 ∥ 37-04 → 37-03 → 37-05 (after 37-01).
+
+- [ ] 37-01 a decision is written down
+- [ ] 37-02 the policy says whose call it is (STRICT)  - [ ] 37-04 the skills decide instead of asking
+- [ ] 37-03 a parked story does not stop the run
+- [ ] 37-05 what was decided alone is read after
+
 ### Wave 3 — first driven run (step 1) · two lanes
 
 Lane A (serial, the order the factory plan fixes): 18-01 journal → 19-01 a

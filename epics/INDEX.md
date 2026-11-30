@@ -102,7 +102,7 @@ the proof-derived state comes from `ai-flow status`.
 - 26-06 · The rules are printed with their source · done
 - 26-07 · We need you · done
 - 26-08 · Init shows the rules it applies · done
-- 26-09 · A moved folder is checked too · planned
+- 26-09 · A moved folder is checked too · in-progress
 - 26-10 · Notifications reach you before the factory · —
 
 ### Epic 27 — The run knows why it stopped (`epics/epic-27-the-run-knows-why-it-stopped/`)
@@ -117,7 +117,7 @@ the proof-derived state comes from `ai-flow status`.
 
 ### Epic 28 — What to build next (`epics/epic-28-what-to-build-next/`)
 
-- 28-01 · Ideas from the repo · planned
+- 28-01 · Ideas from the repo · in-progress
 - 28-02 · Ideas judged on demand · planned
 
 ### Epic 29 — What the agent cannot fake (`epics/epic-29-what-the-agent-cannot-fake/`)
@@ -168,6 +168,23 @@ the proof-derived state comes from `ai-flow status`.
 - 35-01 · Worktrees show in Herdr · done
 - 35-02 · A served app has an address · —
 - 35-03 · The address reaches your tailnet · —
+- 35-04 · A removed worktree leaves Herdr · planned
+
+### Epic 36 — What the cap left (`epics/epic-36-what-the-cap-left/`)
+
+- 36-01 · A proof check that cannot read fails closed · planned
+- 36-02 · A regex does not stretch a function · planned
+- 36-03 · The scan is quiet on ordinary code · planned
+- 36-04 · The fake gh answers like GitHub · planned
+- 36-05 · The suite holds under load · planned
+
+### Epic 37 — The factory decides (`epics/epic-37-the-factory-decides/`)
+
+- 37-01 · A decision is written down · —
+- 37-02 · The policy says whose call it is · —
+- 37-03 · A parked story does not stop the run · —
+- 37-04 · The skills decide instead of asking · —
+- 37-05 · What was decided alone is read after · —
 
 <!-- coding-flow:index:end -->
 

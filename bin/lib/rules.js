@@ -12,7 +12,7 @@ const { isDeepStrictEqual } = require("util");
 
 const { cwd } = require("./context");
 const { log, fail } = require("./util");
-const { readConfigReport } = require("./config");
+const { readConfigReport, shipMode } = require("./config");
 const { readHarnessConfig, harnessMode } = require("./harness-config");
 const { RULES, ruleFor, defaultOf } = require("./rules-registry");
 
@@ -59,6 +59,13 @@ const RESOLVERS = {
   "docs.check.include": (read) => docsCheck().docsCheckSettings(read.config).include,
   "docs.check.exclude": (read) => docsCheck().docsCheckSettings(read.config).exclude,
   "docs.check.ignorePaths": (read) => docsCheck().docsCheckSettings(read.config).ignorePaths,
+  ship: (read) => shipMode(read.config),
+};
+
+// Story 29-09: a key read through an older one when the project does not set
+// it — where its value came from, or null when the alias is not in play.
+const ALIASED = {
+  ship: (read) => (read.raw.config.autoMergeEpic === true ? "project (autoMergeEpic: true → epic)" : null),
 };
 
 // Where the guard took the primary lock from when it is not this checkout's
@@ -166,7 +173,7 @@ function sourced(rule, read, value, standing) {
   const inFile = has(read.raw[rule.file], rule.key) && !(rule.auto && isDeepStrictEqual(raw, defaultOf(rule.key)));
   const source = standing.reason ? `auto: ${standing.reason}` : "default";
 
-  if (!inFile) return { value, source };
+  if (!inFile) return { value, source: (ALIASED[rule.key] && ALIASED[rule.key](read)) || source };
   // Every consumer compares the mode with "strict" only.
   if (rule.key === "mode" && value === "fast") return { value, source: "project (treated as standard)" };
   if (isDeepStrictEqual(value, raw)) return { value, source: "project" };

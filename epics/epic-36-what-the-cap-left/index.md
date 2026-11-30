@@ -16,7 +16,7 @@ orchestrator of the unattended run on 2026-11-29, after the maintainer asked:
 
 - In: the round-4 and confirmation leftovers of 19-11, 29-01 and 29-09; the
   function-size heuristic misreading a regex inside a template literal (29-04,
-  2026-11-29); tests that fail under load and pass alone.
+  2026-11-29); tests that fail under load and pass alone; a timed-out verify that leaves its suite running (seen 3 times on 2026-11-29).
 - Out: any widening of what 19-11, 29-01 or 29-09 claim beyond the items listed.
 
 Backbone: a proof is read → a function is measured → the diff is scanned → a PR
@@ -32,6 +32,7 @@ ship-story, test timing), so they can run in parallel.
 3. [story-36-03-the-scan-is-quiet-on-ordinary-code](story-36-03-the-scan-is-quiet-on-ordinary-code/story.md) — 29-01's round-4 false positives and misses *(STANDARD)*
 4. [story-36-04-the-fake-gh-answers-like-github](story-36-04-the-fake-gh-answers-like-github/story.md) — 29-09's leftovers *(STANDARD — test fidelity)*
 5. [story-36-05-the-suite-holds-under-load](story-36-05-the-suite-holds-under-load/story.md) — no test depends on the machine's speed *(STANDARD)*
+6. [story-36-06-a-timed-out-verify-leaves-nothing-running](story-36-06-a-timed-out-verify-leaves-nothing-running/story.md) — a timed-out command's children are killed on POSIX too *(STRICT — kills processes)*
 
 ## Readiness
 
