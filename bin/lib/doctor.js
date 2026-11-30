@@ -418,6 +418,52 @@ function checkReleaseTag(warnings) {
   });
 }
 
+// Story 31-05: a project hook that runs the suite verify already ran tests one
+// tree twice. Read the pre-commit and pre-push hooks git would run (core.hooksPath
+// or .git/hooks) and warn when one runs a validation command with no
+// `ai-flow proved` before it. A warning only: the hook is the user's.
+const PROVED_CALL = /\b(?:ai-flow(?:\.js)?|coding-flow)\s+proved\b|tree-proved/;
+
+function hookCommandsOf() {
+  let commands = [];
+  try {
+    commands = require("./validation-run").resolveCheckCommands({}).commands || [];
+  } catch {
+    return [];
+  }
+  // `npm run test` and `npm test` are one command, whichever the hook spells.
+  const aliases = commands.flatMap((command) => {
+    const npm = /^npm (?:run )?test$/.test(command);
+    return npm ? ["npm run test", "npm test"] : [command];
+  });
+  return [...new Set(aliases)];
+}
+
+function checkHookReruns(warnings) {
+  const hooksDir = gitQuiet(["rev-parse", "--git-path", "hooks"]);
+  const commands = hooksDir ? hookCommandsOf() : [];
+  for (const hook of commands.length ? ["pre-commit", "pre-push"] : []) {
+    const file = path.resolve(cwd, hooksDir, hook);
+    let text;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    const lines = text.split(/\r?\n/).filter((line) => !/^\s*#/.test(line));
+    const runs = commands.find((command) => lines.some((line) => line.includes(command)));
+    if (!runs || lines.some((line) => PROVED_CALL.test(line))) continue;
+    const shown = toPortable(path.relative(cwd, file));
+    warnings.push({
+      code: "hook_reruns_suite",
+      file: shown,
+      message:
+        `${shown} runs \`${runs}\` without \`ai-flow proved\`, so a tree verify already proved is tested again — ` +
+        `write \`ai-flow proved --hook ${hook} || ${runs}\` in its place`,
+    });
+  }
+}
+
 // The epic/story number is picked from a local, unsynced scan of `epics/` at
 // plan time. Two people branching from the same base can independently land
 // on `epic-05-` (or the same story number inside one epic) with different
@@ -990,6 +1036,7 @@ function collectMinimalReport({ strict = false } = {}) {
   const codexProbe = checkCodexSandbox(errors, warnings);
   checkOpenCodeWiring(errors, warnings, notes);
   checkReleaseTag(warnings);
+  checkHookReruns(warnings);
   checkStoryLinks(warnings);
   checkEpicIndex(warnings);
   checkHumanTodos(errors, warnings);
@@ -1221,6 +1268,7 @@ function collectDoctorReport({ strict = false } = {}) {
   checkGeneratedDirectories(warnings);
   checkOriginHead(warnings);
   checkReleaseTag(warnings);
+  checkHookReruns(warnings);
   checkEvidenceAndRecovery(warnings, notes);
   checkNotifyConfig(warnings);
   checkGuard(errors, warnings);

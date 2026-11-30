@@ -53,25 +53,64 @@ This repository already skips its own pre-push suite on a proved tree (19-11,
 
 ## Acceptance Criteria
 
-- [ ] Given a green verify on the current tree and a clean worktree, when
+- [x] Given a green verify on the current tree and a clean worktree, when
       `ai-flow proved --hook pre-push` reads pre-push lines for HEAD, then it exits 0 and
       says "already proved"; given one more edit, then it exits 1 and says why.
-- [ ] Given a green verify, then everything staged and nothing unstaged in tracked files,
+- [x] Given a green verify, then everything staged and nothing unstaged in tracked files,
       when `ai-flow proved --hook pre-commit` runs, then it exits 0; given an unstaged
       change, or a staged tree different from the proved one, then it exits 1.
-- [ ] Given a red last verify on this tree, or an unreadable run file, then `proved` exits
+- [x] Given a red last verify on this tree, or an unreadable run file, then `proved` exits
       1 for both hooks.
-- [ ] Given this repository's `.githooks/pre-push`, then it behaves exactly as before, and
+- [x] Given this repository's `.githooks/pre-push`, then it behaves exactly as before, and
       the existing tree-proved tests pass unchanged.
-- [ ] Given a project whose pre-commit hook runs `npm test` without `ai-flow proved`, then
+- [x] Given a project whose pre-commit hook runs `npm test` without `ai-flow proved`, then
       `doctor` warns and names the fix; given a hook that calls `ai-flow proved` first,
       then it does not warn.
-- [ ] Given a review round with only P3 findings, then `/flow-review` says PASS, and
+- [x] Given a review round with only P3 findings, then `/flow-review` says PASS, and
       `review capture --verdict pass --p3 2` is accepted without a new round. Given a
       round with a P1, then FAIL as today.
-- [ ] Given the flow-run and flow-review skills, then they state the after-PASS rule (fix
+- [x] Given the flow-run and flow-review skills, then they state the after-PASS rule (fix
       or decline each P3, one verify, no new round unless the fix goes beyond the finding),
       and `plugin check` is in sync.
+
+## Decisions
+
+- **pre-commit compares the staged tree's token, computed the same way.** The tree
+  token (`identity.js`) hashes the top-level listing of the *working tree* (tracked
+  changes plus untracked, non-ignored files) minus `.coding-flow/`, `epics/`,
+  `specs/`, `.specify/`. pre-commit computes `stagedTreeToken`: `git write-tree` of
+  a throwaway copy of the index (the real index is never written), then the same
+  listing hash (`tokenOfTree`, extracted from `computeTreeToken`). Equal tokens mean
+  verify ran exactly the tree being committed. An untracked file verify saw but the
+  commit leaves out makes the tokens differ, so it is not proved — correct, the tests
+  may have read it. `--git-path index` honours `GIT_INDEX_FILE`, so `git commit -a`
+  and `git commit <paths>` (temporary index) are judged on what they commit.
+- **"Nothing unstaged in tracked files" excludes the dirs outside the token.**
+  `git diff --name-only` with the token's exclude pathspecs: an unstaged
+  `## Status: done` in the story file, or a ledger written by verify, does not stop
+  the proof, because the token never counted them.
+- **`proved` is a core module** (`bin/lib/proved.js`): it needs only audit,
+  identity and policy-fingerprint, no story data. `scripts/tree-proved.js` keeps
+  its `judgeTree` export and its exact output; it reads stdin through the module,
+  which skips stdin only when it is a terminal.
+- **No `--hook`: the working tree as it stands**, with no commit or push
+  conditions — a read-only "is what I have proved" query that never waits on stdin.
+- **An unknown `--hook` is refused with exit 1**, so `proved --hook typo || npm test`
+  still runs the suite.
+- **`review capture` needed no code change.** It already accepts a pass with P2/P3
+  counts and no `--accept`; 19-09's round rule after a fail is unchanged. What made
+  a nit cost a round was the order: a pass captured before the P3 fix goes stale when
+  the fix moves the tree. The skills now say to capture the pass once the P3s are
+  fixed or declined and the one verify ran, so the review names the fixed tree. New
+  tests pin the behaviour (P3-only pass, P3 pass as the round after a fail, P1
+  still refused).
+- **doctor's test command** is what verify would run (`resolveCheckCommands`:
+  `config.validation`, else the package.json scripts), with `npm test` and
+  `npm run test` treated as one. A line counts only if it is not a comment; a hook
+  naming `ai-flow proved`, `ai-flow.js proved`, `coding-flow proved` or
+  `tree-proved` is not warned about (this repository's own pre-push).
+- **develop was merged into the story branch** before starting: 19-11 and 36-01,
+  whose code this story moves, were on develop and not on the 31-01/31-02 base.
 
 ## Commands
 
@@ -81,4 +120,40 @@ npm test
 
 ## Result
 
+What changed:
+
+- `bin/lib/proved.js` (new, core): 19-11's judgement (`judgeToken`, `judgeTree`)
+  moved from `scripts/tree-proved.js`, plus `judgeIndex` (pre-commit) and the
+  `ai-flow proved` command; `bin/lib/identity.js` gains `stagedTreeToken` and
+  `tokenOfTree` (extracted, same hash); `scripts/tree-proved.js` is a thin wrapper.
+- CLI: `bin/ai-flow.js`, `bin/lib/usage.js` (usage line, flag list),
+  `bin/lib/commands.js` (help entry).
+- `bin/lib/doctor.js`: `checkHookReruns`, warning `hook_reruns_suite`.
+- Skills: `flow-review` (Severity: the verdict depends on P0–P2; Output: when a
+  P3-only pass is captured), `flow-run` (Review Before Done: the after-PASS rule);
+  `plugin sync`; one eval prompt each.
+- Docs: `docs/QUICKSTART.md` (the project hooks), `docs/rules-and-limits.md`
+  (two rows), `docs/contributing.md` (module table), `CHANGELOG.md`.
+
+Tests run (named files only, no full suite):
+`test/proved.test.js` (9, new), `test/review-rounds.test.js` (13, one new),
+`test/pre-push-hook.test.js` and `test/proof-reuse-in-process.test.js` (unchanged,
+green), `test/layering.test.js`, `test/cli-help.test.js`, `test/plugin.test.js`,
+`test/skill-evals.test.js`, `test/ceremony.test.js`, `test/review.test.js`,
+`test/review-verdicts.test.js`. `plugin check` in sync.
+
+| Acceptance criterion | Test |
+| --- | --- |
+| pre-push: proved tree exits 0 "already proved"; one more edit exits 1 with why | `proved.test.js` — "proved --hook pre-push: …" |
+| pre-commit: all staged exits 0; unstaged change or another staged tree exits 1 | `proved.test.js` — "proved --hook pre-commit: everything staged …", "… untracked, unstaged …", "… story text …", and the end-to-end `git commit -a` hook test |
+| red last verify or unreadable run file exits 1 for both hooks | `proved.test.js` — "a red last verify, or an unreadable run file …" |
+| this repository's pre-push behaves as before; tree-proved tests unchanged | `pre-push-hook.test.js`, `proof-reuse-in-process.test.js` (not edited, green) |
+| doctor warns on `npm test` without `ai-flow proved`, names the fix; not with it | `proved.test.js` — the two doctor tests |
+| P3-only round is PASS; `capture --verdict pass --p3 2` without a new round; P1 still FAIL | `review-rounds.test.js` — "a pass with only P3 findings …"; skill text in `flow-review/SKILL.md` (Severity) |
+| skills state the after-PASS rule; `plugin check` in sync | `flow-run/SKILL.md` (Review Before Done), `flow-review/SKILL.md` (Output); `plugin.test.js` |
+
 ### Rollback Notes
+
+Revert the story's commit. `scripts/tree-proved.js` goes back to holding the
+judgement itself; no data format changed (run files, ledger and review evidence are
+read and written as before), so nothing needs migrating.

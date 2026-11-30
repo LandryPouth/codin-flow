@@ -251,3 +251,30 @@ test('a pass after a fail with an open P1 and no new round names both refusals',
   assert.match(res.output, /a failed review is cleared by a new review of the whole diff, not by verify alone/);
   assert.match(res.output, /--round 2/);
 });
+
+// Story 31-05: a nit costs no round. A pass whose findings are all P3 is captured
+// as is, with no new round after it; 19-09's round rule still holds after a fail,
+// and an open P1 still refuses the pass.
+test('a pass with only P3 findings is captured without a new round; after a fail it is that fail\'s next round', (t) => {
+  const { repo, storyRel } = repoWithStory(t);
+  const first = capture(repo, storyRel, '--verdict', 'pass', '--p3', '2', '--json');
+  assert.equal(first.code, 0, first.output);
+  const evidence = JSON.parse(first.output);
+  assert.equal(evidence.round, 1);
+  assert.equal(evidence.findingCounts.p3, 2);
+  assert.equal(evidence.acceptedRisk, undefined, 'nothing to accept');
+  assert.equal(storyOf(repo, storyRel).review, 'pass');
+
+  const { repo: failed, storyRel: story } = repoWithStory(t);
+  capture(failed, story, '--verdict', 'fail', '--p1', '1');
+  const unround = capture(failed, story, '--verdict', 'pass', '--p3', '2');
+  assert.notEqual(unround.code, 0, 'a fail is still cleared by a review round');
+  assert.match(unround.output, /--round 2/);
+  const next = capture(failed, story, '--verdict', 'pass', '--p3', '2', '--round', '2', '--json');
+  assert.equal(next.code, 0, next.output);
+  assert.equal(JSON.parse(next.output).acceptedRisk, undefined);
+
+  const p1 = capture(repo, storyRel, '--verdict', 'pass', '--p1', '1', '--p3', '2');
+  assert.notEqual(p1.code, 0, 'an open P1 still refuses the pass');
+  assert.match(p1.output, /1 P1 are open/);
+});

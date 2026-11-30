@@ -64,6 +64,7 @@ modules in `bin/lib/`. **No runtime dependencies.**
 | `lib/evidence.js` | Preflight, story evidence check, `verifyStoryOnce`, fingerprints, reuse, writing |
 | `lib/harness-report.js` | Printing the check report and the verify verdict |
 | `lib/identity.js` | Git provenance (commit, branch, author, dirty, PR) injected into every proof |
+| `lib/proved.js` | `proved`: was the tree a hook commits or pushes already proved green by `verify` (story 31-05; `scripts/tree-proved.js` wraps it for this repository's pre-push) |
 | `lib/guard.js` | Deterministic PreToolUse hook (refusal of blocked paths / secrets before write) |
 | `lib/settings.js` | Idempotent merge/upgrade of the `guard` hook into `.claude/settings.json` (resolved binary, npx fallback) |
 | `lib/audit.js` | Append-only ledger, `docs/AUDIT.md` export, `--check` gate, `--decisions` cross-epic ADR view (`docs/DECISIONS.md` export) |

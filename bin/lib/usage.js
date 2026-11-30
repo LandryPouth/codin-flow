@@ -59,6 +59,7 @@ const USAGE = `  ai-flow init [--target claude|codex|gemini|opencode|antigravity
                (--auto-merge on GitHub may first protect the base: its CI checks required, nothing weakened)
   ai-flow protect [--branch name]... [--dry-run] [--json]   (GitHub: require the CI checks on the default branch and the base)
   ai-flow hook install|uninstall|status [--dry-run] [--json]
+  ai-flow proved [--hook pre-push|pre-commit] [--json]   (read-only: exit 0 when the tree a hook commits or pushes was proved green by verify)
   ai-flow commands [--json]
   ai-flow uninstall [--global] [--dry-run] [--force] [--json]
   ai-flow list-skills [--json]
@@ -99,6 +100,8 @@ const FLAGS = {
   // Read-only, but its one flag is easy to mistype into an empty-looking answer.
   todo: ["--json", "--all", "--dry-run", "--reason", "--help", "-h"],
   story: ["--story", "--budget", "--json", "--help", "-h"],
+  // A hook's guard: a mistyped flag must not read as "not proved" forever.
+  proved: ["--hook", "--json", "--help", "-h"],
   // Writes outside the repository: a mistyped flag must not run the write.
   vault: ["--adopt", "--dry-run", "--json", "--help", "-h"],
   ideas: ["--json", "--dry-run", "--help", "-h"],

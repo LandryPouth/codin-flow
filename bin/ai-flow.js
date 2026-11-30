@@ -1123,6 +1123,8 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
   runCommand({ getFlagValue, flags });
 } else if (command === "hook") {
   hookCommand({ commandArgs, flags, cwd });
+} else if (command === "proved") {
+  require("./lib/proved").provedCommand({ cwd, getFlagValue, flags, log, fail });
 } else if (command === "commands") {
   printCommands({
     json: flags.has("--json"),

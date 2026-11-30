@@ -159,25 +159,56 @@ function computeTreeToken(cwd) {
   }
 
   const tree = workingTreeTree(cwd, head);
+  return tree ? tokenOfTree(cwd, tree) : null;
+}
 
-  if (!tree) {
-    return null;
-  }
-
+// The token of a git tree object: its top-level listing minus the evidence and
+// story dirs, hashed. Each line: "<mode> <type> <objectid>\t<name>"; any source
+// change flips a subtree object id and the token.
+function tokenOfTree(cwd, tree) {
   const listing = tryExec("git", ["ls-tree", tree], cwd);
 
   if (listing == null) {
     return null;
   }
 
-  // Each line: "<mode> <type> <objectid>\t<name>". Drop the evidence and story dirs, then
-  // hash the rest: any source change flips a subtree object id and the token.
   const source = listing
     .split(/\r?\n/)
     .filter((line) => line && !OUTSIDE_TOKEN.has(line.split("\t")[1]))
     .join("\n");
 
   return crypto.createHash("sha256").update(source).digest("hex").slice(0, 40);
+}
+
+// Story 31-05: the token of the tree the index would commit — the same hash as
+// the working-tree token, over `git write-tree` of the index instead of the
+// working tree. A pre-commit hook compares it with the last green verify's
+// token: equal means verify ran exactly the tree being committed (untracked
+// files included, since the verify's token counted them). `--git-path index`
+// honours GIT_INDEX_FILE, which git sets for `commit -a` and `commit <paths>`.
+// The tree is written from a throwaway copy, so the real index is never written.
+function stagedTreeToken(cwd) {
+  const index = gitField(cwd, ["rev-parse", "--git-path", "index"]);
+
+  if (!index) {
+    return null;
+  }
+
+  let dir = null;
+
+  try {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "coding-flow-index-"));
+    const tempIndex = path.join(dir, "index");
+    copyIndex(path.resolve(cwd, index), tempIndex);
+    const tree = tryExec("git", ["write-tree"], cwd, { ...process.env, GIT_INDEX_FILE: tempIndex });
+    return tree ? tokenOfTree(cwd, tree) : null;
+  } catch {
+    return null;
+  } finally {
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
 }
 
 // Recomputes the working-tree token for the current state, for freshness checks
@@ -352,5 +383,5 @@ function projectPathsFromTop(cwd) {
 const fromTop = (top, root) => (file) => path.relative(root, path.join(top, file)).split(path.sep).join("/");
 
 module.exports = {
-  captureIdentity, currentTreeToken, workingTreeSnapshot, changedPaths, projectPathsFromTop, fromTop, snapshotBlob, snapshotRootsDigest,
+  captureIdentity, currentTreeToken, stagedTreeToken, EXCLUDE_PATHSPECS, workingTreeSnapshot, changedPaths, projectPathsFromTop, fromTop, snapshotBlob, snapshotRootsDigest,
 };
