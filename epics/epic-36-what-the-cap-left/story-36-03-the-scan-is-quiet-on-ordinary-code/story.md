@@ -91,3 +91,12 @@ Multi-line import walk-up sound; existing tests untouched; new behaviour pinned 
 - [x] **P2 — the default `testGlobs` hide placeholders with no harness change** (`**/spec/**`, `**/e2e/**`, `**/test/**`…): `src/spec/openapi.ts` → 0 findings. Fix: widen by `testGlobs` for `test.only` only; for placeholders keep the name regex (or root `test/`, `tests/`).
 - [x] **P2 — `stub` narrowed too far** (`scan.js:66`): 6 of 8 common messages missed ("stub implementation", "This is a stub", "TODO stub", "stub - fill later", "method stub", "stubbed out"). Fix: also `stub`/`stubbed` as first word, or last word (optionally after `is a`) before `.`/`!`; keep "Cannot restore a stub that was never wrapped" quiet; add the cases.
 - [x] **P3 — no eval case covers the new skill bullet** (`evals/cases/flow-run.json`): add one where a scan finding is fixed or suppressed with a reason.
+
+### Round 2 — PASS (lens: is the fix sound, is the story still quiet?)
+
+Round 1 bypasses retried with variants (rename + header, back-and-forth renames, imported generated file, broken base harness): all caught or listed in `skipped`; on four real projects' long ranges, develop and the branch give the same findings; 8 of 9 mutations killed. P3s to fix, then a focused confirmation:
+
+- [ ] **P3 — the header check reads line 1, not the base**: deleting lines above a base `// @generated` comment brings it to line 1 without adding it. Fix: for a file that is not new, honour the header only if the base's line 1 already matched (`git show <base>:<path>`); this also scans a regenerated header's changed lines no more.
+- [ ] **P3 — the default-globs fallback is untested** (`scanForVerify` ~482): verify test with no base harness, tree `testGlobs: []`, `it.only` in `test/pay.js` still found.
+- [ ] **P3 — the stub first/last-word rule is noisy** ("stub server started", "Stub not found", "Unknown stub", "Invalid pay stub"…): last word only after `is a|a|method|TODO`, first word only as `stub(bed)` followed by `:`/`-`/`.`/`!`/end or `out|implementation`; keep the six round 1 misses caught; add the noisy cases as quiet.
+- [ ] **P3 — `scanForVerify`'s `root` is unused by `readBaseHarness`** (reads `context.cwd`): pass the root through.
