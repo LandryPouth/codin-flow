@@ -299,6 +299,24 @@ function removeStaleTemps(file) {
   }
 }
 
+// Windows refuses to rename over a file another process holds open (EPERM,
+// EACCES, EBUSY): a reader of the record (`serve --list`, another serve) holds
+// it only for a read, so the rename is retried briefly before it fails.
+const RENAME_RETRY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+const RENAME_RETRY_DELAYS_MS = [10, 20, 40, 80, 160, 320];
+
+function renameOver(from, to, { platform = process.platform, rename = fs.renameSync } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rename(from, to);
+      return;
+    } catch (err) {
+      if (platform !== "win32" || !RENAME_RETRY_CODES.has(err.code) || attempt >= RENAME_RETRY_DELAYS_MS.length) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, RENAME_RETRY_DELAYS_MS[attempt]);
+    }
+  }
+}
+
 function writeRecords(checkout, records) {
   const list = records.filter((record) => isAlive(record.pid));
   const file = recordPath(checkout);
@@ -323,7 +341,7 @@ function writeRecords(checkout, records) {
   const temp = `${file}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(temp, `${JSON.stringify({ version: 1, createdDir, processes: list }, null, 2)}\n`);
-    fs.renameSync(temp, file);
+    renameOver(temp, file);
   } catch (err) {
     fs.rmSync(temp, { force: true });
     throw err;
@@ -746,6 +764,7 @@ module.exports = {
   listServers,
   readRecords,
   writeRecords,
+  renameOver,
   recordPath,
   stopRecordedServers,
   stopLine,

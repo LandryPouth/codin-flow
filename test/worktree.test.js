@@ -1016,14 +1016,18 @@ test('a reused pid is never signalled', { skip: POSIX_SERVE, timeout: 30000 }, a
   const [record] = data.processes;
   killGroup(t, record.pid);
 
-  // Same start time, another cwd (checked while the worktree still exists): not ours.
-  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-serve-cwd-'));
-  t.after(() => fs.rmSync(elsewhere, { recursive: true, force: true }));
-  fs.mkdirSync(path.join(elsewhere, '.coding-flow'));
-  fs.writeFileSync(path.join(elsewhere, '.coding-flow', 'worktree-processes.json'), JSON.stringify({ processes: [{ ...record, cwd: repo }] }));
-  const [outcome] = stopRecordedServers(elsewhere);
-  assert.equal(outcome.outcome, 'foreign');
-  assert.equal(pidAlive(record.pid), true);
+  // Same start time, another cwd (checked while the worktree still exists): not
+  // ours. Linux only: the cwd is read from /proc, elsewhere only the start time
+  // is compared (docs/rules-and-limits.md), so this record would match.
+  if (process.platform === 'linux') {
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-serve-cwd-'));
+    t.after(() => fs.rmSync(elsewhere, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(elsewhere, '.coding-flow'));
+    fs.writeFileSync(path.join(elsewhere, '.coding-flow', 'worktree-processes.json'), JSON.stringify({ processes: [{ ...record, cwd: repo }] }));
+    const [outcome] = stopRecordedServers(elsewhere);
+    assert.equal(outcome.outcome, 'foreign');
+    assert.equal(pidAlive(record.pid), true);
+  }
 
   // Another start time: the pid now names another process.
   fs.writeFileSync(file, JSON.stringify({ ...data, processes: [{ ...record, startTime: '1' }] }));

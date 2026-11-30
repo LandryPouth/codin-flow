@@ -14,7 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { CLI, writeServer, startServe, waitFor, pidAlive } = require('./fixtures/serve-fixture');
-const { candidatePorts, listensOnAllInterfaces, parseServeArgs, recordPath, servePortRange, superviseChild, writeRecords } = require('../bin/lib/serve');
+const { candidatePorts, listensOnAllInterfaces, parseServeArgs, recordPath, renameOver, servePortRange, superviseChild, writeRecords } = require('../bin/lib/serve');
 
 const POSIX = process.platform === 'win32' ? 'process groups and signals are POSIX' : false;
 const LINUX = process.platform === 'linux' ? false : '/proc/net is Linux only';
@@ -346,7 +346,11 @@ test('an unrecordable server that ignores SIGTERM is killed after the grace', { 
   assert.equal(await gone, 'SIGKILL', 'SIGTERM ignored: SIGKILL after the grace');
 });
 
-test('a record write replaces the file whole: a reader never sees it half written', (t) => {
+// Windows refuses a rename over a file held open for the whole write; a real
+// reader holds it only for a read, which `renameOver` waits out (test below).
+const RENAME_OVER_OPEN = process.platform === 'win32' ? 'Windows cannot rename over a file held open for the whole test' : false;
+
+test('a record write replaces the file whole: a reader never sees it half written', { skip: RENAME_OVER_OPEN }, (t) => {
   const r = repo(t);
   const file = recordPath(r.root);
   const entry = (port) => ({ pid: process.pid, startTime: 'x', cwd: r.root, port, command: 'c' });
@@ -358,4 +362,26 @@ test('a record write replaces the file whole: a reader never sees it half writte
   assert.equal(JSON.parse(fs.readFileSync(fd, 'utf8')).processes[0].port, 1, 'a reader that opened the file before the write reads the whole previous record');
   assert.deepEqual(records(r.root).map((rec) => rec.port), [2]);
   assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((name) => name.endsWith('.tmp')), [], 'no temp file is left');
+});
+
+test('on Windows a rename refused while a reader holds the record is retried, then fails with the error', () => {
+  const busy = (code, failures) => {
+    let calls = 0;
+    return { rename: () => { calls++; if (calls <= failures) throw Object.assign(new Error(code), { code }); }, calls: () => calls };
+  };
+  for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
+    const r = busy(code, 2);
+    renameOver('a', 'b', { platform: 'win32', rename: r.rename });
+    assert.equal(r.calls(), 3, `${code}: retried until the reader let go`);
+  }
+  const held = busy('EPERM', Infinity);
+  assert.throws(() => renameOver('a', 'b', { platform: 'win32', rename: held.rename }), { code: 'EPERM' });
+  assert.equal(held.calls(), 7, 'a bounded number of tries');
+
+  const posix = busy('EPERM', 1);
+  assert.throws(() => renameOver('a', 'b', { platform: 'linux', rename: posix.rename }), { code: 'EPERM' });
+  assert.equal(posix.calls(), 1, 'never retried elsewhere');
+  const other = busy('ENOENT', 1);
+  assert.throws(() => renameOver('a', 'b', { platform: 'win32', rename: other.rename }), { code: 'ENOENT' });
+  assert.equal(other.calls(), 1, 'another error is not retried');
 });
