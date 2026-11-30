@@ -5,7 +5,9 @@
 // tree a git hook is about to push or commit already proved green by `verify`?
 // Exit 0 when it was, 1 otherwise — so a project hook reads
 // `ai-flow proved --hook pre-push || npm test` and the suite runs once per tree.
-// Prints why either way. Read-only; a check that cannot read fails closed.
+// Prints why either way. Read-only, and with --hook it never writes the git
+// index (without --hook, `git stash create` refreshes it); a check that cannot
+// read fails closed.
 //
 // - pre-push: every pushed commit (the pre-push lines on stdin, `<local ref>
 //   <local sha> <remote ref> <remote sha>`) is HEAD, the working tree is clean,

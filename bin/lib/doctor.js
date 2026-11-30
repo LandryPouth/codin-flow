@@ -427,13 +427,44 @@ function checkReleaseTag(warnings) {
 // `proved; npm test` still runs the suite, a proved call with no --hook judges
 // the working tree only, and another hook's rules are not this hook's. This
 // repository's own pre-push (`scripts/tree-proved.js`, pre-push rules) counts
-// for pre-push only.
+// for pre-push only. Redirections on the proved call (`>/dev/null 2>&1`) do not
+// change that, and a line inside `if ! ai-flow proved --hook <this hook>; then`
+// … `fi` (before any `else`/`elif`) is gated the same way.
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const PROVED_CALL = String.raw`\b(?:ai-flow(?:\.js)?|coding-flow)["']?\s+proved\b`;
+const hookValue = (hook) => String.raw`--hook(?:\s+|=)(["']?)${escapeRegExp(hook)}\1(?=[\s|;&]|$)`;
+// `2>&1`, `>/dev/null`, `&>out`, `>> log`, `<in`: their `&` is not a separator.
+const withoutRedirections = (text) =>
+  text.replace(/(?:\d+|&)?(?:>>?|<)(?:&(?:\d+|-)|\s*[^\s|;&<>()]+)/g, " ");
+
 function gatedBy(hook, prefix) {
-  const proved = String.raw`\b(?:ai-flow(?:\.js)?|coding-flow)["']?\s+proved\b`;
-  const value = String.raw`--hook(?:\s+|=)(["']?)${escapeRegExp(hook)}\1(?=[\s|;&]|$)`;
-  return new RegExp(String.raw`${proved}[^|;&]*${value}[^|;&]*\|\|\s*[({]?\s*$`).test(prefix);
+  return new RegExp(String.raw`${PROVED_CALL}[^|;&]*${hookValue(hook)}[^|;&]*\|\|\s*[({]?\s*$`).test(
+    withoutRedirections(prefix),
+  );
+}
+
+// The indexes of the lines inside `if ! <proved --hook hook>; then` … `fi`,
+// up to an `else`/`elif` of that `if` (those branches run when the tree is proved).
+function linesGatedByIf(hook, lines) {
+  const opens = new RegExp(String.raw`^\s*if\s+!\s+[^|;&]*?${PROVED_CALL}[^|;&]*${hookValue(hook)}[^|;&]*;\s*then\s*$`);
+  const gated = new Set();
+  let depth = 0;
+  let inside = false;
+  lines.forEach((line, index) => {
+    if (depth === 0) {
+      if (opens.test(withoutRedirections(line))) {
+        depth = 1;
+        inside = true;
+      }
+      return;
+    }
+    if (/^\s*if\b/.test(line)) depth += 1;
+    else if (/^\s*fi\b/.test(line)) depth -= 1;
+    else if (depth === 1 && /^\s*(?:else|elif)\b/.test(line)) inside = false;
+    if (depth > 0 && inside) gated.add(index);
+  });
+  return gated;
 }
 
 function runsUngated(hook, text, line, command) {
@@ -473,7 +504,10 @@ function checkHookReruns(warnings) {
       continue;
     }
     const lines = text.split(/\r?\n/).filter((line) => !/^\s*#/.test(line));
-    const runs = commands.find((command) => lines.some((line) => runsUngated(hook, text, line, command)));
+    const gated = linesGatedByIf(hook, lines);
+    const runs = commands.find((command) =>
+      lines.some((line, index) => !gated.has(index) && runsUngated(hook, text, line, command)),
+    );
     if (!runs) continue;
     const shown = toPortable(path.relative(cwd, file));
     warnings.push({

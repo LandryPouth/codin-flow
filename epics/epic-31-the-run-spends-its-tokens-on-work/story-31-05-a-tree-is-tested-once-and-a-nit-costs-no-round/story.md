@@ -135,6 +135,18 @@ This repository already skips its own pre-push suite on a proved tree (19-11,
     `.coding-flow/config.json` or `harness.json` has unstaged changes, since the
     policy fingerprint reads the working copy; the rest of `.coding-flow/` stays out
     of the check.
+- **Round 2 P3s fixed after the PASS (no new round).**
+  - **doctor's gate reads two more correct forms**: redirections on the proved
+    call (`>/dev/null 2>&1`, `&>…`, `>> log`, `<in`) are set aside before the
+    `[^|;&]` check, so their `&` is no separator; a pipe or `;` still warns. A line
+    inside `if ! ai-flow proved --hook <this hook>; then` … `fi` (nested
+    `if`/`fi` counted) is gated up to an `else`/`elif` of that `if`, whose branches
+    run when the tree is proved. `if proved` (no `!`), another hook's name, the
+    `else` branch and a command after `fi` warn. `then` on its own line or a
+    one-line `if …; then npm test; fi` still warn (not named by the finding).
+  - **"never writes the index" says "with `--hook`"** in the CHANGELOG, the
+    `proved.js` header and the rules-and-limits row: without `--hook`,
+    `currentTreeToken` runs `git stash create`, as recorded above.
 - **develop was merged into the story branch** before starting: 19-11 and 36-01,
   whose code this story moves, were on develop and not on the 31-01/31-02 base.
 
@@ -185,6 +197,14 @@ index writes, unstaged policy check), `bin/lib/identity.js` (`withIndexCopy`,
 `CHANGELOG.md`. New tests in `test/proved.test.js`: "`--hook` with no value …",
 "… never write the real index", "… unstaged change to the policy file …", "doctor
 warns unless … gates the test command on its line". No test edited or removed.
+
+Round 2 P3 fixes (after the PASS, no new round): `bin/lib/doctor.js`
+(`withoutRedirections`, `linesGatedByIf`), `bin/lib/proved.js` (header comment),
+`CHANGELOG.md` and `docs/rules-and-limits.md` (the gate's forms, "with `--hook`").
+New test in `test/proved.test.js`: "doctor counts redirections on the proved call
+and an `if ! … proved --hook <this hook>; then … fi` block as a gate" (4 quiet
+forms, 6 that still warn). Ran `test/proved.test.js`, `test/pre-push-hook.test.js`,
+`test/layering.test.js`: 26/26 green; no test edited or removed.
 
 ### Rollback Notes
 

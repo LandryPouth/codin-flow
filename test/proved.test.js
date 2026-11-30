@@ -286,6 +286,27 @@ test('doctor warns unless `ai-flow proved --hook <this hook> ||` gates the test 
   }
 });
 
+test('doctor counts redirections on the proved call and an `if ! … proved --hook <this hook>; then … fi` block as a gate', (t) => {
+  for (const body of [
+    'ai-flow proved --hook pre-commit >/dev/null 2>&1 || npm test',
+    'ai-flow proved --hook pre-commit &>/dev/null || npm test',
+    'if ! ai-flow proved --hook pre-commit; then\n  npm test\nfi',
+    'if ! npx ai-flow proved --hook pre-commit >/dev/null 2>&1; then\n  echo "testing"\n  if [ -n "$CI" ]; then\n    npm test\n  fi\n  npm run test\nfi',
+  ]) {
+    assert.deepStrictEqual(doctorWarnings(projectWithHook(t, body)).warnings, [], body);
+  }
+  for (const body of [
+    'ai-flow proved --hook pre-commit >/dev/null 2>&1; npm test',
+    'ai-flow proved --hook pre-commit 2>&1 | tee log || npm test',
+    'if ! ai-flow proved --hook pre-push; then\n  npm test\nfi',
+    'if ai-flow proved --hook pre-commit; then\n  npm test\nfi',
+    'if ! ai-flow proved --hook pre-commit; then\n  echo ok\nelse\n  npm test\nfi',
+    'if ! ai-flow proved --hook pre-commit; then\n  echo ok\nfi\nnpm test',
+  ]) {
+    assert.equal(doctorWarnings(projectWithHook(t, body)).warnings.length, 1, body);
+  }
+});
+
 test('doctor reads .git/hooks when core.hooksPath is unset', (t) => {
   const dir = projectWithHook(t, null);
   fs.writeFileSync(path.join(dir, '.git', 'hooks', 'pre-push'), '#!/bin/sh\nnpm run test\n');
