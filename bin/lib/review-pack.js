@@ -13,9 +13,9 @@
 // a cut file keeps its hunk headers and names the `--file` command that prints
 // it whole. The contract and the findings are never cut.
 //
-// Function names come from the hunk headers git computes and from the changed
-// lines themselves, never from a parser (D1): zero dependencies, and another
-// language degrades to its hunk headers. Read-only: nothing here writes a file.
+// Function names come from the changed lines and the declaration each sits in,
+// read in the file at HEAD, never from a parser (D1): zero dependencies, and
+// another language degrades to its hunk headers. Read-only: nothing here writes a file.
 
 const path = require("path");
 const { execFileSync } = require("child_process");
@@ -46,8 +46,8 @@ const LOCKFILES = new Set([
 
 const JS_FILE = /\.(?:[cm]?js|jsx|[cm]?ts|tsx)$/i;
 const IDENT = "([A-Za-z_$][\\w$]*)";
-// What declares a function in a JavaScript line: a hunk header (the enclosing
-// top-level line git found) or a changed line.
+// What declares a function in a JavaScript line: a changed line, or the
+// column-0 line a changed line sits under.
 const JS_NAMES = [
   new RegExp(`\\bfunction\\b\\s*\\*?\\s*${IDENT}\\s*\\(`),
   new RegExp(`\\b(?:const|let|var)\\s+${IDENT}\\s*=\\s*(?:async\\s+)?(?:function\\b|\\([^)]*\\)\\s*=>|${IDENT.replace("(", "(?:")}\\s*=>)`),
@@ -133,7 +133,9 @@ function readStoryDiff(workRoot, mergeBase, storyRel) {
     const binary = /^Binary files .* differ$/m.test(chunk);
     const file = { ...entry, chunk, binary, excluded: excludedReason(entry.path, generated, storyRel) };
     if (binary) file.size = blobSize(workRoot, entry.status === "D" ? `${mergeBase}:${entry.oldPath}` : `HEAD:${entry.path}`);
-    Object.assign(file, changedNames(entry.path, tightChunks[index]));
+    const read = (side) =>
+      side === "new" ? (entry.status === "D" ? null : linesAt(workRoot, `HEAD:${entry.path}`)) : linesAt(workRoot, `${mergeBase}:${entry.oldPath}`);
+    Object.assign(file, changedNames(entry.path, tightChunks[index], read));
     return file;
   });
 }
@@ -167,8 +169,8 @@ function blobSize(workRoot, spec) {
 }
 
 // ---------------------------------------------------------------------------
-// Changed function names (D1): from the hunk headers git computes and the
-// changed lines of a `-U0` diff.
+// Changed function names (D1): the `-U0` diff's line ranges, read in the file
+// at either side, with no parser. Other languages keep git's hunk headers.
 // ---------------------------------------------------------------------------
 
 function hunkHeaders(chunk) {
@@ -188,35 +190,65 @@ function jsNamesIn(line) {
   return names;
 }
 
-// A `-U0` diff's hunks: each header (the nearest top-level line git finds
-// *before* the hunk) and the hunk's changed lines, without their `+`/`-`.
-function hunksOf(tightChunk) {
-  const hunks = [];
+// A `-U0` diff's hunk ranges, 1-based: the new side's first line and count,
+// and the old side's, for a hunk that only deletes.
+function hunkRanges(tightChunk) {
+  const ranges = [];
   for (const line of tightChunk.split("\n")) {
-    const header = line.match(/^@@ [^@]* @@ ?(.*)$/);
-    if (header) hunks.push({ header: header[1].trim(), changed: [] });
-    else if (hunks.length && /^[+-]/.test(line)) hunks[hunks.length - 1].changed.push(line.slice(1));
+    const m = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+    if (!m) continue;
+    const count = (raw) => (raw === undefined ? 1 : Number(raw));
+    ranges.push({ oldStart: Number(m[1]), oldCount: count(m[2]), newStart: Number(m[3]), newCount: count(m[4]) });
   }
-  return hunks;
+  return ranges;
 }
 
-// The names a hunk changes. A changed declaration line gives its own name. The
-// header names the function only when the hunk's first changed line sits in a
-// body (indented) and declares nothing: a hunk after an untouched function, or
-// on `module.exports`, has that function as its header too, and starts at the
-// top level.
-function hunkNames(hunk) {
-  const names = hunk.changed.flatMap(jsNamesIn);
-  const first = hunk.changed.find((line) => line.trim());
-  const inBody = first !== undefined && /^\s/.test(first) && !jsNamesIn(first).length;
-  return inBody ? [...jsNamesIn(hunk.header), ...names] : names;
+const isQuiet = (line) => !line.trim() || /^\s*(?:\/\/|\/\*|\*)/.test(line);
+
+// The declaration a line sits in, read from the file itself, not from git's
+// hunk header: git's header is the nearest earlier line starting with a letter,
+// `_` or `$`, so a JSDoc edit or an edit inside an IIFE takes the previous
+// function's name. A declaring line names itself; a blank or comment line names
+// nothing; any other line takes the nearest non-blank, non-comment line at
+// column 0 above it, only when that line declares (a `}`, `(`, `if` or
+// `module.exports = {` there means the line is in no function).
+function enclosingNames(lines, index) {
+  const line = lines[index];
+  if (line === undefined || isQuiet(line)) return [];
+  const own = jsNamesIn(line);
+  if (own.length || !/^\s/.test(line)) return own;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (isQuiet(lines[i]) || /^\s/.test(lines[i])) continue;
+    return jsNamesIn(lines[i]);
+  }
+  return [];
 }
 
-function changedNames(file, tightChunk) {
+function linesAt(workRoot, spec) {
+  const raw = git(workRoot, ["show", spec]);
+  return raw === null ? null : raw.split("\n");
+}
+
+// The names a file's hunks change: each hunk's new-side lines in the file at
+// HEAD; a hunk that only deletes reads its old-side lines in the file at the
+// base. Each side is read once per file, and only when a hunk needs it.
+function jsChangedNames(tightChunk, read) {
+  const sides = {};
+  const side = (key) => (key in sides ? sides[key] : (sides[key] = read(key)));
+  const names = [];
+  for (const range of hunkRanges(tightChunk)) {
+    const [key, start, count] = range.newCount ? ["new", range.newStart, range.newCount] : ["old", range.oldStart, range.oldCount];
+    const lines = side(key);
+    if (!lines) continue;
+    for (let n = start; n < start + count; n += 1) names.push(...enclosingNames(lines, n - 1));
+  }
+  return [...new Set(names)];
+}
+
+function changedNames(file, tightChunk, read) {
   const unique = [...new Set(hunkHeaders(tightChunk).filter(Boolean))];
   if (!JS_FILE.test(file)) return { js: false, names: [], headers: unique };
-  const names = hunksOf(tightChunk).flatMap(hunkNames);
-  return { js: true, names: [...new Set(names)], headers: unique };
+  return { js: true, names: jsChangedNames(tightChunk, read), headers: unique };
 }
 
 // ---------------------------------------------------------------------------

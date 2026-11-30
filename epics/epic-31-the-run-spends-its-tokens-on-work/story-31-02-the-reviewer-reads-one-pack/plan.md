@@ -132,5 +132,43 @@ Criteria 1-3 and 5 hold and are tested; `plugin check` clean; named suites
 (review-pack, story-brief, layering, complexity) 47/47. Criterion 4 still
 lists untouched functions in a common case:
 
-- [ ] P2 (should-fix) bin/lib/review-pack.js:208-213 — an indented first changed line is not proof the hunk sits in the header's body. Git's default funcname header is the nearest earlier line starting with a letter, `_` or `$`, so a hunk in a JSDoc block (` * …` lines, indented by one space) takes the *previous* function, and so does a hunk inside an IIFE or any top-level construct opened by a non-letter line. Reproduced through the CLI: base `function a(){…}`, `/** B does b. */ function b(){…}`, `(function(){ run(1); })();`; the story edits only the JSDoc line and `run(1)` → `src/x.js: a, b`, neither changed. JSDoc above a function is routine in JS/TS. — fix: before trusting the header, read the file at HEAD (old side for a pure deletion) and walk up from the hunk's first line to the nearest non-blank column-0 line: take the header's name only when that line is the header itself (a `}`, `*/`, `/**`, `(`, `})();` in between means the header's function closed or never contained the hunk). At least, treat comment lines (`/^\s*(\*|\/\/|\/\*)/`) as not in a body. Add a test with a JSDoc edit above a non-first function and an IIFE edit, asserting the preceding function is absent.
-- [ ] P3 (nit) bin/lib/review-pack.js:209 — the implementer's known limit: declarations inside string fixtures count as names (this story's pack lists `login, big, first, untouched, Session, logout, added` for `test/review-pack.test.js`). Those lines were really added and the reviewer sees them as test fixtures; D1 rules out a parser. Not a criterion-4 failure — fix: none needed; optionally skip names from lines inside a template literal opened on an earlier changed line.
+- [x] P2 (should-fix) bin/lib/review-pack.js:208-213 — an indented first changed line is not proof the hunk sits in the header's body. Git's default funcname header is the nearest earlier line starting with a letter, `_` or `$`, so a hunk in a JSDoc block (` * …` lines, indented by one space) takes the *previous* function, and so does a hunk inside an IIFE or any top-level construct opened by a non-letter line. Reproduced through the CLI: base `function a(){…}`, `/** B does b. */ function b(){…}`, `(function(){ run(1); })();`; the story edits only the JSDoc line and `run(1)` → `src/x.js: a, b`, neither changed. JSDoc above a function is routine in JS/TS. — fix: before trusting the header, read the file at HEAD (old side for a pure deletion) and walk up from the hunk's first line to the nearest non-blank column-0 line: take the header's name only when that line is the header itself (a `}`, `*/`, `/**`, `(`, `})();` in between means the header's function closed or never contained the hunk). At least, treat comment lines (`/^\s*(\*|\/\/|\/\*)/`) as not in a body. Add a test with a JSDoc edit above a non-first function and an IIFE edit, asserting the preceding function is absent.
+- [x] P3 (nit) bin/lib/review-pack.js:209 — the implementer's known limit: declarations inside string fixtures count as names (this story's pack lists `login, big, first, untouched, Session, logout, added` for `test/review-pack.test.js`). Those lines were really added and the reviewer sees them as test fixtures; D1 rules out a parser. Not a criterion-4 failure — fix: none needed; optionally skip names from lines inside a template literal opened on an earlier changed line.
+
+#### Fixes
+
+- P2: the enclosing function no longer comes from git's hunk header.
+  `changedNames` reads the file at HEAD (`git show HEAD:<path>`, once per
+  file, only for JS/TS) and, for each new-side line of each `-U0` hunk:
+  a declaring line names itself; a blank or comment line (`//`, `/*`, ` *`,
+  `*/`) names nothing; any other line takes the nearest non-blank,
+  non-comment line at column 0 above it, only if that line declares (an
+  IIFE's `(`, `module.exports = {`, `if`, a closing `}` name nothing). A hunk
+  that only deletes reads its old-side lines in the file at the merge base
+  (`git show <base>:<oldPath>`, read only when such a hunk exists). D1 still
+  holds — no parser, zero dependencies; its wording ("from the hunk headers")
+  is now narrower than the code: names come from the `-U0` line ranges read
+  in the file, and the hunk headers stay only for the fallback line (a JS
+  file with no name found) and for other languages. `hunksOf`/`hunkNames` are
+  gone (`hunkRanges`, `enclosingNames`, `jsChangedNames`, `linesAt`).
+  New tests in `test/review-pack.test.js`: a JSDoc-only edit above a
+  non-first function `b` plus an edit inside an IIFE after it → neither `a`
+  nor `b` listed, the file falls to the "no function named" line (fails on
+  the round-1 code, which printed `src/x.js: a, b`); a line deleted inside
+  `trim` → `src/y.js: trim` (base side). The round-1 test still passes.
+  This story's pack now lists `resolveStory, storyDiffBase, changedFilesOf,
+  parseBudget` for `bin/lib/story-brief.js` — each really edited.
+- P3: accepted as a known limit, not fixed: a declaration inside a string or
+  template literal counts as a name (this story's pack lists the fixtures'
+  `login`, `Session`, `added`… for `test/review-pack.test.js`); telling
+  strings apart needs a tokenizer, which D1 rules out.
+
+Known limits of the name reading: a declaration that does not start at
+column 0 encloses nothing (a function nested in another reports the outer
+one; one inside a top-level `if` or an indented namespace reports none);
+a multi-line declaration's continuation lines take the column-0 line above
+them only when it matches a declaration pattern; a column-0 line inside a
+multi-line template string is taken as top level.
+
+Tests: `test/review-pack.test.js` 15/15; with `test/story-brief.test.js`,
+`test/layering.test.js`, `test/complexity.test.js` 49/49.

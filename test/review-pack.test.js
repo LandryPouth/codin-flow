@@ -313,6 +313,42 @@ test('a function inserted after an untouched one, and an edit to module.exports,
   assert.doesNotMatch(jsLine, /\buntouched\b|\bfirst\b|\bLines\b/);
 });
 
+test('a JSDoc edit and an edit inside an IIFE do not list the function before them', (t) => {
+  const repo = project(t, { branch: null });
+  const file = (doc, arg) => [
+    'function a() {', '  return 1;', '}', '',
+    '/**', ` * ${doc}`, ' */', 'function b() {', '  return 2;', '}', '',
+    '(function () {', `  run(${arg});`, '})();', '',
+  ].join('\n');
+  write(repo, 'src/x.js', file('B does b.', 0));
+  commitAll(repo, 'the file exists on the base');
+  git(repo, 'checkout', '-q', '-b', BRANCH);
+  writeStory(repo);
+  write(repo, 'src/x.js', file('B does b, documented better.', 1));
+  commitAll(repo, 'story');
+
+  const out = pack(repo);
+  const jsLine = out.split('\n').find((line) => line.startsWith('  src/x.js'));
+
+  assert.ok(jsLine, out);
+  assert.doesNotMatch(jsLine, /^ {2}src\/x\.js: /, jsLine);
+  assert.match(jsLine, /no function named/);
+});
+
+test('a line deleted inside a function names that function, read on the base side', (t) => {
+  const repo = project(t, { branch: null });
+  write(repo, 'src/y.js', ['function keep() {', '  return 1;', '}', '', 'function trim() {', '  log();', '  return 2;', '}', ''].join('\n'));
+  commitAll(repo, 'the file exists on the base');
+  git(repo, 'checkout', '-q', '-b', BRANCH);
+  writeStory(repo);
+  write(repo, 'src/y.js', ['function keep() {', '  return 1;', '}', '', 'function trim() {', '  return 2;', '}', ''].join('\n'));
+  commitAll(repo, 'story');
+
+  const jsLine = pack(repo).split('\n').find((line) => line.startsWith('  src/y.js'));
+
+  assert.equal(jsLine, '  src/y.js: trim');
+});
+
 test('a binary file is named with its size and never printed; a rename is printed as a rename with its edits', (t) => {
   const repo = project(t);
   writeStory(repo);
