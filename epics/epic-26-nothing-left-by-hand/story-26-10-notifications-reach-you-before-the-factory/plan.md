@@ -96,3 +96,10 @@ No P0/P1/P2; mutation checks show the new tests can fail. Rounds 2 and 3 are the
 - **P3-5 — two timing bounds tight under load** (`machine-config.test.js` 2 s lock wait, `notify.test.js` `elapsed < 8000`). Fix: 10 s deadline loop; 9500 ms bound.
 - **P3-6 — `writeMachineSection` replaces a symlinked config.json and resets its mode.** Fix: write through the resolved target, keep the mode; one test. Header comment names `writeMachineSection`.
 - **P3-7 — CHANGELOG lags the docs** (story outside the repo, `notify.events` normalisation, interrupted runner kills the group).
+
+### Confirmation of 27ce40c — CONFIRMED
+
+All seven round 3 P3s fixed, no regression (`writeJson`'s new `mode` is passed by machine-config only). Two residual P3s accepted, not fixed here:
+
+- `insideRoot`: a not-yet-existing absolute story path through a symlinked root reads as outside (fails safe; stories exist when an event is sent).
+- `writeMachineSection`: a dangling symlinked config.json is replaced by a regular file (no caller yet; revisit with 24-02, the first writer).
