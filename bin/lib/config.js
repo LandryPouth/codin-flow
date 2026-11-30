@@ -37,6 +37,21 @@ const INSTALL_MODES = ["full", "minimal"];
 const TARGETS = ["claude", "codex", "gemini", "opencode", "antigravity", "unrecognized"];
 const PLATFORM_TARGETS = TARGETS.filter((t) => t !== "unrecognized");
 
+// Story 29-09: how a proven story reaches the base. "manual": `ship` is a step
+// the user runs (and arms auto-merge only when asked). "story": closing a story
+// ships its branch and arms auto-merge on that PR. "epic": `ship` auto-merges
+// once every story of the epic is proven — what `autoMergeEpic: true` meant.
+const SHIP_MODES = ["manual", "story", "epic"];
+
+// The mode in force for a config read by `readConfig`. Never written back: the
+// writers below spread `readConfig`, and a persisted "manual" would silently
+// outrank an `autoMergeEpic: true` written later. `autoMergeEpic: true` with
+// no valid `ship` key is read as "epic" (the alias).
+function shipMode(config) {
+  if (config && SHIP_MODES.includes(config.ship)) return config.ship;
+  return config && config.autoMergeEpic === true ? "epic" : "manual";
+}
+
 function configPath(cwd) {
   return path.join(cwd, ".coding-flow", "config.json");
 }
@@ -297,6 +312,8 @@ function writeConfigAlsoTarget(cwd, target, skills) {
 
 module.exports = {
   activeTargets,
+  SHIP_MODES,
+  shipMode,
   writeConfigAlsoTarget,
   STORAGE_BACKENDS,
   TARGETS,

@@ -11,8 +11,33 @@
 // `state.planLimit` answers every protection call as GitHub does for a private
 // repository on GitHub Free; `state.allowAutoMerge: false` is a repository with
 // "Allow auto-merge" off.
+// Story 29-09: `state.openPrs` lists the branches with an open PR (`pr view
+// <branch> --json state`), `state.closedPrs` the ones closed unmerged, and
+// `state.prStateError` makes that read fail; `state.mergedPrs` maps a branch
+// to its merged PR ({ base, number, head }). The watch reads `pr view <branch>
+// --json headRefOid,statusCheckRollup`: `state.prChecks` is the PR's checks
+// ([{ name, bucket }], answered in GitHub's rollup shape), or
+// `state.prChecksSeq` one answer per poll (the last one repeats; `null` is no
+// checks); the head GitHub reports is the branch as pushed to the bare
+// repository `state.bare` (never the local tip), or `state.prHeadSeq` one per
+// poll (a stale head; `null` is the pushed tip).
+// `pr merge --match-head-commit <sha>` fails unless <sha> is the PR's current
+// head (`state.mergeHead`, else the pushed tip); `state.mergeError` fails every
+// merge; `state.killWatch` kills the process polling (an interrupted watch).
+// `state.prStateError` also fails the merged-PR read (`--json
+// state,baseRefName,number,headRefOid`). A merge that succeeds (not `--auto`) records the PR
+// in `state.mergedPrs`; with `state.mergeBare` (a bare repository's path) it
+// also merges the branch into that repository's base, as GitHub would.
+// `state.staleOpenReads` answers that many merged-PR reads of a merged PR as
+// still OPEN (GitHub's read lagging its own merge). The watch reads `pr view
+// <branch> --json mergeStateStatus` before it merges: `state.mergeStateSeq`
+// one answer per read (the last one repeats), else `state.mergeState`
+// (default CLEAN), or `state.mergeStateError` fails that read.
 
 const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { execFileSync } = require("child_process");
 
 const args = process.argv.slice(2);
 const stateFile = process.env.FAKE_GH_STATE;
@@ -46,6 +71,47 @@ function asResponse(put) {
     allow_force_pushes: flag(put.allow_force_pushes),
     allow_deletions: flag(put.allow_deletions),
   };
+}
+
+// One answer per poll from `state[key]` (the last one repeats), else `fallback`.
+function nextOf(key, fallback) {
+  const seq = state[key];
+  if (!Array.isArray(seq) || seq.length === 0) return fallback;
+  const value = seq.length > 1 ? seq.shift() : seq[0];
+  save();
+  return value;
+}
+
+// The branch as GitHub holds it: its ref in the bare repository the pushes
+// went to (`state.bare`), not the local tip. Nothing pushed reads as "".
+function pushedTip(branch) {
+  if (!state.bare) return "";
+  try {
+    return execFileSync("git", ["--git-dir", state.bare, "rev-parse", `refs/heads/${branch}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "";
+  }
+}
+
+// A `{ name, bucket }` check as GitHub's statusCheckRollup reports a check run.
+function asRollup({ name, bucket }) {
+  const conclusion = { pass: "SUCCESS", fail: "FAILURE", skipping: "SKIPPED", cancel: "CANCELLED" }[bucket] || "";
+  return { __typename: "CheckRun", name, status: bucket === "pending" ? "IN_PROGRESS" : "COMPLETED", conclusion };
+}
+
+// GitHub merging `branch` (head `head`) into main: the PR reads as MERGED from
+// now on, and with `state.mergeBare` main gets a merge commit there.
+function recordMerge(branch, head) {
+  if (state.mergeBare) {
+    const clone = fs.mkdtempSync(path.join(os.tmpdir(), "fake-gh-merge-"));
+    const run = (cwd, argv) => execFileSync("git", ["-c", "user.name=gh", "-c", "user.email=gh@example.com", ...argv], { cwd, stdio: "ignore" });
+    run(clone, ["clone", "-q", state.mergeBare, "."]);
+    run(clone, ["merge", "-q", "--no-ff", "-m", `Merge pull request #7 from ${branch}`, `origin/${branch}`]);
+    run(clone, ["push", "-q", "origin", "main"]);
+    fs.rmSync(clone, { recursive: true, force: true });
+  }
+  state.mergedPrs = { ...(state.mergedPrs || {}), [branch]: { base: "main", number: 7, head } };
+  save();
 }
 
 if (args[0] === "--version") out("gh version 2.99.0 (fake)");
@@ -123,14 +189,64 @@ if (args[0] === "pr") {
     const limit = args.includes("-L") ? Number(args[args.indexOf("-L") + 1]) : 30;
     out((state.pulls || []).filter((pull) => pull.base === base).slice(0, limit).map((pull) => ({ headRefOid: pull.headRefOid })));
   }
+  if (args[1] === "view" && fields === "state") {
+    if (state.prStateError) fail(state.prStateError);
+    if ((state.mergedPrs || {})[args[2]]) out({ state: "MERGED" });
+    if ((state.openPrs || []).includes(args[2])) out({ state: "OPEN" });
+    if ((state.closedPrs || []).includes(args[2])) out({ state: "CLOSED" });
+    fail("no pull requests found");
+  }
+  if (args[1] === "view" && fields === "state,baseRefName,number,headRefOid") {
+    if (state.prStateError) fail(state.prStateError);
+    const merged = (state.mergedPrs || {})[args[2]];
+    if (merged && state.staleOpenReads > 0) {
+      state.staleOpenReads -= 1;
+      save();
+      out({ state: "OPEN", baseRefName: merged.base, number: merged.number, headRefOid: merged.head });
+    }
+    if (merged) out({ state: "MERGED", baseRefName: merged.base, number: merged.number, headRefOid: merged.head });
+    if ((state.openPrs || []).includes(args[2])) out({ state: "OPEN", baseRefName: "main", number: 7, headRefOid: null });
+    if ((state.closedPrs || []).includes(args[2])) out({ state: "CLOSED", baseRefName: "main", number: 8, headRefOid: null });
+    fail("no pull requests found");
+  }
+  if (args[1] === "view" && fields === "headRefOid,statusCheckRollup") {
+    if (state.killWatch) {
+      process.kill(process.ppid, "SIGTERM");
+      fail("interrupted");
+    }
+    const checks = nextOf("prChecksSeq", state.prChecks === undefined ? null : state.prChecks) || [];
+    const head = nextOf("prHeadSeq", null) || pushedTip(args[2]);
+    out({ headRefOid: head, statusCheckRollup: checks.map(asRollup) });
+  }
+  // `gh pr checks` judges whatever head GitHub currently reports, so a stale
+  // head's green checks come back here too (what the 29-09 watch must not trust).
+  if (args[1] === "checks") {
+    const checks = state.prChecks === undefined ? null : state.prChecks;
+    if (!checks || checks.length === 0) fail(`no checks reported on the '${args[2]}' branch`);
+    out(checks);
+  }
+  if (args[1] === "merge") {
+    if (state.mergeError) fail(state.mergeError);
+    const pinned = args.includes("--match-head-commit") ? args[args.indexOf("--match-head-commit") + 1] : null;
+    if (pinned && pinned !== (state.mergeHead || pushedTip(args[2]))) {
+      fail("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)");
+    }
+    // `--auto` only arms the merge: GitHub merges later, on green.
+    if (!args.includes("--auto")) recordMerge(args[2], pinned || state.mergeHead || pushedTip(args[2]));
+    out("");
+  }
   if (args[1] === "view" && fields === "url,state") {
     if (!state.pr) fail("no pull requests found");
     out({ url: "https://github.com/acme/app/pull/7", state: "OPEN" });
   }
   if (args[1] === "view" && fields === "mergeable") out({ mergeable: "MERGEABLE" });
+  if (args[1] === "view" && fields === "mergeStateStatus") {
+    if (state.mergeStateError) fail(state.mergeStateError);
+    out({ mergeStateStatus: nextOf("mergeStateSeq", state.mergeState || "CLEAN") });
+  }
   if (args[1] === "view" && fields === "body") out({ body: "" });
   if (args[1] === "view") fail("no pull requests found");
-  if (args[1] === "edit" || args[1] === "merge") out("");
+  if (args[1] === "edit") out("");
   if (args[1] === "create") out("https://github.com/acme/app/pull/7");
 }
 

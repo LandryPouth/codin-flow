@@ -28,7 +28,8 @@ const {
   claimChainIfPossible,
 } = require("./placement-store");
 const { getStorage } = require("./storage");
-const { readConfig } = require("./config");
+const { readConfig, shipMode } = require("./config");
+const { mergedPullRequest, sleep } = require("./ship-story");
 const { latestVerifyByStoryDir, isStale } = require("./audit");
 const { currentTreeToken } = require("./identity");
 const { policyFingerprint } = require("./policy-fingerprint");
@@ -498,6 +499,53 @@ function autoLandIfChainFinished({ cwd, epicPath, storyPath }) {
     }
   }
 
+  return landOrShipChain({ cliPath, mainRoot, here, worktreeName, chainId });
+}
+
+// Story 29-09: under `ship: "story"` a finished chain goes out through its own
+// pull request (`ai-flow ship`, from the chain's worktree) — never a local
+// merge; once GitHub merged it (before, or by the watch just now), `land` only
+// fast-forwards and cleans up. A PR gh cannot read is shipped, not landed. With
+// no GitHub origin no PR can exist: it lands locally and says why. Otherwise
+// (`manual`, `epic`) it lands locally, as it always has.
+function landOrShipChain({ cliPath, mainRoot, here, worktreeName, chainId }) {
+  if (shipMode(readConfig(here)) !== "story") return landChain({ cliPath, mainRoot, worktreeName, chainId });
+
+  const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: here, encoding: "utf8" }).trim();
+  const read = mergedPullRequest(here, branch);
+  if (read.local) {
+    const note = `ship: story needs a GitHub origin and gh (${read.local}) — landed locally: no pull request exists that could be merged twice.`;
+    return { ...landChain({ cliPath, mainRoot, worktreeName, chainId }), note };
+  }
+  if (read.merged) return landChain({ cliPath, mainRoot, worktreeName, chainId });
+
+  const shipped = shipChain({ cliPath, here, worktreeName, chainId });
+  if (!shipped.mergedByWatch) return shipped;
+  if (!readsMergedAfterWatch(here, branch)) {
+    const note =
+      `GitHub still reports the pull request of "${branch}" open after the watch merged it — nothing was merged locally; ` +
+      `run \`ai-flow worktree land ${worktreeName}\` again from the primary checkout in a moment.`;
+    return { ...shipped, note };
+  }
+  return { ...landChain({ cliPath, mainRoot, worktreeName, chainId }), output: shipped.output };
+}
+
+// Right after the watch merged the PR, GitHub's read can lag and still say
+// OPEN: read again briefly. `land` itself refuses an open PR, so a read that
+// never catches up stops the autoland rather than merging locally.
+function readsMergedAfterWatch(here, branch) {
+  const parsed = Number.parseInt(process.env.CODING_FLOW_MERGED_RETRY_MS || "", 10);
+  const waitMs = Number.isInteger(parsed) && parsed >= 0 ? parsed : 2000;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (attempt > 0) sleep(waitMs);
+    if (mergedPullRequest(here, branch).merged) return true;
+  }
+  return false;
+}
+
+// `ai-flow worktree land` from the primary checkout: a local merge, or — for
+// a PR GitHub merged — a fast-forward and cleanup.
+function landChain({ cliPath, mainRoot, worktreeName, chainId }) {
   try {
     execFileSync(process.execPath, [cliPath, "worktree", "land", worktreeName], {
       cwd: mainRoot,
@@ -514,6 +562,30 @@ function autoLandIfChainFinished({ cwd, epicPath, storyPath }) {
   }
 
   return { landed: true, chainId, worktreeName };
+}
+
+// `ai-flow ship` from the chain's worktree: pushes, opens or updates its PR
+// with the proof, arms auto-merge (or watches and merges). Nothing is merged
+// locally; the worktree stays until the PR is merged and `land` runs. A watch
+// that stopped early (time limit, killed) can be resumed: `ship` is idempotent.
+// `held`: a story it depends on has not shipped, so nothing will merge it
+// until `ship` runs again; `mergedByWatch`: the watch merged it on GitHub.
+function shipChain({ cliPath, here, worktreeName, chainId }) {
+  const rerun = `\`ai-flow ship\` can be run again from ${here} — it updates the same PR and resumes the watch`;
+  try {
+    const output = execFileSync(process.execPath, [cliPath, "ship"], { cwd: here, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const leftOpen = /Watch and merge: .*The PR is left open/.test(output);
+    const held = /Auto-merge: not armed — waiting for /.test(output);
+    const mergedByWatch = /Watch and merge: all \d+ check\(s\) green — merged into /.test(output);
+    return {
+      landed: false, shipped: true, reason: "shipped", ship: "story", chainId, worktreeName, output: output.trim(),
+      ...(leftOpen ? { rerun } : {}), ...(held ? { held: here } : {}), ...(mergedByWatch ? { mergedByWatch } : {}),
+    };
+  } catch (err) {
+    const message = `${err.stdout || ""}${err.stderr || ""}`.trim() || err.message;
+    const how = err.signal ? `ship was interrupted (${err.signal})` : "ship failed";
+    throw new Error(`worktree autoland (ship: story): ${how} — ${message}\nThe PR is not merged: ${rerun}.`);
+  }
 }
 
 // Every story of the chain `storyPath` belongs to, as paths relative to `cwd`
