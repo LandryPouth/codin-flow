@@ -15,9 +15,10 @@ for 24-02: it creates the user global config that 24-02 extends later.
   `~/.config/coding-flow/config.json`). Missing file = empty config; an
   unreadable or invalid file is reported by `doctor` and treated as empty
   (never a crash). 24-02 adds `run.maxAgents` to this same module.
-- **`notify.command`** (user config only): a string run through `/bin/sh -c`,
-  or an array run as argv without a shell. The event is one JSON object on
-  stdin. Timeout 10 s, then the process group is killed. A failure, a timeout
+- **`notify.command`** (user config only): a string run through `/bin/sh -c`
+  (`cmd.exe` on Windows), or an array run as argv without a shell. The event
+  is one JSON object on stdin. Timeout 10 s, then the process group is killed
+  (on Windows, the process tree). A failure, a timeout
   or a non-zero exit is appended to `$XDG_STATE_HOME/coding-flow/notify.log`
   (fallback `~/.local/state/coding-flow/notify.log`) as a `notify.failed`
   line and never changes the calling command's output or exit code.
@@ -82,3 +83,9 @@ for 24-02: it creates the user global config that 24-02 extends later.
   never makes anyone run a command (epic 26 decision).
 - Event fields are built from story metadata and one summary line; tests
   assert no env value and no file content can reach the payload.
+- `XDG_CONFIG_HOME` chooses which user config file is read, so whoever sets
+  the environment of an `ai-flow` call chooses the command it runs — the
+  same trust as `PATH`; a repository cannot set it.
+- On Windows a string command runs through `cmd.exe` and the timeout kills its
+  process tree with `taskkill /T /F`; that path is written but only the POSIX
+  group kill is verified (Linux).

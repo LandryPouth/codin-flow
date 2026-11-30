@@ -4,13 +4,15 @@
 // `spawnSync`. Reads `{ shell, command, cwd, timeoutMs, payload }` on stdin,
 // prints `{ ok, reason }` on stdout, always exits 0.
 //
-// The command is spawned detached — its own process group on POSIX — so the
+// On POSIX the command is spawned detached — its own process group — so the
 // timeout kills the group (`process.kill(-pid)`): a shell's children die with
-// it, even one that ignores its parent's death. Its stdout and stderr are
-// discarded: they never reach the caller's output.
+// it, even one that ignores its parent's death. On Windows a string runs through
+// `cmd.exe` (Node's `shell: true`) and the timeout kills the process tree with
+// `taskkill /pid <pid> /T /F` (only verified on Linux so far). Its stdout and
+// stderr are discarded: they never reach the caller's output.
 
 const fs = require("fs");
-const { spawn } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 
 const job = JSON.parse(fs.readFileSync(0, "utf8"));
 const posix = process.platform !== "win32";
@@ -53,14 +55,21 @@ try {
   process.exit(0);
 }
 
-const timer = setTimeout(() => {
+// The whole group (POSIX) or tree (Windows): `child.kill` alone would end only
+// the shell and leave its children running.
+function killAll() {
   try {
     if (posix) process.kill(-child.pid, "SIGKILL");
-    else child.kill("SIGKILL");
+    else spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
   } catch {
-    // already gone
+    // already gone, or taskkill missing: nothing more to do
   }
-  finish({ ok: false, reason: `timed out after ${job.timeoutMs} ms; its process group was killed` });
+}
+
+const timer = setTimeout(() => {
+  killAll();
+  const what = posix ? "process group" : "process tree";
+  finish({ ok: false, reason: `timed out after ${job.timeoutMs} ms; its ${what} was killed` });
 }, job.timeoutMs);
 
 child.on("error", (error) => finish({ ok: false, reason: `could not start: ${error.message}` }));

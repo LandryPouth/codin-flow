@@ -118,6 +118,11 @@ function readyToLand(t, m, projectConfig = {}) {
   return { repo, storyWt };
 }
 
+// String commands run through /bin/sh on POSIX and cmd.exe on Windows: the tests
+// written in shell syntax (`&`, `;`, `cat >`, /proc, sleep) are POSIX only; the
+// argv-based ones run everywhere.
+const POSIX_SHELL = { skip: process.platform === 'win32' && 'string commands use /bin/sh syntax; on Windows they run through cmd.exe' };
+
 // Gone, or a zombie waiting for init to reap it: either way not running.
 function running(pid) {
   try {
@@ -164,7 +169,7 @@ test('a successful land sends story.landed once', (t) => {
   assert.ok(!fs.existsSync(m.logFile), 'a notifier that succeeded logs nothing');
 });
 
-test('a hanging command is killed and logged, exit code unchanged', (t) => {
+test('a hanging command is killed and logged, exit code unchanged', POSIX_SHELL, (t) => {
   const m = machine(t);
   const pidFile = path.join(m.base, 'child.pid');
   // The shell starts a child that ignores the signals a dying shell sends, then
@@ -196,7 +201,7 @@ test('a hanging command is killed and logged, exit code unchanged', (t) => {
   assert.equal(alive, false, `the child ${pid} that ignored the shell's death is gone`);
 });
 
-test('a command that exits non-zero is logged and changes nothing for the caller', (t) => {
+test('a command that exits non-zero is logged and changes nothing for the caller', POSIX_SHELL, (t) => {
   const m = machine(t);
   m.writeUserConfig({ notify: { command: 'echo NOISE; exit 3' } });
   const repo = path.join(m.base, 'proj');
@@ -206,6 +211,38 @@ test('a command that exits non-zero is logged and changes nothing for the caller
   assert.equal(sent.code, 0, sent.output);
   assert.doesNotMatch(sent.output, /NOISE/);
   assert.match(fs.readFileSync(m.logFile, 'utf8'), /notify\.failed event=blocked project=proj reason=exited 3/);
+});
+
+test('an argv command that exits non-zero is logged, on every platform', (t) => {
+  const m = machine(t);
+  m.writeUserConfig({ notify: { command: [process.execPath, '-e', "process.stdout.write('NOISE'); process.exit(3)"] } });
+  const repo = path.join(m.base, 'proj');
+  fs.mkdirSync(repo);
+
+  const sent = cli(repo, ['notify', 'blocked', '--summary', 'stuck'], m.env);
+  assert.equal(sent.code, 0, sent.output);
+  assert.doesNotMatch(sent.output, /NOISE/);
+  assert.match(fs.readFileSync(m.logFile, 'utf8'), /notify\.failed event=blocked project=proj reason=exited 3/);
+});
+
+test('a story that lands twice sends one event: the already-landed land sends nothing', (t) => {
+  const m = machine(t);
+  const rec = recorder(m);
+  m.writeUserConfig({ notify: { command: rec.command } });
+  const { repo, storyWt } = readyToLand(t, m);
+
+  const first = cli(repo, ['worktree', 'land', 'story-01'], m.env);
+  assert.equal(first.code, 0, first.output);
+  assert.equal(received(rec.out).length, 1);
+
+  // The same story in a fresh worktree, at the target's tip: nothing new to land.
+  const again = cli(repo, ['worktree', 'add', 'story-01'], m.env);
+  assert.equal(again.code, 0, again.output);
+  assert.ok(fs.existsSync(storyWt));
+  const second = cli(repo, ['worktree', 'land', 'story-01'], m.env);
+  assert.equal(second.code, 0, second.output);
+  assert.match(second.stdout, /Already landed/);
+  assert.equal(received(rec.out).length, 1, 'the already-landed land sends no second event');
 });
 
 test('a project notify command is ignored and doctor warns', (t) => {
@@ -261,7 +298,7 @@ test('ai-flow notify sends the event with story and summary', (t) => {
   assert.ok(!fs.readFileSync(rec.out, 'utf8').includes('FILE-CONTENT-MARKER'));
 });
 
-test('a string command runs through sh -c with the event on stdin', (t) => {
+test('a string command runs through sh -c with the event on stdin', POSIX_SHELL, (t) => {
   const m = machine(t);
   const out = path.join(m.base, 'via-shell.json');
   m.writeUserConfig({ notify: { command: `cat > ${JSON.stringify(out)}` } });
@@ -326,4 +363,26 @@ test('the summary is one line of at most 200 characters', () => {
   assert.ok(event.summary.endsWith('…'));
   assert.equal(event.time, '2026-11-30T10:00:00.000Z');
   assert.equal(event.project, 'proj');
+});
+
+test('the summary drops C1 controls and bidi overrides', () => {
+  const event = buildEvent({
+    event: 'blocked',
+    root: '/somewhere/proj',
+    summary: 'safe\u0085\u009btext \u202eevil\u202c \u2066iso\u2069 end',
+  });
+  assert.ok(!/[\u0080-\u009f\u202a-\u202e\u2066-\u2069]/.test(event.summary), JSON.stringify(event.summary));
+  assert.equal(event.summary, 'safe text evil iso end');
+});
+
+test('a report outside the repository is not sent; one inside is relative', () => {
+  const root = path.resolve(os.tmpdir(), 'coding-flow-notify-root', 'proj');
+  const inside = buildEvent({ event: 'run.end', root, summary: 'x', report: path.join(root, '.coding-flow', 'runs', 'r.json') });
+  assert.equal(inside.report, '.coding-flow/runs/r.json');
+  const relative = buildEvent({ event: 'run.end', root, summary: 'x', report: 'docs/report.md' });
+  assert.equal(relative.report, 'docs/report.md');
+  for (const report of [path.resolve(root, '..', '..', 'elsewhere.json'), '../outside.json', root]) {
+    const event = buildEvent({ event: 'run.end', root, summary: 'x', report });
+    assert.ok(!('report' in event), `${report} -> ${event.report}`);
+  }
 });

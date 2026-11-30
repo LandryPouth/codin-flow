@@ -7,10 +7,12 @@
 // - The command comes from the user config only. A repository's
 //   .coding-flow/config.json is never read for it: a cloned repository never
 //   makes anyone run a command. `doctor` warns when a project declares one.
-// - A string runs through `/bin/sh -c`; an array runs as argv, without a shell.
+// - A string runs through `/bin/sh -c` (on Windows, through `cmd.exe`); an
+//   array runs as argv, without a shell.
 // - It runs from the home directory, so a relative path in it never resolves
 //   into the repository.
-// - Bounded: 10 s, then its whole process group is killed. A failure, a timeout
+// - Bounded: 10 s, then its whole process group is killed (on Windows, its
+//   process tree, with `taskkill /T /F`). A failure, a timeout
 //   or a non-zero exit is one `notify.failed` line in
 //   $XDG_STATE_HOME/coding-flow/notify.log; it never throws, never prints, and
 //   never changes the calling command's output or exit code.
@@ -44,11 +46,15 @@ function notifyLogPath(env = process.env) {
   return path.join(machineStateDir(env), "notify.log");
 }
 
+// Characters a terminal or a notifier may act on rather than show: C0, DEL, C1,
+// and the bidi embeddings, overrides and isolates (which can reorder a line).
+// eslint-disable-next-line no-control-regex
+const UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g;
+
 // One line, at most 200 characters: whitespace runs (newlines included) become
-// one space, control characters go, the rest is cut with `…`.
+// one space, control and bidi characters go, the rest is cut with `…`.
 function oneLine(text, max = SUMMARY_MAX) {
-  // eslint-disable-next-line no-control-regex
-  const flat = String(text == null ? "" : text).replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  const flat = String(text == null ? "" : text).replace(UNPRINTABLE, " ").replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
@@ -69,6 +75,15 @@ function storyFields(root, story) {
   return fields;
 }
 
+// The report path relative to the repository, or null when it is not inside it
+// (`../..`, another drive): a path outside the repository is never sent.
+function reportInside(root, report) {
+  if (!report) return null;
+  const relative = path.relative(path.resolve(root), path.resolve(root, String(report)));
+  if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
+  return portable(relative);
+}
+
 // The event, from its type, the repository and a handful of known strings —
 // never env values, file contents, diffs or finding bodies.
 function buildEvent({ event, root, story, epic, summary, report, next, time = new Date() }) {
@@ -78,7 +93,8 @@ function buildEvent({ event, root, story, epic, summary, report, next, time = ne
   if (epicName) out.epic = String(epicName);
   if (fields.story) out.story = fields.story;
   out.summary = oneLine(summary);
-  if (report) out.report = portable(path.isAbsolute(report) ? path.relative(root, report) || report : report);
+  const reportPath = reportInside(root, report);
+  if (reportPath) out.report = reportPath;
   if (next) out.next = oneLine(next);
   out.time = (time instanceof Date ? time : new Date(time)).toISOString();
   return out;
