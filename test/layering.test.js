@@ -44,6 +44,8 @@ const LAYER = [
   // story 26-10: the user global config's reader (machine settings, never a
   // repository's) and the notify command it names; land, doctor and the CLI call them
   'machine-config', 'notify', 'notify-runner',
+  // story 29-09: ship: "story" — dependency order, watch-and-merge, merged PR
+  'ship-story',
   'platforms/*', 'storage/*',
 ];
 

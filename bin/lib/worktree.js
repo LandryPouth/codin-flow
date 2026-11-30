@@ -20,7 +20,7 @@ const path = require("path");
 
 const { hasStoryContent } = require("./story");
 const { readJson, writeJson, canonicalPath, relativePath, samePath } = require("./util");
-const { readConfig } = require("./config");
+const { readConfig, shipMode } = require("./config");
 const { baseBranchNames } = require("./diff-base");
 const { getStorage } = require("./storage");
 const { latestVerifyByStoryDir, isStale } = require("./audit");
@@ -34,6 +34,7 @@ const { commandTimeoutDefault } = require("./validation-run");
 const { parseBackbone, labelForDir } = require("./backbone");
 const { clearChainPlacement, gitCommonDir, withFileLock } = require("./placement-store");
 const { herdrOpenWorktree, herdrCloseWorktree } = require("./herdr");
+const { landGate } = require("./ship-story");
 
 function log(message) {
   process.stdout.write(`${message}\n`);
@@ -813,11 +814,19 @@ function previewLand(root, match, branch, found) {
   const alreadyLanded = git(root, ["merge-base", "--is-ancestor", branch, "HEAD"], { allowFail: true }).code === 0;
 
   if (alreadyLanded) {
+    refuseWhilePrOpen(root, branch, fail);
     log("Dry run — nothing was changed.");
     log(
       `Already landed: "${branch}" has nothing new for this branch. land would remove the worktree at ` +
         `${match.path} and delete the branch "${branch}".`,
     );
+    return;
+  }
+
+  const pr = mergedOrRefuse(root, branch, fail);
+  if (pr) {
+    log("Dry run — nothing was changed.");
+    log(`Merged on GitHub (PR #${pr.number}): land would fast-forward this checkout to origin/${pr.base} (no second merge), remove the worktree at ${match.path} and delete the branch "${branch}".`);
     return;
   }
 
@@ -995,22 +1004,13 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
   }
   const { waitTimeoutMs, staleMs } = landLockTimeouts(landCommandCount, landWorstCaseMs);
 
-  // Set by a merge that landed; the notification is sent once the lock is
-  // released, so a slow notifier never holds the next land back.
-  let landed = null;
-
   try {
-    withFileLock(
+    notifyLanded(root, branch, withFileLock(
       path.join(gitCommonDir(root), "coding-flow", "land.lock"),
       () => {
-        // Already landed: the target has nothing new from this story. Skip
-        // straight to cleanup rather than erroring — this is not a failure.
-        const alreadyLanded =
-          git(root, ["merge-base", "--is-ancestor", branch, "HEAD"], { allowFail: true }).code === 0;
-
-        if (alreadyLanded) {
-          landCleanup(root, match, branch, found);
-          log(`Already landed: "${branch}" had nothing new for this branch. Worktree and branch cleaned up.`);
+        // Already landed here, or merged through its PR on GitHub: cleanup
+        // only (after a fast-forward to the remote), never a second merge.
+        if (landedElsewhere(root, match, branch, found)) {
           return;
         }
 
@@ -1120,18 +1120,96 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
 
         landCleanup(root, match, branch, found);
         announceLanded(root, branch, found);
-        landed = { story: found.story.path, report: evidencePath };
+        return { story: found.story.path, report: evidencePath };
       },
       { waitTimeoutMs, staleMs },
-    );
+    ));
   } catch (err) {
     fail(err.message);
   }
+}
 
-  // story-26-10: `story.landed` to the user's notify.command, if they declared
-  // one. Silent and bounded (10 s); never changes this command's output or exit.
-  if (landed) {
-    require("./notify").notifyStoryLanded({ root, branch, story: landed.story, report: landed.report });
+// story-26-10: `story.landed` to the user's notify.command, if they declared one,
+// for a merge that landed (the lock body returns it; every other path returns
+// nothing). Called once the lock is released, so a slow notifier never holds the
+// next land back. Silent and bounded (10 s); never changes land's output or exit.
+function notifyLanded(root, branch, landed) {
+  if (!landed) return;
+  require("./notify").notifyStoryLanded({ root, branch, story: landed.story, report: landed.report });
+}
+
+// True when there is nothing to merge: the target already has the branch
+// (cleanup only, as always), or — story 29-09 — GitHub merged the branch's PR:
+// this checkout fast-forwards to the remote base, then the worktree and branch
+// go. Throws, nothing removed, when that cannot be done safely — or when,
+// under `ship: "story"`, gh cannot say whether GitHub merged it.
+function landedElsewhere(root, match, branch, found) {
+  if (git(root, ["merge-base", "--is-ancestor", branch, "HEAD"], { allowFail: true }).code === 0) {
+    refuseWhilePrOpen(root, branch, (message) => {
+      throw new Error(message);
+    });
+    landCleanup(root, match, branch, found);
+    log(`Already landed: "${branch}" had nothing new for this branch. Worktree and branch cleaned up.`);
+    return true;
+  }
+
+  const pr = mergedOrRefuse(root, branch, (message) => {
+    throw new Error(message);
+  });
+  if (!pr) return false;
+
+  fastForwardToMergedPr(root, branch, pr);
+  landCleanup(root, match, branch, found);
+  log(
+    `Merged on GitHub (PR #${pr.number}): "${pr.base}" fast-forwarded to origin/${pr.base}, no second merge. ` +
+      "Worktree removed and branch deleted.",
+  );
+  sayDeployTodos(root, found);
+  return true;
+}
+
+// The branch's merged PR, or null; `refuse(message)` when the ship mode says a
+// local land is not safe (story 29-09, `landGate`), and says why it lands
+// locally when there is no GitHub origin.
+function mergedOrRefuse(root, branch, refuse) {
+  const gate = landGate(root, branch, shipMode(readConfig(root)));
+  if (gate.refuse) refuse(gate.refuse);
+  if (gate.note) log(gate.note);
+  return gate.merged;
+}
+
+// Under `ship: "story"`, the already-landed cleanup keeps the worktree and
+// branch while the branch's PR is open (GitHub merges it) or closed unmerged:
+// `refuse(message)` says so. An unread PR does not stop it: nothing is merged.
+function refuseWhilePrOpen(root, branch, refuse) {
+  if (shipMode(readConfig(root)) !== "story") return;
+  const gate = landGate(root, branch, "story");
+  if (gate.pullRequest) refuse(gate.refuse);
+}
+
+// Brings this checkout to the remote base that holds the merged PR. Refuses a
+// checkout on another branch, a PR whose head GitHub did not report, a branch
+// with commits its PR never had (they would be lost with the branch), and a
+// base that cannot fast-forward.
+function fastForwardToMergedPr(root, branch, pr) {
+  const here = git(root, ["rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true }).stdout.trim();
+  if (here !== pr.base) {
+    throw new Error(`"${branch}"'s pull request was merged into "${pr.base}" on GitHub, but this checkout is on "${here}" — run land from a checkout of "${pr.base}".`);
+  }
+  if (!pr.head) {
+    throw new Error(`"${branch}": GitHub did not report the head commit of its merged pull request #${pr.number} — nothing was removed; the branch may hold commits the PR never had. Check the PR, then run land again.`);
+  }
+  const tip = git(root, ["rev-parse", branch], { allowFail: true }).stdout.trim();
+  if (tip !== pr.head && git(root, ["merge-base", "--is-ancestor", branch, pr.head], { allowFail: true }).code !== 0) {
+    throw new Error(`"${branch}" has commits that are not in its merged pull request #${pr.number} — nothing was removed; ship them in a new pull request first.`);
+  }
+  const fetch = git(root, ["fetch", "origin", pr.base], { allowFail: true });
+  if (fetch.code !== 0) {
+    throw new Error(`"${branch}"'s pull request was merged on GitHub, but \`git fetch origin ${pr.base}\` failed: ${fetch.stderr.trim()}`);
+  }
+  const ff = git(root, ["merge", "--ff-only", "FETCH_HEAD"], { allowFail: true });
+  if (ff.code !== 0) {
+    throw new Error(`"${pr.base}" cannot fast-forward to origin/${pr.base} (it has commits GitHub does not) — nothing was merged or removed: ${ff.stderr.trim()}`);
   }
 }
 
