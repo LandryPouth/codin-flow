@@ -182,3 +182,14 @@ No P0/P1; six mutations caught; healthy repos (479 run files) answer the same as
 - [x] **P3 — the "already landed" retry prints "re-verify needed" but runs none** (`recordThenCleanUp`). Fix: log in the caller; on the retry, "land not recorded: run file X cannot be read".
 - [x] **P3 — run files are scanned twice per check** (~249 → 324 ms per `judgeTree`). Fix: share one `scanRunFiles` result.
 - [x] **P3 — a story worktree whose `runs/` cannot be listed aborts the land** instead of re-verifying. Fix: treat it as "block reuse", or document it.
+
+### Round 3 — FAIL on tests only (lens: the round 2 code and the whole change's consistency)
+
+Product code sound (shared scan consistent, `onBlocked` once per blocked path, target listing error still a rollback; mutations caught). The P1 is in two tests, not the product:
+
+- [ ] **P1 — two new land tests break on the macOS and Windows CI legs** (`test/worktree-land-proof-reuse.test.js:331, 349-351`): the expected path comes from `os.tmpdir()` (`/var/…`, `RUNNER~1`) while the message prints git's real path; the regex assumes `/` but the path is now absolute with `\` on win32. Fix: expected path from `fs.realpathSync.native(storyWt)`, separator-agnostic pattern `[\\/]`.
+- [ ] **P3 — the story-listing catch also covers the ledger read** (`worktree.js:1271-1281`): say "run files or ledger cannot be read", or narrow the try.
+- [ ] **P3 — the `trash` remedy does not quote the path** (`audit.js:296`): `JSON.stringify(file)`; update the exact-string tests.
+- [ ] **P3 — `recordThenCleanUp`'s bare `catch {}` records nothing and says nothing** (older than 36-01): `log(\`land not recorded: ${err.message}\`)`.
+
+Decision (cap: round 4 is the last): the product code was clean in rounds 2 and 3 and this P1 is test portability; after these fixes a focused confirmation that also simulates the macOS symlinked tmp and win32 paths closes the story, instead of a fourth full round that could not give two consecutive clean rounds anyway.
