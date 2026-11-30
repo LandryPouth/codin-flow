@@ -210,6 +210,34 @@ test('scan.rules off and scan.exclude silence a rule and a path; a bad scan conf
   assert.match(bad.out, /no\.such_rule/);
 });
 
+// Windows CI: the project is reached through an 8.3 short name (RUNNER~1) that
+// plain fs.realpathSync keeps and git expands, so `vendor/b.ts` was mapped to
+// `../../runneradmin/.../vendor/b.ts` and escaped `scan.exclude`. Reproduced on
+// every platform: a second spelling of the repository (a link) that a stubbed
+// fs.realpathSync leaves alone, as Windows leaves a short name; .native resolves it.
+test('scan.exclude holds when the project is reached through a spelling git does not print (Windows 8.3 short name)', (t) => {
+  const dir = repo(t);
+  write(dir, 'vendor/b.ts', 'import "./nowhere";\n');
+  write(dir, '.coding-flow/config.json', JSON.stringify({ scan: { exclude: ['vendor/**'] } }));
+  const alias = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-scan-alias-'))), 'RUNNER~1');
+  t.after(() => fs.rmSync(path.dirname(alias), { recursive: true, force: true }));
+  fs.symlinkSync(dir, alias, process.platform === 'win32' ? 'junction' : 'dir');
+
+  const { scanDiff } = require('../bin/lib/scan');
+  const realpathSync = fs.realpathSync;
+  const keepsShortNames = (p) => path.resolve(String(p));
+  keepsShortNames.native = realpathSync.native;
+  fs.realpathSync = keepsShortNames;
+  let result;
+  try {
+    result = scanDiff(alias, { mode: 'changed' });
+  } finally {
+    fs.realpathSync = realpathSync;
+  }
+  assert.deepEqual(result.findings, [], JSON.stringify(result.findings));
+  assert.equal(result.scanned, 0);
+});
+
 test('exit codes: 2 for a bad range or argument, 3 outside a git repository; --staged and --diff read their own diff', (t) => {
   const dir = repo(t);
   assert.equal(run(dir, ['scan', '--diff', 'no-such-ref..HEAD']).code, 2);

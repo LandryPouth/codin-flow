@@ -20,7 +20,7 @@ const { readHarnessConfig } = require("./harness-config");
 const { resolveDiffBase } = require("./diff-base");
 const { isScopedOut } = require("./diff-scope");
 const { getSecretPatterns, findSecretsInContent } = require("./security-policy");
-const { matchesPattern, normalizePortable } = require("./util");
+const { matchesPattern, normalizePortable, canonicalPath } = require("./util");
 const { maskSource, importsOnLine, createResolver } = require("./scan-imports");
 
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -371,8 +371,9 @@ function scanDiff(projectRoot, options = {}) {
   const harness = readHarnessConfig(projectRoot).config;
   // git names every path from the repository top, which may sit above the project.
   const root = gitTop(projectRoot);
-  const real = (dir) => { try { return fs.realpathSync(dir); } catch { return dir; } };
-  const fromProject = (file) => normalizePortable(path.relative(real(projectRoot), path.join(real(root), file)));
+  // Native on both sides: git prints long names, while a Windows cwd can be an
+  // 8.3 short name (RUNNER~1) that plain realpathSync keeps (`../../runneradmin/...`).
+  const fromProject = (file) => normalizePortable(path.relative(canonicalPath(projectRoot), path.join(canonicalPath(root), file)));
   const changed = !options.mode || options.mode === "changed";
   const mergeBase = changed && options.mergeBase === undefined ? changedBase(projectRoot) : options.mergeBase;
   const diff = collectDiff(root, { ...options, mergeBase });
