@@ -241,3 +241,39 @@ fails → no token), pushed ref ≠ HEAD, deleted ref lines, unknown `--hook`, u
   judged under the working copy's policy. The code committed is the code proved, so low
   impact. — fix: decline with a reason in Decisions, or include tracked policy files in
   the unstaged check.
+
+### Round 2 — PASS
+
+Reviewed `git diff 3fc1293 HEAD` (fresh reviewer, whole story diff). Ran
+`test/proved.test.js`, `test/review-rounds.test.js`, `test/pre-push-hook.test.js`,
+`test/proof-reuse-in-process.test.js`, `test/layering.test.js`: 70/70 green.
+`plugin check` in sync. `test/` diff is additions only (new `proved.test.js`, one
+appended test, one `CORE` entry). Round 1 is fixed, each with a behavioural test: the
+empty `--hook` (last, before a flag, `""`, `=`) exits 1 ("`--hook with no value …`");
+both hooks leave `.git/index` bytes and mtime untouched ("… never write the real
+index"; the index copy's temp dir is removed in `finally`, no lock taken, none left in
+`TMPDIR`); doctor needs `proved --hook <this hook> ||` on the same line ("doctor warns
+unless …"); the STRICT line is in flow-run; an unstaged policy file is refused.
+Criteria 1–7 met and tested as the Result table says. Fail-closed paths checked and
+holding: stale token, other policy, untracked file verify saw, partial staging,
+`commit -a` (GIT_INDEX_FILE, end-to-end test), pushed sha ≠ HEAD, unknown and
+mistyped flags (`--hok`, `-hook` refused by the flag list). pre-push on a clean tree
+takes `tokenOfTree(HEAD)`, the same value `currentTreeToken` gave; `tree-proved.js`
+prints the same strings. `node bin/ai-flow.js doctor` here shows no
+`hook_reruns_suite`; the warning never changes doctor's exit code.
+
+- [ ] P3 bin/lib/doctor.js:436 — the gate regex refuses any `&` or `;` between the
+  proved call and `||`, and reads one line only, so two common, correct gates are
+  warned as ungated: `ai-flow proved --hook pre-commit >/dev/null 2>&1 || npm test`
+  (the `&` of `2>&1`) and the `if ! ai-flow proved --hook pre-push; then` / `npm test`
+  / `fi` form this repository's own pre-push uses (exempt only through `tree-proved`).
+  Reproduced on a throwaway project: both hooks got `hook_reruns_suite` saying the
+  command runs "without `ai-flow proved` gating it". Warning only. — fix: allow
+  redirections (`\d*>&\d+`, `>/dev/null`) before `||`, and treat a test command inside
+  an `if ! … proved --hook <this hook>…; then … fi` block as gated; or decline with a
+  reason (the documented form is the one-line `||`).
+- [ ] P3 CHANGELOG.md:11 — "the check never writes the git index" holds for `--hook`
+  only: `ai-flow proved` with no `--hook` runs `currentTreeToken` (`git stash create`)
+  and moved `.git/index`'s mtime in a probe after a `touch`; the module header
+  (`bin/lib/proved.js:8`, "Read-only") says the same. Decisions record this as
+  intended. — fix: say "with `--hook`" in the CHANGELOG line and the header.
