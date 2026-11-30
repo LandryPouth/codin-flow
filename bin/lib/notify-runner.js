@@ -66,6 +66,17 @@ function killAll() {
   }
 }
 
+// The runner itself interrupted (Ctrl-C reaching the caller's process group,
+// or the caller's backstop): the command's group goes with it, never orphaned.
+// A SIGKILL cannot be caught; the caller's backstop only fires if this runner
+// missed its own timeout, which it never should.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => {
+    killAll();
+    process.exit(0);
+  });
+}
+
 const timer = setTimeout(() => {
   killAll();
   const what = posix ? "process group" : "process tree";

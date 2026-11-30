@@ -8,13 +8,13 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
 const { currentTreeToken } = require('../bin/lib/identity');
-const { buildEvent, KNOWN_EVENTS } = require('../bin/lib/notify');
+const { buildEvent, KNOWN_EVENTS, DEFAULT_EVENTS, notifySettings } = require('../bin/lib/notify');
 
 const CLI = path.join(__dirname, '..', 'bin', 'ai-flow.js');
 
@@ -124,6 +124,8 @@ function readyToLand(t, m, projectConfig = {}) {
 const POSIX_SHELL = { skip: process.platform === 'win32' && 'string commands use /bin/sh syntax; on Windows they run through cmd.exe' };
 
 // Gone, or a zombie waiting for init to reap it: either way not running.
+// /proc where there is one (Linux), `ps` otherwise (macOS); a process that
+// answers `kill(pid, 0)` and that neither can describe counts as running.
 function running(pid) {
   try {
     process.kill(pid, 0);
@@ -133,8 +135,11 @@ function running(pid) {
   try {
     return !/^\d+ \(.*\) Z/.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8'));
   } catch {
-    return false;
+    // no /proc: ask ps
   }
+  const ps = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  if (ps.status === 0 && ps.stdout.trim()) return !ps.stdout.trim().startsWith('Z');
+  return true;
 }
 
 test('a successful land sends story.landed once', (t) => {
@@ -385,4 +390,176 @@ test('a report outside the repository is not sent; one inside is relative', () =
     const event = buildEvent({ event: 'run.end', root, summary: 'x', report });
     assert.ok(!('report' in event), `${report} -> ${event.report}`);
   }
+});
+
+test('a story outside the repository is not sent, nor its epic', () => {
+  const root = path.resolve(os.tmpdir(), 'coding-flow-notify-root', 'proj');
+  const outside = path.resolve(root, '..', 'epics', 'epic-09-x', 'story-09-01-y');
+  for (const story of [outside, '../epic-09-x/story-09-01-y', root]) {
+    const event = buildEvent({ event: 'blocked', root, summary: 'x', story });
+    assert.ok(!('story' in event) && !('epic' in event), `${story} -> ${JSON.stringify(event)}`);
+  }
+  const inside = buildEvent({ event: 'blocked', root, summary: 'x', story: 'epics/epic-01-a/story-01-01-b' });
+  assert.equal(inside.story, 'epics/epic-01-a/story-01-01-b');
+  assert.equal(inside.epic, 'epic-01-a');
+});
+
+test('ai-flow notify --story outside the repository sends the event without story or epic', (t) => {
+  const m = machine(t);
+  const rec = recorder(m);
+  m.writeUserConfig({ notify: { command: rec.command } });
+  const repo = path.join(m.base, 'proj');
+  fs.mkdirSync(path.join(repo, '.coding-flow'), { recursive: true });
+  const elsewhere = path.join(m.base, 'other', 'epics', 'epic-09-x', 'story-09-01-y');
+  fs.mkdirSync(elsewhere, { recursive: true });
+
+  const sent = cli(repo, ['notify', 'blocked', '--summary', 'x', '--story', elsewhere], m.env);
+  assert.equal(sent.code, 0, sent.output);
+  const [event] = received(rec.out);
+  assert.equal(event.event, 'blocked');
+  assert.ok(!('story' in event) && !('epic' in event), JSON.stringify(event));
+});
+
+test('notify.events as a string is a one-element list; any other non-list sends nothing', (t) => {
+  const m = machine(t);
+  m.writeUserConfig({ notify: { command: 'true', events: 'story.landed' } });
+  assert.deepStrictEqual(notifySettings(m.env).events, ['story.landed']);
+  for (const events of [42, { 'story.landed': true }, null, true]) {
+    m.writeUserConfig({ notify: { command: 'true', events } });
+    assert.deepStrictEqual(notifySettings(m.env).events, [], JSON.stringify(events));
+  }
+  m.writeUserConfig({ notify: { command: 'true' } });
+  assert.deepStrictEqual(notifySettings(m.env).events, DEFAULT_EVENTS);
+
+  const rec = recorder(m);
+  m.writeUserConfig({ notify: { command: rec.command, events: 'needs-you' } });
+  const repo = path.join(m.base, 'proj');
+  fs.mkdirSync(repo);
+  assert.equal(cli(repo, ['notify', 'blocked', '--summary', 'x'], m.env).code, 0);
+  assert.equal(received(rec.out).length, 0, 'blocked is not in the one-element list');
+  assert.equal(cli(repo, ['notify', 'needs-you', '--summary', 'x'], m.env).code, 0);
+  assert.equal(received(rec.out).length, 1);
+});
+
+test('a land that fails midway sends nothing', (t) => {
+  const m = machine(t);
+  const rec = recorder(m);
+  m.writeUserConfig({ notify: { command: rec.command } });
+  // The post-merge re-verify fails: land resets the target and exits non-zero.
+  const { repo } = readyToLand(t, m, { validation: { commands: ['node -e "process.exit(1)"'] } });
+  const before = sh(repo, 'git', ['rev-parse', 'HEAD']).trim();
+
+  const landed = cli(repo, ['worktree', 'land', 'story-01'], m.env);
+  assert.notEqual(landed.code, 0, landed.output);
+  assert.match(landed.output, /post-land validation failed/);
+  assert.equal(sh(repo, 'git', ['rev-parse', 'HEAD']).trim(), before, 'the target was reset');
+  assert.equal(received(rec.out).length, 0, 'a land that did not land sends no story.landed');
+});
+
+test('the runner killed by a signal takes the command group with it', POSIX_SHELL, async (t) => {
+  const m = machine(t);
+  const pidFile = path.join(m.base, 'child.pid');
+  const child = `${JSON.stringify(process.execPath)} -e "for (const s of ['SIGTERM','SIGHUP','SIGINT']) process.on(s, () => {}); setInterval(() => {}, 1000)"`;
+  const job = {
+    shell: true,
+    command: `${child} & echo $! > ${JSON.stringify(pidFile)}; sleep 30`,
+    cwd: m.base,
+    timeoutMs: 20000,
+    payload: '{}\n',
+  };
+  // Asynchronous on purpose: the runner reads its job from a pipe this process
+  // must keep serving.
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const runner = spawn(process.execPath, [path.join(__dirname, '..', 'bin', 'lib', 'notify-runner.js')], { stdio: ['pipe', 'ignore', 'ignore'] });
+  const exited = new Promise((resolve) => runner.on('exit', resolve));
+  runner.stdin.end(JSON.stringify(job));
+
+  const pidOf = () => (fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8').trim()) : 0);
+  for (let i = 0; !pidOf() && i < 200; i += 1) await delay(25);
+  const pid = pidOf();
+  assert.ok(pid > 0, 'the command started its child');
+  runner.kill('SIGTERM');
+  await exited;
+
+  let alive = running(pid);
+  for (let i = 0; alive && i < 40; i += 1) {
+    await delay(50);
+    alive = running(pid);
+  }
+  if (alive) process.kill(pid, 'SIGKILL');
+  assert.equal(alive, false, `the command's child ${pid} died with the runner`);
+});
+
+// autoland lands a finished chain by running `worktree land` as a child: that
+// child sends the one story.landed, naming the chain's root story (the
+// worktree's own story), not its last one.
+test('autoland of a finished chain sends exactly one story.landed', { skip: process.platform === 'win32' && 'open bug (docs/DOGFOODING.md 2026-10-16): on Windows the landed worktree directory stays locked (EBUSY)' }, (t) => {
+  const m = machine(t);
+  const rec = recorder(m);
+  m.writeUserConfig({ notify: { command: rec.command } });
+
+  const repo = path.join(m.base, 'repo');
+  const epicPath = 'epics/epic-x';
+  fs.mkdirSync(repo);
+  sh(repo, 'git', ['-c', 'init.defaultBranch=main', 'init']);
+  sh(repo, 'git', ['config', 'user.email', 'test@example.com']);
+  sh(repo, 'git', ['config', 'user.name', 'Test']);
+  // Chain A runs in the primary checkout; chain B (two stories) gets a worktree.
+  fs.mkdirSync(path.join(repo, epicPath), { recursive: true });
+  fs.writeFileSync(
+    path.join(repo, epicPath, 'index.md'),
+    '# Epic X\n\n## Backbone\n\n```text\ns1\n\ns2 ── s3\n```\n\n## Stories\n\n' +
+      '1. **story-x-01-a** — chain A.\n2. **story-x-02-b** — root of chain B.\n3. **story-x-03-c** — end of chain B.\n',
+  );
+  for (const dir of ['story-x-01-a', 'story-x-02-b', 'story-x-03-c']) {
+    fs.mkdirSync(path.join(repo, epicPath, dir));
+    fs.writeFileSync(path.join(repo, epicPath, dir, 'story.md'), `# ${dir}\n`);
+  }
+  fs.mkdirSync(path.join(repo, '.coding-flow'));
+  fs.writeFileSync(path.join(repo, '.coding-flow', 'config.json'), JSON.stringify({ validation: { commands: ['node -e "process.exit(0)"'] } }));
+  commitAll(repo, 'init');
+
+  const place = (story) => {
+    const placed = cli(repo, ['worktree', 'place', '--epic', epicPath, '--story', `${epicPath}/${story}`, '--json'], m.env);
+    assert.equal(placed.code, 0, placed.output);
+    return JSON.parse(placed.stdout);
+  };
+  place('story-x-01-a');
+  const worktreeB = place('story-x-02-b').location;
+
+  let clock = Date.UTC(2020, 0, 1);
+  const verifyAndFinish = (dir) => {
+    const runsDir = path.join(worktreeB, '.coding-flow', 'runs');
+    fs.mkdirSync(runsDir, { recursive: true });
+    clock += 1000;
+    fs.writeFileSync(
+      path.join(runsDir, `${clock}-verify.json`),
+      JSON.stringify({
+        generatedAt: new Date(clock).toISOString(),
+        ok: true,
+        story: `${epicPath}/${dir}`,
+        commandsFound: 1,
+        commandSource: 'test-fixture',
+        provenance: { git: { treeToken: currentTreeToken(worktreeB) } },
+      }),
+    );
+    commitAll(worktreeB, `chore: verify ${dir}`);
+    fs.appendFileSync(path.join(worktreeB, epicPath, dir, 'story.md'), '\n## Status: done\n');
+    commitAll(worktreeB, `chore: ${dir} done`);
+  };
+  verifyAndFinish('story-x-02-b');
+  fs.writeFileSync(path.join(worktreeB, 'src.txt'), 'story c work\n');
+  commitAll(worktreeB, 'feat: story c work');
+  verifyAndFinish('story-x-03-c');
+
+  const auto = cli(worktreeB, ['worktree', 'autoland', '--epic', epicPath, '--story', `${epicPath}/story-x-03-c`, '--json'], m.env);
+  assert.equal(auto.code, 0, auto.output);
+  assert.equal(JSON.parse(auto.stdout).landed, true);
+  assert.doesNotMatch(auto.output, /NOISE/);
+
+  const events = received(rec.out);
+  assert.equal(events.length, 1, 'one event for the whole chain');
+  assert.equal(events[0].event, 'story.landed');
+  assert.equal(events[0].story, `${epicPath}/story-x-02-b`, "the chain's root story, the worktree's own");
+  assert.equal(events[0].epic, 'epic-x');
 });

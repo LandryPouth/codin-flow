@@ -6,7 +6,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -79,6 +79,46 @@ test('a section is read and merged without touching the rest of the file', (t) =
   assert.deepStrictEqual(readMachineConfig(env), { vault: { path: '/v', alias: 'a' }, notify: { command: 'true' } });
   assert.deepStrictEqual(machineSection('vault', env), { path: '/v', alias: 'a' });
   assert.deepStrictEqual(machineSection('run', env), {});
+});
+
+test('a file starting with a byte-order mark is read', (t) => {
+  const base = tmp(t);
+  const env = { XDG_CONFIG_HOME: base, HOME: base };
+  const file = machineConfigPath(env);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '﻿{"notify":{"command":"true"}}');
+  assert.deepStrictEqual(readMachineConfig(env, { strict: true }), { notify: { command: 'true' } });
+});
+
+test('a section write waits for another writer holding config.json.lock, and keeps its change', (t) => {
+  const base = tmp(t);
+  const env = { XDG_CONFIG_HOME: base, HOME: base };
+  const file = machineConfigPath(env);
+  const lock = `${file}.lock`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{}');
+  // Another writer: takes the lock, waits, writes its own section, releases.
+  const other = spawn(
+    process.execPath,
+    [
+      '-e',
+      'const fs = require("fs"); const [file, lock] = process.argv.slice(1); fs.writeFileSync(lock, "other", { flag: "wx" }); ' +
+        'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600); ' +
+        'fs.writeFileSync(file, JSON.stringify({ vault: { path: "/v" } })); fs.unlinkSync(lock);',
+      file,
+      lock,
+    ],
+    { stdio: 'ignore' },
+  );
+  const exited = new Promise((resolve) => other.on('exit', resolve));
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (let i = 0; !fs.existsSync(lock) && i < 200; i += 1) Atomics.wait(pause, 0, 0, 10);
+  assert.ok(fs.existsSync(lock), 'the other writer holds the lock');
+
+  writeMachineSection('notify', { command: 'true' }, env);
+  assert.deepStrictEqual(readMachineConfig(env), { vault: { path: '/v' }, notify: { command: 'true' } });
+  assert.ok(!fs.existsSync(lock), 'the lock is released');
+  return exited;
 });
 
 test('doctor reports a user config it cannot read, and does not crash', (t) => {

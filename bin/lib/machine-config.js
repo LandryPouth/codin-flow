@@ -15,6 +15,7 @@ const os = require("os");
 const path = require("path");
 
 const { writeJson } = require("./util");
+const { withFileLock } = require("./placement-store");
 
 function homeDir(env) {
   return env.HOME || os.homedir();
@@ -42,7 +43,7 @@ function readMachineConfigReport(env = process.env) {
   if (!fs.existsSync(file)) return { file, exists: false, unreadable: false, error: null, config: {} };
   let parsed;
   try {
-    parsed = JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, ""));
+    parsed = JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
   } catch (error) {
     return { file, exists: true, unreadable: true, error: error.message, config: {} };
   }
@@ -70,10 +71,15 @@ function machineSection(name, env = process.env) {
 
 // Merges `section` into one top-level key and writes the file. Refuses (throws)
 // when the existing file cannot be read: it is the user's, never overwritten.
+// The read and the write run under `config.json.lock`, so two writers of
+// different sections never drop each other's change.
 function writeMachineSection(name, values, env = process.env) {
-  const config = readMachineConfig(env, { strict: true });
-  const current = config[name] && typeof config[name] === "object" && !Array.isArray(config[name]) ? config[name] : {};
-  writeJson(machineConfigPath(env), { ...config, [name]: { ...current, ...values } });
+  const file = machineConfigPath(env);
+  withFileLock(`${file}.lock`, () => {
+    const config = readMachineConfig(env, { strict: true });
+    const current = config[name] && typeof config[name] === "object" && !Array.isArray(config[name]) ? config[name] : {};
+    writeJson(file, { ...config, [name]: { ...current, ...values } });
+  });
 }
 
 module.exports = {

@@ -64,10 +64,10 @@ function portable(p) {
 
 // The story directory relative to the repository, and its epic (the nearest
 // `epic-*` folder above it). Names only: nothing is read from the story.
+// A story outside the repository (`../..`, another drive) sends neither.
 function storyFields(root, story) {
-  if (!story) return {};
-  const absolute = path.resolve(root, story);
-  const relative = portable(path.relative(root, absolute)) || ".";
+  const relative = insideRoot(root, story);
+  if (!relative) return {};
   const segments = relative.split("/");
   const epicIndex = segments.map((s) => s.startsWith("epic-")).lastIndexOf(true);
   const fields = { story: relative };
@@ -75,11 +75,11 @@ function storyFields(root, story) {
   return fields;
 }
 
-// The report path relative to the repository, or null when it is not inside it
-// (`../..`, another drive): a path outside the repository is never sent.
-function reportInside(root, report) {
-  if (!report) return null;
-  const relative = path.relative(path.resolve(root), path.resolve(root, String(report)));
+// A path (report, story) relative to the repository, or null when it is not
+// inside it (`../..`, another drive): a path outside the repository is never sent.
+function insideRoot(root, target) {
+  if (!target) return null;
+  const relative = path.relative(path.resolve(root), path.resolve(root, String(target)));
   if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
   return portable(relative);
 }
@@ -93,7 +93,7 @@ function buildEvent({ event, root, story, epic, summary, report, next, time = ne
   if (epicName) out.epic = String(epicName);
   if (fields.story) out.story = fields.story;
   out.summary = oneLine(summary);
-  const reportPath = reportInside(root, report);
+  const reportPath = insideRoot(root, report);
   if (reportPath) out.report = reportPath;
   if (next) out.next = oneLine(next);
   out.time = (time instanceof Date ? time : new Date(time)).toISOString();
@@ -109,7 +109,12 @@ function notifySettings(env = process.env) {
   let command = null;
   if (typeof raw === "string" && raw.trim()) command = raw;
   if (Array.isArray(raw) && raw.length > 0 && raw.every((part) => typeof part === "string") && raw[0]) command = raw;
-  const events = Array.isArray(notify.events) ? notify.events.filter((e) => typeof e === "string") : DEFAULT_EVENTS;
+  // Absent: every event. A string is a one-element list; any other non-list
+  // value is an empty one — a malformed filter never widens what is sent.
+  let events = DEFAULT_EVENTS;
+  if (typeof notify.events === "string") events = [notify.events];
+  else if (Array.isArray(notify.events)) events = notify.events.filter((e) => typeof e === "string");
+  else if (notify.events !== undefined) events = [];
   return { command, events, configFile: report.file };
 }
 
