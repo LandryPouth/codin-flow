@@ -32,6 +32,8 @@ const LAYER = [
   'archive', 'archive-restore', 'doctor', 'epic-numbers', 'backbone', 'claude-plugin', 'next', 'placement-store', 'plugin', 'recover',
   'fix-recipes', 'quality-recipes', 'review', 'run', 'security-recipes', 'ship', 'skills', 'speckit', 'status', 'story-links', 'templates', 'todo', 'worktree',
   'worktree-plan', 'herdr',
+  // story 35-02: ai-flow serve; worktree remove and land stop what it recorded
+  'serve',
   // install, platform wiring and CLI plumbing: not needed to guard or prove
   'bootstrap', 'ci', 'codex-probe', 'codex-settings', 'commands', 'hook',
   'opencode', 'opencode-config', 'rules', 'settings', 'trace', 'uninstall', 'unwire', 'usage',

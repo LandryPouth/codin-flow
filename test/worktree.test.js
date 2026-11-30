@@ -937,3 +937,127 @@ test('worktree land does not steal a lock aged past the fixed stale floor when t
       'older than the fixed 15-minute floor (it returned while the holder still held it)',
   );
 });
+
+// --- served processes (story 35-02) -----------------------------------------
+
+const { startServe, writeServer, pidAlive, waitFor, killGroup } = require('./fixtures/serve-fixture');
+const { stopRecordedServers } = require('../bin/lib/serve');
+
+const POSIX_SERVE = process.platform === 'win32' ? 'process groups and signals are POSIX' : false;
+
+// repoWithStory, with a random high `serve.ports` range so no test meets a
+// real server (or another test file) on the default range.
+function repoServing(t) {
+  const { base, repo } = repoWithStory(t);
+  const configPath = path.join(repo, '.coding-flow', 'config.json');
+  const low = 45000 + Math.floor(Math.random() * 1000) * 10;
+  fs.writeFileSync(configPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(configPath, 'utf8')), serve: { ports: `${low}-${low + 9}` } }));
+  commitAll(repo, 'serve range');
+  return { base, repo, server: writeServer(base) };
+}
+
+function servedRecords(checkout) {
+  const file = path.join(checkout, '.coding-flow', 'worktree-processes.json');
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).processes : [];
+}
+
+function cli(cwd, args, env = {}) {
+  const res = require('node:child_process').spawnSync(process.execPath, [CLI, 'worktree', ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+  });
+  return { code: res.status, output: `${res.stdout}${res.stderr}` };
+}
+
+test('remove and land stop the worktree\'s served processes', { skip: POSIX_SERVE }, async (t) => {
+  const { base, repo, server } = repoServing(t);
+
+  const wtRemove = addStoryWorktree(base, repo, 'story-02');
+  const removed = startServe(t, wtRemove, ['--', process.execPath, server]);
+  await removed.ready;
+  const [first] = servedRecords(wtRemove);
+  killGroup(t, first.pid);
+  const remove = cli(repo, ['remove', 'story-02']);
+  assert.equal(remove.code, 0, remove.output);
+  assert.match(remove.output, new RegExp(`serve: stopped pid ${first.pid} \\(port ${first.port}, `));
+  assert.equal(await waitFor(() => !pidAlive(first.pid), 5000), true, 'the server is stopped');
+  assert.equal(await removed.exited, 143, 'serve exits with its stopped server');
+  assert.ok(!fs.existsSync(wtRemove), 'the worktree is removed without --force');
+
+  const storyWt = addStoryWorktree(base, repo);
+  fs.writeFileSync(path.join(storyWt, 'feature.txt'), 'story work\n');
+  commitAll(storyWt, 'story: add feature');
+  writeVerify(storyWt, 'epics/epic-01/story-01');
+  const landed = startServe(t, storyWt, ['--', process.execPath, server]);
+  await landed.ready;
+  const [second] = servedRecords(storyWt);
+  killGroup(t, second.pid);
+
+  const preview = cli(repo, ['land', 'story-01', '--dry-run']);
+  assert.match(preview.output, /stop the 1 server\(s\) ai-flow serve recorded in the worktree/);
+  assert.equal(pidAlive(second.pid), true, 'the dry run stops nothing');
+
+  const land = cli(repo, ['land', 'story-01']);
+  assert.equal(land.code, 0, land.output);
+  assert.match(land.output, new RegExp(`serve: stopped pid ${second.pid} \\(port ${second.port}, `));
+  assert.equal(await waitFor(() => !pidAlive(second.pid), 5000), true);
+  assert.ok(!fs.existsSync(storyWt));
+});
+
+test('a reused pid is never signalled', { skip: POSIX_SERVE }, async (t) => {
+  const { base, repo, server } = repoServing(t);
+  const wt = addStoryWorktree(base, repo, 'story-03');
+  const serve = startServe(t, wt, ['--', process.execPath, server]);
+  await serve.ready;
+  const file = path.join(wt, '.coding-flow', 'worktree-processes.json');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const [record] = data.processes;
+  killGroup(t, record.pid);
+
+  // Same start time, another cwd (checked while the worktree still exists): not ours.
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-serve-cwd-'));
+  t.after(() => fs.rmSync(elsewhere, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(elsewhere, '.coding-flow'));
+  fs.writeFileSync(path.join(elsewhere, '.coding-flow', 'worktree-processes.json'), JSON.stringify({ processes: [{ ...record, cwd: repo }] }));
+  const [outcome] = stopRecordedServers(elsewhere);
+  assert.equal(outcome.outcome, 'foreign');
+  assert.equal(pidAlive(record.pid), true);
+
+  // Another start time: the pid now names another process.
+  fs.writeFileSync(file, JSON.stringify({ ...data, processes: [{ ...record, startTime: '1' }] }));
+  const remove = cli(repo, ['remove', 'story-03']);
+  assert.equal(remove.code, 0, remove.output);
+  assert.match(remove.output, new RegExp(`serve: left pid ${record.pid} .* alone: that pid is now another process`));
+  assert.doesNotMatch(remove.output, /serve: stopped/);
+  assert.equal(pidAlive(record.pid), true, 'the process was not signalled');
+});
+
+test('a server that ignores SIGTERM is killed after the grace period, and reported', { skip: POSIX_SERVE }, async (t) => {
+  const { base, repo, server } = repoServing(t);
+  const wt = addStoryWorktree(base, repo, 'story-04');
+  const serve = startServe(t, wt, ['--', process.execPath, server, '--ignore-term']);
+  await serve.ready;
+  const [record] = servedRecords(wt);
+  killGroup(t, record.pid);
+
+  const remove = cli(repo, ['remove', 'story-04'], { CODING_FLOW_SERVE_STOP_MS: '500' });
+  assert.equal(remove.code, 0, remove.output);
+  assert.match(remove.output, new RegExp(`serve: killed pid ${record.pid} .*: still running 0\\.5 s after SIGTERM`));
+  assert.equal(await waitFor(() => !pidAlive(record.pid), 5000), true);
+});
+
+test('a record whose pid is dead is dropped silently', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-serve-dead-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  fs.mkdirSync(path.join(dir, '.coding-flow'));
+  const dead = require('node:child_process').spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
+  fs.writeFileSync(
+    path.join(dir, '.coding-flow', 'worktree-processes.json'),
+    JSON.stringify({ processes: [{ pid: Number(dead.stdout), startTime: 'x', cwd: dir, port: 1, command: 'gone' }] }),
+  );
+
+  assert.deepEqual(stopRecordedServers(dir), []);
+  assert.equal(fs.existsSync(path.join(dir, '.coding-flow', 'worktree-processes.json')), false);
+});

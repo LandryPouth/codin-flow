@@ -138,6 +138,10 @@ Story references point at the story's `spec.md` unless another file is named.
 | Land lock | wait max(10 min, W + 2 min); stale after max(15 min, W + 5 min), where W is the sum of the land re-verify commands' timeouts (10 min each by default) | — | `validation.timeoutMs` (it scales W) | `worktree.js:726-761`, `:963-972` |
 | Autoland | lands only when: the chain is isolated in a worktree, the command runs from the chain's recorded location, the chain is finished, and the chain root re-verifies green | — | — | `bin/lib/worktree-plan.js:342-420` |
 | Autoland preview | none: `--dry-run` is refused. Use `worktree land <name> --dry-run` | — | — | `bin/ai-flow.js:949-950` |
+| `serve.ports` (story 35-02: the ports `ai-flow serve` picks from) | `3100-3199` | `"low-high"` or one port, within 1-65535; anything else reads as the default. Each checkout starts at its own slot (sha1 of its real path, modulo the range size), so the same worktree gets the same port while it is free; then the next free port upwards, wrapping once. Free = a bind on `127.0.0.1` succeeds and no live recorded server of the repository holds it. A full range exits 1 naming it | `config.json`; per run `serve --port <n>` (taken: exit 1 naming the port, no fallback) | `bin/lib/serve.js` (`servePortRange`, `candidatePorts`) |
+| Served app address (`ai-flow serve [--port <n>] [--dry-run] -- <command…>`) | the command runs in the foreground in the current directory, with its stdio, in its own process group; it gets `PORT=<port>`, `HOST=127.0.0.1`, `HOSTNAME=127.0.0.1`, and `{port}` / `{host}` in its arguments are replaced. Once the port answers a TCP connect (every 250 ms, up to 60 s; past that one line, and the server keeps running), `serve: http://127.0.0.1:<port>` is printed on stderr. On Linux, a port listening on all interfaces (`0.0.0.0` or `::`, read from `/proc/net/tcp*`) prints one warning: the app is reachable on the local network, pass `-H {host}` or the tool's own flag — the command is never rewritten. SIGINT, SIGTERM and SIGHUP are forwarded to the group; serve exits with the command's code (128 + signal when a signal ended it). A command that exits before its port answers is reported with its code. Everything after `--` is the command's: its `--help` is not ai-flow's | needs a git checkout; nothing is ever exposed beyond this machine | `serve --dry-run` prints the port and command, starts and records nothing | `bin/lib/serve.js` (`serveRun`) |
+| Served process record | `worktree-processes.json` in the checkout's `.coding-flow/`: `{ pid, startTime, cwd, port, command, startedAt }` per server, written under a lock kept in the git common dir (`coding-flow/serve/`); the entry goes when the command exits, the file when it is empty. Git ignores the file through the repository's `info/exclude` (one line appended once), so it never makes a worktree dirty and `ship` never commits it. `ai-flow serve --list [--json]` lists every record of the repository's checkouts with its name (story number or directory), port, URL and whether it is alive | — | — | `bin/lib/serve.js` (`listServers`) |
+| Stopping served processes (`worktree remove`, `land`, `autoland`) | before the directory goes, each recorded server of that worktree gets SIGTERM to its process group, then SIGKILL after 10 s; each one is reported on stderr (`serve: stopped …` / `serve: killed …`). Only a pid whose start time (`/proc/<pid>/stat`; `ps -o lstart=` elsewhere) and, on Linux, cwd still match the record is signalled — a reused pid is reported and left alone; a dead pid is dropped silently. Nothing is ever found by scanning. The dry runs say how many would be stopped | — | `CODING_FLOW_SERVE_STOP_MS` | `bin/lib/serve.js` (`stopRecordedServers`); `worktree.js` (`releaseWorktree`) |
 
 ### Review and ship
 
@@ -191,6 +195,7 @@ Story references point at the story's `spec.md` unless another file is named.
 | `CLAUDECODE`, `OPENCODE`, `CLAUDE_PID`, `OPENCODE_PID` | host detection at `init` | `bin/lib/detect.js:63`, `:94-109` |
 | `XDG_CONFIG_HOME` | OpenCode global config directory | `bin/lib/opencode-config.js:91` |
 | `SPECIFY_FEATURE_DIRECTORY` | pins the Spec Kit feature directory | `bin/lib/speckit.js:114` |
+| `CODING_FLOW_SERVE_STOP_MS`, `CODING_FLOW_SERVE_READY_MS` | the grace between SIGTERM and SIGKILL when a worktree's servers are stopped (default 10 000), and how long `serve` waits for the port to answer (default 60 000) | `bin/lib/serve.js` (`stopGraceMs`, `readyTimeoutMs`) |
 
 ---
 
@@ -261,7 +266,7 @@ are recorded in `docs/plans/autonomous-factory.md` (*Maintainer to-do*),
 | `verify.maxWaitMinutes` | 30 | past it the result is a `machine busy` tool error (not a red, and it uses no attempt) | user global config | 19-03 (`spec.md:31-32`); 20-03 (`spec.md:24-25`) |
 | Verify queue opt-out | — | — | `verify --no-queue` | 19-03 (`spec.md:34`) |
 | `land.waitMinutes` (wait for a clean primary) | 30 | — | `config.json`; `land --wait` | 24-01 (`spec.md:26-28`) |
-| Stopping served processes | SIGTERM, then SIGKILL after 10 s. On Windows, a failed remove is retried with backoff for up to 10 s | — | — | 24-01 (`spec.md:22-25`, `:43-45`) |
+| Windows remove retry | a failed remove is retried with backoff for up to 10 s (stopping served processes shipped with 35-02, Part 1) | — | — | 24-01 (`spec.md:43-45`) |
 | `locks` | `local` | `refs`: heartbeat every 5 min; stale after `locks.staleMinutes` (60) | `config.json` | 24-03 (`spec.md:12-22`) |
 | `land` | `local` | `pr` | `config.json` | 24-04 (`spec.md:13`) |
 | `branch.pattern` | not set | — | `config.json` | 24-01 (`spec.md:32-35`) |
@@ -334,7 +339,7 @@ Design: [`docs/plans/orchestration.md`](plans/orchestration.md).
 |---|---|---|---|---|
 | `validation.tiers.browser` | `{ command, serve, healthUrl, checklist }`. Without a command, the tier is a checklist: an item is ticked with an `observed YYYY-MM-DD` line | an `open` item fails only under strict or driven modes | `config.json` | 19-06 (`spec.md:22-25`), 25-01 (`spec.md:12-15`) |
 | `validation.tiers.browser.startTimeoutSec` (`healthUrl` must return 2xx) | 120 s | past it the result is a tool error, not a red | `config.json` | 25-01 (`spec.md:14-15`) |
-| `serve.ports` | not set | uses the next free port in the range | `config.json` | 25-01 (`spec.md:13-14`), 24-07 (`spec.md:41-43`) |
+| Browser tier on `serve` | the tier starts its server through `ai-flow serve` (`serve.ports` shipped with 35-02, Part 1) | — | `config.json` | 25-01 (`spec.md:13-14`), 24-07 (`spec.md:41-43`) |
 | Checklist walker | a fresh `claude -p` with browser tools only; takes an agent slot | a `not confirmed` item costs one attempt (20-03) | `testAccounts` (env var names only, never values) | 25-02 (`spec.md:12-28`) |
 
 ### What the agent cannot fake (planned)

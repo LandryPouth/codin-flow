@@ -42,6 +42,7 @@ const policyDrift = lazy("./policy-drift");
 const claim = lazy("./claim");
 const validationRun = lazy("./validation-run");
 const docsCheck = lazy("./docs-check");
+const serve = lazy("./serve");
 
 const RESOLVERS = {
   mode: (read) => harnessMode(read.harness),
@@ -60,6 +61,7 @@ const RESOLVERS = {
   "docs.check.exclude": (read) => docsCheck().docsCheckSettings(read.config).exclude,
   "docs.check.ignorePaths": (read) => docsCheck().docsCheckSettings(read.config).ignorePaths,
   ship: (read) => shipMode(read.config),
+  "serve.ports": (read) => serve().servePortRange(read.config).text,
 };
 
 // Story 29-09: a key read through an older one when the project does not set

@@ -34,6 +34,7 @@ const { commandTimeoutDefault } = require("./validation-run");
 const { parseBackbone, labelForDir } = require("./backbone");
 const { clearChainPlacement, gitCommonDir, withFileLock } = require("./placement-store");
 const { herdrOpenWorktree, herdrCloseWorktree } = require("./herdr");
+const { stopRecordedServers, stopLine, liveServerCount, RECORD_FILE } = require("./serve");
 const { landGate } = require("./ship-story");
 
 function log(message) {
@@ -392,15 +393,17 @@ function worktreeList({ cwd }) {
   }
 }
 
-// `git status --porcelain` lines excluding our managed links: what remains is
-// real work (modified tracked files, or unmanaged files).
+// `git status --porcelain` lines excluding our managed links and the serve
+// record (runtime state, normally excluded through info/exclude): what remains
+// is real work (modified tracked files, or unmanaged files).
+const SERVE_RECORD = RECORD_FILE.split(path.sep).join("/");
 function realDirtyLines(wtPath) {
   return git(wtPath, ["status", "--porcelain"], { allowFail: true })
     .stdout.split("\n")
     .filter(Boolean)
     .filter((line) => {
       const p = line.slice(3).replace(/\/$/, "").replace(/^"|"$/g, "");
-      return !MANAGED_LINKS.includes(p);
+      return !MANAGED_LINKS.includes(p) && p !== SERVE_RECORD;
     });
 }
 
@@ -415,10 +418,14 @@ function removeManagedLinks(wtPath) {
   }
 }
 
-// Before a worktree goes: our symlinks out, and its Herdr workspace closed
-// (optional, see herdr.js). The Herdr line is on stderr: `autoland --json`
+// Before a worktree goes: the servers `ai-flow serve` recorded in it stopped
+// (serve.js, story 35-02), our symlinks out, and its Herdr workspace closed
+// (optional, see herdr.js). These lines are on stderr: `autoland --json`
 // keeps stdout for its JSON.
 function releaseWorktree(root, wtPath) {
+  for (const outcome of stopRecordedServers(wtPath)) {
+    process.stderr.write(`  ${stopLine(outcome)}\n`);
+  }
   removeManagedLinks(wtPath);
   const outcome = herdrCloseWorktree({ root, dest: wtPath });
   if (!outcome) return;
@@ -455,6 +462,7 @@ function worktreeRemove(name, { force, dryRun, cwd }) {
 
   if (dryRun) {
     log("Dry run — nothing is removed.");
+    log(`  recorded servers stopped: ${liveServerCount(match.path)}`);
     log(`  managed links removed: ${MANAGED_LINKS.join(", ")}`);
     log(`  git worktree remove ${force ? "--force " : ""}${match.path}`);
     log("  git worktree prune");
@@ -883,6 +891,8 @@ function previewLand(root, match, branch, found) {
     `re-run the validation commands on the merged result (${commands.length ? commands.join(", ") : "the configured commands"}) ` +
       "and reset this checkout if they fail",
   );
+  const servers = liveServerCount(match.path);
+  if (servers) steps.push(`stop the ${servers} server(s) ai-flow serve recorded in the worktree`);
   steps.push(`remove the worktree at ${match.path} and delete the branch "${branch}"`);
 
   log("Dry run — nothing was changed. land would:");
