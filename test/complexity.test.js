@@ -274,3 +274,11 @@ test('an expression-bodied arrow does not take its parent\'s closing line', (t) 
   assert.equal(outer.end, 4);
   assert.deepStrictEqual([add.end, add.unsure], [3, undefined]);
 });
+
+// Story 36-02, review round 2.
+test('a function starting on the closing line of a callback does not make it unsure', (t) => {
+  const source = ['load().then((x) => {', '  use(x);', '}).catch((e) => {', '  log(e);', '});', ''].join('\n');
+  const [then, caught] = measure(t, 'src/c.js', source, 'SF:src/c.js\nFN:1,anonymous_0\nFN:3,anonymous_1\nend_of_record\n');
+
+  assert.deepStrictEqual([then.end, then.unsure, caught.end], [3, undefined, 5]);
+});

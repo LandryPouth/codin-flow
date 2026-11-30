@@ -437,3 +437,37 @@ test('an unsure function is listed when its brace count crosses the line, though
   assert.match(describeUnsure(result.unsure[0]), /src\/a\.js:1 f — where it ends could not be found \(read as 6 lines, 100 by its braces\)/);
   assert.equal(result.ok, true);
 });
+
+// --- story 36-02, review round 2 -------------------------------------------------
+
+test('a callback starting on the closing line of the one before is not swallowed: its growth fails', (t) => {
+  const chain = (n) => ['load().then((x) => {', ...statements(n), '}).catch((e) => {', '  log(e);', '});', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': chain(70) }, (dir) => write(dir, 'src/a.js', chain(90)),
+    { 'src/a.js': { fns: [[1, 'anonymous_0'], [92, 'anonymous_1']] } });
+
+  assert.deepStrictEqual(grown(result), ['anonymous_0 72→92 length']);
+  assert.deepStrictEqual(result.unsure, []);
+  assert.equal(result.ok, false);
+});
+
+test('a second callback argument on the closing line is not swallowed: its growth fails', (t) => {
+  const handlers = (n) => ['on("x", (x) => {', ...statements(n), '}, (e) => {', '  log(e);', '});', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': handlers(70) }, (dir) => write(dir, 'src/a.js', handlers(90)),
+    { 'src/a.js': { fns: [[1, 'anonymous_0'], [92, 'anonymous_1']] } });
+
+  assert.deepStrictEqual(grown(result), ['anonymous_0 72→92 length']);
+  assert.equal(result.ok, false);
+});
+
+test('a body that never closes is listed unsure when a column-0 comment cuts it short', (t) => {
+  // `if (x) /{a/` counts a `{` that never closes; `// note` at column 0 cuts the
+  // bounded span to 2 lines, the next function's start is 95 lines on.
+  const source = (n) => ['function f(x) {', '  if (x) /{a/.test(x);', '// note', ...statements(n), '  return x;', '}', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': source(70) }, (dir) => write(dir, 'src/a.js', source(90)),
+    { 'src/a.js': { fns: [[1, 'f']] } });
+
+  assert.deepStrictEqual(grown(result), []);
+  assert.deepStrictEqual(result.unsure.map((item) => [item.name, item.length.after, item.braceLength, item.reachLength]), [['f', 2, null, 95]]);
+  assert.match(describeUnsure(result.unsure[0]), /src\/a\.js:1 f — where it ends could not be found \(read as 2 lines, 95 up to the next function\)/);
+  assert.equal(result.ok, true);
+});

@@ -352,9 +352,11 @@ function functionEnd(source, fn, nextStart, starts) {
 // where the function ends (story 36-02) — its body never closes, or the brace it
 // closes on lies past another function starting no deeper than this one (a
 // sibling it swallowed). The next function then bounds it, as in a source with
-// no braces; `braceEnd` keeps where the count closed, when it did. `starts` are
-// the lines other functions start at; without them (the base file), a line
-// declaring one counts (`function f`, `const f = (…) =>`).
+// no braces; `braceEnd` keeps where the count closed, when it did, and a body
+// that never closes keeps `reachEnd`, the line before the next function's start
+// (a column-0 comment may have cut the bounded span short). `starts` (a Set) are
+// the lines functions start at; without them (the base file), a line declaring
+// one counts (`function f`, `const f = (…) =>`).
 function functionSpan(source, fn, nextStart, starts = null) {
   if (fn.end) {
     return { end: fn.end, unsure: false };
@@ -368,7 +370,22 @@ function functionSpan(source, fn, nextStart, starts = null) {
     return { end: closeLine, unsure: false };
   }
 
-  return { end: boundedEnd(source, fn, nextStart, open !== null), unsure: open !== null, braceEnd: closeLine };
+  const end = boundedEnd(source, fn, nextStart, open !== null);
+
+  return { end, unsure: open !== null, braceEnd: closeLine, ...(open !== null && closeLine === null ? { reachEnd: reachEnd(source, fn, nextStart) } : {}) };
+}
+
+// The line before the next function's start, trailing blank lines left out.
+function reachEnd(source, fn, nextStart) {
+  return withoutBlankTail(source, fn, Math.min(nextStart - 1, source.lineCount));
+}
+
+function withoutBlankTail(source, fn, end) {
+  while (end > fn.line && !source.lines[end - 1].trim()) {
+    end -= 1;
+  }
+
+  return end;
 }
 
 // The lines whose first non-blank character is code — a string, a template, a
@@ -417,9 +434,11 @@ const DECLARES_A_FUNCTION = /^\s*(export\s+(default\s+)?)?(async\s+)?function\b|
 function swallowsASibling(source, line, closeLine, starts) {
   const depth = indentOf(source.lines[line - 1] || "");
   const code = codeLines(source);
-  const startsAt = (each) => (starts ? starts.includes(each) : DECLARES_A_FUNCTION.test(source.lines[each - 1]));
+  const startsAt = (each) => (starts ? starts.has(each) : DECLARES_A_FUNCTION.test(source.lines[each - 1]));
 
-  for (let each = line + 1; each <= closeLine; each++) {
+  // A function starting on the closing line itself starts after the brace
+  // (`}).catch((e) => {`, `}, (e) => {`): it follows, it was not swallowed.
+  for (let each = line + 1; each < closeLine; each++) {
     const text = source.lines[each - 1] || "";
 
     if (code.has(each) && indentOf(text) <= depth && startsAt(each)) {
@@ -447,11 +466,7 @@ function boundedEnd(source, fn, nextStart, closes = false) {
     }
   }
 
-  while (end > fn.line && !source.lines[end - 1].trim()) {
-    end -= 1;
-  }
-
-  return end;
+  return withoutBlankTail(source, fn, end);
 }
 
 function readSource(root, file, text = fs.readFileSync(path.join(root, file), "utf8")) {
@@ -513,15 +528,17 @@ function measureFile(root, file, data) {
     next = functions[index].line < next ? functions[index].line : next;
   }
 
-  const starts = functions.map((fn) => fn.line);
+  // Siblings are looked for past the definition line only, so its own start is never one.
+  const starts = new Set(functions.map((fn) => fn.line));
 
   return functions.map((fn, index) => {
-    const span = functionSpan(source, fn, nextStarts[index], starts.filter((line) => line !== fn.line));
+    const span = functionSpan(source, fn, nextStarts[index], starts);
     const end = Math.max(fn.line, span.end);
+    const reach = span.reachEnd ? { reachLength: span.reachEnd - fn.line + 1 } : {};
 
     return {
       name: fn.name, line: fn.line, end, declaredEnd: fn.end, next: nextStarts[index], length: end - fn.line + 1,
-      ...(span.unsure ? { unsure: true, braceLength: span.braceEnd ? span.braceEnd - fn.line + 1 : null } : {}),
+      ...(span.unsure ? { unsure: true, braceLength: span.braceEnd ? span.braceEnd - fn.line + 1 : null, ...reach } : {}),
       ...riskOver(data, fn.line, end),
     };
   });
@@ -842,8 +859,11 @@ function removedDecisions(baseSource, span, hunks) {
 // One touched function, before and after; null when it did not cross a line.
 function grewPastLine(change, fn, data, max) {
   const added = addedLines(change.hunks, fn.line, fn.end);
+  // A body that never closes is touched up to the next function: the lines a
+  // column-0 comment cut off its bounded span belong to no other function.
+  const reach = { line: fn.line, end: fn.line - 1 + Math.max(fn.reachLength || 0, fn.end - fn.line + 1) };
 
-  if (added.size === 0 && !deletedInside(change.hunks, fn)) {
+  if (added.size === 0 && addedLines(change.hunks, reach.line, reach.end).size === 0 && !deletedInside(change.hunks, reach)) {
     return null;
   }
 
@@ -856,10 +876,11 @@ function grewPastLine(change, fn, data, max) {
     length: span ? span.end - span.start + 1 : 0,
     crap: riskOver(data, fn.line, fn.end, new Set([...added].filter((line) => !rewritten.has(line)))).crap,
   };
-  // An unsure function is listed when either reading of it, bounded or brace
-  // count, crossed the line: when unsure, list rather than stay silent.
+  // An unsure function is listed when any reading of it — bounded, brace count,
+  // or (a body that never closes) up to the next function — crossed the line:
+  // when unsure, list rather than stay silent.
   const crosses = (length) => length > max && (before.length <= max || length > before.length);
-  const longer = crosses(fn.length) || Boolean(fn.unsure && fn.braceLength && crosses(fn.braceLength));
+  const longer = crosses(fn.length) || Boolean(fn.unsure && [fn.braceLength, fn.reachLength].some((length) => length && crosses(length)));
   const riskier = fn.crap > CRAP_THRESHOLD && before.crap <= CRAP_THRESHOLD;
 
   if (!longer && !riskier) {
@@ -876,7 +897,7 @@ function grewPastLine(change, fn, data, max) {
     length: { before: before.length, after: fn.length },
     crap: { before: before.crap, after: fn.crap },
     reasons: [...(longer ? ["length"] : []), ...(riskier ? ["crap"] : [])],
-    ...(fn.unsure ? { unsure: true, braceLength: fn.braceLength } : {}),
+    ...(fn.unsure ? { unsure: true, braceLength: fn.braceLength, ...(fn.reachLength ? { reachLength: fn.reachLength } : {}) } : {}),
   };
 }
 
@@ -1033,8 +1054,9 @@ function describeGrowth(item) {
 // `src/a.js:12 build — where it ends could not be found (read as 452 lines)`.
 function describeUnsure(item) {
   const braces = item.braceLength ? `, ${item.braceLength} by its braces` : "";
+  const reach = item.reachLength > item.length.after ? `, ${item.reachLength} up to the next function` : "";
 
-  return `${item.file}:${item.line} ${item.name} — where it ends could not be found (read as ${item.length.after} lines${braces})`;
+  return `${item.file}:${item.line} ${item.name} — where it ends could not be found (read as ${item.length.after} lines${braces}${reach})`;
 }
 
 module.exports = {

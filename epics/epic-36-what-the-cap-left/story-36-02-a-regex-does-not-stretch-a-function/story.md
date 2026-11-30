@@ -49,26 +49,34 @@ npm test
 - `functionSpan(source, fn, nextStart, starts)` returns `{ end, unsure }`;
   `functionEnd` is its `.end`. A brace measurement is unsure when the body never
   closes, or when the closing brace lies past another function that starts at
-  the definition's indentation or shallower (a sibling the count swallowed). The
+  the definition's indentation or shallower (a sibling the count swallowed) — on
+  a line before the closing one: a function starting on the closing line itself
+  (`}).catch((e) => {`, `}, (e) => {`) follows the brace, it is not swallowed. The
   function is then bounded as in a brace-less source (next function's start, cut
   at the first line no deeper than the definition), the line closing at that
   depth (`}`, `)`, `]`) counted as its last line only on this unsure path (an
   expression-bodied arrow, bounded because it has no body brace, still ends
-  before its parent's closing line). `braceEnd` keeps where the count closed.
+  before its parent's closing line). `braceEnd` keeps where the count closed;
+  a body that never closes keeps `reachEnd`, the line before the next
+  function's start (trailing blanks left out). The sibling lookup reads a `Set`
+  of the lcov's function lines, built once per file.
 - `codeLines(source)` (built once per source, lazily): the lines whose first
   non-blank character is code — a string, template, regex or comment opening
   there included, a `${…}` interpolation read as code — and not the text inside
   a template or a string. In a brace source only such lines count as a sibling's
   start (lcov `FN` line or `DECLARES_A_FUNCTION`) and as the indentation cut.
 - `measureFile` marks such a function `unsure: true` with its `braceLength`
-  (null when the body never closes). `grewPastLine` tags an item unsure only
-  from the head side; an unsure base alone is judged against its bounded span.
-  An unsure head is listed when either its bounded length or its brace-count
-  length crosses the line. `measureChanges` routes it to `complexity.unsure`,
+  (null when the body never closes) and, for a body that never closes, its
+  `reachLength`. `grewPastLine` tags an item unsure only from the head side; an
+  unsure base alone is judged against its bounded span. An unsure head is listed
+  when its bounded length, its brace-count length or its reach length crosses
+  the line, and a body that never closes counts as touched by an edit anywhere
+  up to the next function (a column-0 comment can cut its bounded span to 2
+  lines; the lines past the cut belong to no other function). `measureChanges` routes it to `complexity.unsure`,
   never to `items`, so it does not fail `functionSize.enforce`.
 - `harness-report.js` prints `Complexity unsure: warning — …` with
   `file:line name — where it ends could not be found (read as N lines[, M by its
-  braces])`, and adds `N function length(s) unsure` to the passing verdict's
+  braces][, R up to the next function])`, and adds `N function length(s) unsure` to the passing verdict's
   warnings. `docs/rules-and-limits.md` says unsure stays a warning under `enforce`.
 
 ### Decisions
@@ -91,7 +99,8 @@ npm test
   differently, 35 of them the unsure inline arrows develop stretched (same list
   as round 1), the 3 others now measured right (`guard.js` `absoluteGlob`,
   `gemini.js` `tomlBody`, `red-at-base.js` `shellQuote`). The 211 one-line
-  arrows round 1 read one line longer are back to develop's length.
+  arrows round 1 read one line longer are back to develop's length. After
+  round 2: unchanged (38 / 35); none of the 35 has a body that never closes.
 
 ### Known limit
 
@@ -130,6 +139,15 @@ npm test
   a function does not make the item unsure" (P2), "an unsure base does not hide
   a head the counter reads" (P2), "an unsure function is listed when its brace
   count crosses the line, though its bounded span does not" (P1 backstop).
+- Review round 2 (each fails on the round-2 code): `test/complexity.test.js`
+  "a function starting on the closing line of a callback does not make it
+  unsure"; `test/complexity-signal.test.js` "a callback starting on the closing
+  line of the one before is not swallowed: its growth fails", "a second
+  callback argument on the closing line is not swallowed: its growth fails"
+  (P1), "a body that never closes is listed unsure when a column-0 comment cuts
+  it short" (P2). P3 (the `Set`) changes no output: covered by every existing
+  sibling test; the review's synthetic 3000-function file measures in 0.65 s
+  (develop 0.59 s).
 
 ## Review findings
 
@@ -145,6 +163,6 @@ npm test
 
 ### Round 2 — FAIL (lens: the round 1 fixes and what they broke)
 
-- [ ] **P1 — a sibling starting on the closing line of a correct callback counts as swallowed** (`complexity.js:422`, `each <= closeLine`): `.then((x) => {…}).catch((e) => {` and `on("x", (x) => {…}, (e) => {` become unsure and pass under `enforce`; develop failed them. Fix: `each < closeLine`. Test: a `.then().catch()` growth fails under enforce.
-- [ ] **P2 — the backstop misses an unclosed misparse plus a column-0 comment** (`if (x) /{a/.test(x);` and `// note` inside): 2 lines, unsure, silent while 95 long (same as develop, but breaks "when unsure, list"). Fix: a comment-led line never cuts the span in `boundedEnd`, or when `braceEnd` is null apply the backstop to the length up to the next function's start. Test: that shape is listed unsure.
-- [ ] **P3 — `starts.filter` / `starts.includes` are O(F²)**: build a `Set` once in `measureFile` (optional; 3000-function file 2.5 s vs 1.5 s).
+- [x] **P1 — a sibling starting on the closing line of a correct callback counts as swallowed** (`complexity.js:422`, `each <= closeLine`): `.then((x) => {…}).catch((e) => {` and `on("x", (x) => {…}, (e) => {` become unsure and pass under `enforce`; develop failed them. Fix: `each < closeLine`. Test: a `.then().catch()` growth fails under enforce.
+- [x] **P2 — the backstop misses an unclosed misparse plus a column-0 comment** (`if (x) /{a/.test(x);` and `// note` inside): 2 lines, unsure, silent while 95 long (same as develop, but breaks "when unsure, list"). Fix: a comment-led line never cuts the span in `boundedEnd`, or when `braceEnd` is null apply the backstop to the length up to the next function's start. Test: that shape is listed unsure.
+- [x] **P3 — `starts.filter` / `starts.includes` are O(F²)**: build a `Set` once in `measureFile` (optional; 3000-function file 2.5 s vs 1.5 s).
