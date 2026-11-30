@@ -993,8 +993,9 @@ test('series 2 round 3: an absolute Windows path is the drive\'s, with either se
   const dWt = 'D:\\a\\coding-flow\\wt';
   assert.equal(onDisk(dWt, '/c/Users/RUNNER~1/Temp/x/locked/sub/c.txt', null, win), 'C:\\Users\\runneradmin\\Temp\\x\\locked\\sub\\c.txt');
   assert.equal(onDisk(dWt, '/c', null, win), 'C:\\');
-  // POSIX is unchanged: a backslash is part of a file name there.
-  const posix = { path: path.posix, real: (dir) => path.posix.resolve(dir) };
+  // POSIX is unchanged: a backslash is part of a file name there. The platform is named,
+  // or on the Windows CI runner `/a/…` would read as Git Bash's spelling of drive A:.
+  const posix = { path: path.posix, real: (dir) => path.posix.resolve(dir), platform: 'linux' };
   assert.equal(onDisk('/w', '/a/b\\c.txt', null, posix), '/a/b\\c.txt');
   assert.equal(onDisk('/w', '/c.txt', null, posix), '/c.txt');
   assert.equal(onDisk('/w', 'sub/c.txt', null, posix), '/w/sub/c.txt');
