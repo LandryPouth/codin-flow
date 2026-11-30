@@ -21,11 +21,12 @@ const OWN_POLICY_FILES = [".coding-flow/harness.json", ".coding-flow/config.json
 // since the diff is then the working tree against HEAD — or null when that
 // commit has none, does not exist or does not parse. The diff under proof is
 // judged by the bar it started from, so it cannot unlist itself from
-// policyGlobs or step down from strict.
-function readBaseHarness(base = currentDiffBase(cwd).mergeBase || "HEAD") {
+// policyGlobs or step down from strict. `root` is the project the harness
+// belongs to (the command's project by default).
+function readBaseHarness(base = currentDiffBase(cwd).mergeBase || "HEAD", root = cwd) {
   try {
     const text = execFileSync("git", ["show", `${base}:./.coding-flow/harness.json`], {
-      cwd,
+      cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
