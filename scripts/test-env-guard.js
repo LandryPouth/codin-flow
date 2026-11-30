@@ -56,3 +56,9 @@ for (const name of Object.keys(process.env)) {
 // ever write to — the developer's real one. An empty directory nobody creates;
 // tests of the global install pass their own HOME / XDG_CONFIG_HOME.
 process.env.XDG_CONFIG_HOME = require("path").join(require("os").tmpdir(), "coding-flow-test-no-xdg-config");
+
+// Story 21-02: the vault is opt-in. A developer who turned theirs on
+// (AI_FLOW_VAULT, or `vault.path` in the global config above, which is a temp
+// directory here) must never see a test land write into it. Vault tests pass an
+// explicit env naming a temp vault.
+delete process.env.AI_FLOW_VAULT;
