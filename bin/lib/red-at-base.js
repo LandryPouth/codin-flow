@@ -946,12 +946,30 @@ function commitCopies(tree, files) {
   ]);
 }
 
+// A run that timed out did not finish, whatever its exit code: a shell that
+// exited 0 while a background child kept the output open past the limit reads
+// as 0 (story 36-06). Checked before either exit code is read.
+function timedOutReason(baseResult, headResult) {
+  if (headResult.timedOut) {
+    return "the test did not finish on HEAD (timed out): an unfinished run is not a pass.";
+  }
+  if (baseResult.timedOut) {
+    return "the test did not finish at the merge base (timed out): an unfinished run is not a red.";
+  }
+  return null;
+}
+
 function evaluateRedAtBase(shape, baseResult, headResult, context) {
   if (baseResult.toolError || headResult.toolError) {
     return {
       ...shape,
       reason: `the targeted command could not be observed: ${baseResult.toolError || headResult.toolError}`,
     };
+  }
+
+  const unfinished = timedOutReason(baseResult, headResult);
+  if (unfinished) {
+    return { ...shape, reason: unfinished };
   }
 
   if (headResult.exitCode !== 0) {
@@ -984,14 +1002,8 @@ function evaluateRedAtBase(shape, baseResult, headResult, context) {
     baseResult.signal ||
     (baseResult.exitCode > 128 && baseResult.exitCode < 160 ? `signal ${baseResult.exitCode - 128}` : null);
 
-  if (baseResult.timedOut || killedBy) {
-    return {
-      ...shape,
-      reason:
-        "the test did not finish at the merge base (" +
-        (baseResult.timedOut ? "timed out" : `killed by ${killedBy}`) +
-        "): an unfinished run is not a red.",
-    };
+  if (killedBy) {
+    return { ...shape, reason: `the test did not finish at the merge base (killed by ${killedBy}): an unfinished run is not a red.` };
   }
 
   const read = readBaseFailure(baseResult, context);

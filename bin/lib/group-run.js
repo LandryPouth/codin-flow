@@ -18,8 +18,10 @@
 // It holds no stdio of its own: the command inherits the pipes `spawnSync` reads,
 // so the output, and the wait for a background child still holding them, are
 // unchanged. A process that leaves the group itself (`setsid`, its own
-// `detached`) is out of reach. The command's group is not the terminal's
-// foreground group: a read from `/dev/tty` stops it (SIGTTIN), and Ctrl-Z is not
+// `detached`) is out of reach. `detached` is `setsid()`: the command starts a
+// session of its own, with no controlling terminal, so opening `/dev/tty` fails
+// at once (ENXIO) instead of prompting — a change for a command that finished
+// normally before (an ssh or gpg passphrase, `npm login`); and Ctrl-Z is not
 // forwarded.
 //
 // `<channelFd>` is a pipe the command never sees (only fds 0-2 are passed on):
@@ -111,23 +113,30 @@ function main([graceArg, channelArg, command]) {
   if (process.env[SAVED_NODE_OPTIONS] !== undefined) {
     env.NODE_OPTIONS = process.env[SAVED_NODE_OPTIONS];
   }
-  const child = spawn(command, [], { shell: true, detached: true, stdio: "inherit", env });
-  const pgid = child.pid;
-  if (pgid) {
-    report(`pgid ${pgid}`);
-  }
+  // The handlers come first, so no SIGTERM finds this process without one once
+  // the command may exist; until there is a group, a SIGTERM just ends it.
+  let pgid = null;
   let stopping = false;
   const stop = (signal) => {
     if (stopping) {
       return;
     }
     stopping = true;
+    if (!pgid) {
+      exitAs(null, signal);
+      return;
+    }
     stopGroup(pgid, graceMs, () => exitAs(null, signal));
   };
-
   process.on("SIGTERM", () => stop("SIGTERM"));
   for (const each of ["SIGINT", "SIGHUP", "SIGQUIT"]) {
-    process.on(each, () => signalGroup(pgid, each));
+    process.on(each, () => pgid && signalGroup(pgid, each));
+  }
+
+  const child = spawn(command, [], { shell: true, detached: true, stdio: "inherit", env });
+  pgid = child.pid || null;
+  if (pgid) {
+    report(`pgid ${pgid}`);
   }
   const parent = process.ppid;
   setInterval(() => {

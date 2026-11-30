@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
-const { runValidationCommand, commandLine, resultStatus, GROUP_GRACE_MS } = require('../bin/lib/validation-run');
+const { runValidationCommand, commandLine, resultStatus, readGroupChannel, GROUP_GRACE_MS } = require('../bin/lib/validation-run');
 
 const POSIX = process.platform !== 'win32';
 const skip = POSIX ? false : 'POSIX process groups';
@@ -44,8 +44,12 @@ function pidsIn(dir) {
   return fs.readdirSync(dir).filter((name) => name.endsWith('.pid')).map((name) => Number(fs.readFileSync(path.join(dir, name), 'utf8')));
 }
 
+// Read again in each `finally`, so a test that failed before it took the pids
+// still kills what it started. A pid file caught half-written reads as 0, and
+// `kill(0)` would hit this process's own group: only real pids are signalled.
 function cleanup(pids) {
-  for (const pid of pids) {
+  for (const pid of new Set(pids)) {
+    if (!Number.isInteger(pid) || pid <= 1) continue;
     try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
   }
 }
@@ -82,7 +86,7 @@ test('a timed-out command leaves no process it started alive, by pid', { skip },
     const gone = await until(() => pids.every((pid) => !alive(pid)), 5000);
     assert.ok(gone, `still alive after the timeout: ${pids.filter(alive).join(', ')}`);
   } finally {
-    cleanup(pids);
+    cleanup([...pids, ...pidsIn(dir)]);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -102,7 +106,7 @@ test('a background child that keeps the pipes after the shell exited is stopped 
     const gone = await until(() => pids.every((pid) => !alive(pid)), 3000);
     assert.ok(gone, `still alive after the timeout: ${pids.filter(alive).join(', ')}`);
   } finally {
-    cleanup(pids);
+    cleanup([...pids, ...pidsIn(dir)]);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -119,7 +123,38 @@ test('a timed-out command is never ok, even when its shell exited 0', { skip }, 
     assert.equal(result.ok, false);
     assert.equal(resultStatus(result), 'timeout');
   } finally {
-    cleanup(pids);
+    cleanup([...pids, ...pidsIn(dir)]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The command is never given the wrapper's channel (fd 3). Only the first `pgid`
+// and `signal` lines count: the wrapper writes its `pgid` before the command
+// runs, so a later line naming another group never makes ai-flow signal it.
+test('a forged pgid line on the channel never wins over the wrapper\'s own', () => {
+  assert.deepEqual(readGroupChannel('pgid 4242\npgid 99\nsignal SIGPIPE\nsignal SIGKILL\n'), { pgid: 4242, signal: 'SIGPIPE' });
+});
+
+// Reopening the channel through /proc fails: `spawnSync`'s pipes are sockets,
+// which /proc/<pid>/fd cannot open (ENXIO). The group named in the attempt is
+// left alone, and the command's own background child is still stopped.
+test('a command that tries to forge a pgid through /proc does not get another group stopped', { skip: process.platform !== 'linux' && '/proc/<pid>/fd' }, async () => {
+  const dir = tmp();
+  const victimScript = path.join(dir, 'victim.js');
+  fs.writeFileSync(victimScript, 'setInterval(()=>{},1000);');
+  const victim = spawn(process.execPath, [victimScript], { detached: true, stdio: 'ignore', env: QUIET });
+  let pids = [];
+  try {
+    const forge = `{ echo "pgid ${victim.pid}" > /proc/$PPID/fd/3; } 2>/dev/null || echo forge-refused`;
+    const result = runValidationCommand(`${forge}; ${sleeper(dir, 'server')} & exit 0`, { timeoutMs: 1500, env: QUIET });
+    pids = pidsIn(dir);
+    assert.equal(result.timedOut, true);
+    assert.match(result.stdoutTail, /forge-refused/);
+    assert.equal(pids.length, 1, 'the background child recorded its pid before the timeout');
+    assert.ok(await until(() => pids.every((pid) => !alive(pid)), 3000), `the command's own child survived: ${pids.filter(alive).join(', ')}`);
+    assert.ok(alive(victim.pid), 'the group the forged line named was signalled');
+  } finally {
+    cleanup([...pids, ...pidsIn(dir), victim.pid]);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -134,7 +169,7 @@ test('the group gets a grace period, then SIGKILL: the timeout returns within it
     assert.equal(result.timedOut, true);
     assert.ok(Date.now() - started < 800 + GROUP_GRACE_MS + 3000, `took ${Date.now() - started} ms`);
   } finally {
-    cleanup(pids);
+    cleanup([...pids, ...pidsIn(dir)]);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -161,7 +196,7 @@ test('a Ctrl-C to an interactive verify still reaches the command, and stops it'
     assert.equal(fs.readFileSync(marker, 'utf8'), 'SIGINT');
     assert.ok(await until(() => pids.every((pid) => !alive(pid)), 5000), `still alive after Ctrl-C: ${pids.filter(alive).join(', ')}`);
   } finally {
-    cleanup([...pids, verify.pid]);
+    cleanup([...pids, ...pidsIn(dir), verify.pid]);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -176,7 +211,7 @@ test('a verify killed outright takes its command down with it', { skip }, async 
     process.kill(verify.pid, 'SIGKILL');
     assert.ok(await until(() => pids.every((pid) => !alive(pid)), GROUP_GRACE_MS + 5000), `still alive: ${pids.filter(alive).join(', ')}`);
   } finally {
-    cleanup([...pids, verify.pid]);
+    cleanup([...pids, ...pidsIn(dir), verify.pid]);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -227,7 +262,31 @@ test('a SIGQUIT to the wrapper reaches the command', { skip }, async () => {
     assert.ok(await until(() => fs.existsSync(marker), 5000), 'the command never received the SIGQUIT');
     assert.ok(await until(() => pids.every((pid) => !alive(pid)), 5000), `still alive after SIGQUIT: ${pids.filter(alive).join(', ')}`);
   } finally {
-    cleanup([...pids, wrapper.pid]);
+    cleanup([...pids, ...pidsIn(dir), wrapper.pid]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The command runs in a session of its own (`detached` is `setsid()`), with no
+// controlling terminal: opening /dev/tty fails at once, it never waits on a
+// prompt. Played under `script`, which gives the verify a real terminal; the
+// probe first checks that it can open /dev/tty itself.
+const SCRIPT = process.platform === 'linux' && spawnSync('script', ['--version'], { stdio: 'ignore' }).status === 0;
+
+test('a command that opens /dev/tty fails at once instead of waiting on a prompt', { skip: !SCRIPT && 'util-linux script' }, () => {
+  const dir = tmp();
+  try {
+    const open = "try{require('fs').openSync('/dev/tty','r');console.log('opened')}catch(e){console.log(e.code)}";
+    const probe = path.join(dir, 'probe.js');
+    fs.writeFileSync(probe, [
+      "try { require('fs').openSync('/dev/tty', 'r'); process.stdout.write('self:opened\\n'); } catch (e) { process.stdout.write('self:' + e.code + '\\n'); }",
+      `const r = require(${JSON.stringify(LIB)}).runValidationCommand(${JSON.stringify(`node -e "${open}"`)}, { timeoutMs: 10000 });`,
+      'process.stdout.write("command:" + r.stdoutTail.trim() + " timedOut:" + r.timedOut + "\\n");',
+    ].join('\n'));
+    const res = spawnSync('script', ['-qc', `${JSON.stringify(process.execPath)} ${JSON.stringify(probe)}`, '/dev/null'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: QUIET, timeout: 30000 });
+    assert.match(res.stdout, /self:opened/, `the probe had no terminal: ${res.stdout}${res.stderr}`);
+    assert.match(res.stdout, /command:ENXIO timedOut:false/, res.stdout);
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -48,12 +48,18 @@ Decisions:
 - A Node wrapper rather than `sh` job control (`set -m`) or `setsid`: portable, zero dependencies, testable. Cost: one Node start per verify command (~150 ms measured on this WSL box, `true` went from 13 ms to 163 ms); `durationMs` includes it. Exit code, output and signals are unchanged.
 - `NODE_OPTIONS` is moved to `CODING_FLOW_GROUP_NODE_OPTIONS` for the wrapper and restored for the command, so a `--require`/`--inspect-brk` there loads into the command only.
 - A process that leaves the group itself (`setsid`, its own `detached` child) still escapes; said in the docs.
-- The command's group is not the terminal's foreground group: a read from `/dev/tty` gets SIGTTIN and stops, and Ctrl-Z is not forwarded (forwarding SIGTSTP would need the wrapper to stop and resume itself in step). Documented in the `validation.timeoutMs` row, the CHANGELOG and both comments; not fixed.
+- `detached: true` is `setsid()`: the command runs in a session of its own with no controlling terminal, so opening `/dev/tty` fails at once with ENXIO — observed under `script -qc` (a real pty): the probe opens `/dev/tty` itself, then `cat /dev/tty` through `runValidationCommand` fails in ~100 ms with `No such device or address`, while a plain `sh -c` in the same session reads the tty. A tty prompt (ssh/gpg passphrase, `npm login`) therefore fails instead of asking: a change even for a command that finishes normally. Ctrl-Z is not forwarded (forwarding SIGTSTP would need the wrapper to stop and resume itself in step). Documented in the group-run.js header, the comment above `killTree`, the `validation.timeoutMs` row and the CHANGELOG; not fixed. Test: "a command that opens /dev/tty fails at once instead of waiting on a prompt" (Linux with util-linux `script`, skipped otherwise).
 - The wrapper takes the channel fd as an argument (`-` for none) rather than probing fd 3, because an fd 3 nobody opened may be one of Node's own (an eventfd would accept the write).
 - Each round 1 fix was checked by reverting it alone in a copy: its new test, and only it, fails.
 - A timeout fails closed (orchestrator decision, round 1): when the shell exits 0 before the timeout and a background child holds the pipes, `spawnSync` reports both `ETIMEDOUT` and status 0, which used to give `timedOut: true, exitCode: 0, ok: true` (also with a bare `spawnSync`). `ok` now requires `!timedOut`, so such a run is reported as a timeout, never a pass. Test: "a timed-out command is never ok, even when its shell exited 0".
 - No `taskkill /T` added; the Windows path is untouched.
 - `group-run` is classified core in `test/layering.test.js` (it requires only `child_process`).
+- Round 2 fixes:
+  - `--red-at-base` checks `timedOut` on HEAD, then at base, before reading either exit code (`timedOutReason` in `red-at-base.js`, extracted so `evaluateRedAtBase` does not grow): a side that timed out after its shell exited 0 is "did not finish …: an unfinished run is not a pass / not a red". Tests (real runner, `sleeper & exit 0` on one side, `redAtBase.timeoutMs` 4 s): "a HEAD run that timed out after its shell exited 0 is not a pass" and "a base run that timed out after its shell exited 0 is not a red, nor a pass at base"; both fail with the check removed (HEAD read as a red, base read as "passes at the merge base too").
+  - `readGroupChannel` keeps only the first `pgid` and the first `signal`. Checked: the `/proc/$PPID/fd/3` route the review named does not work — `spawnSync`'s pipes are sockets and reopening one through `/proc` fails with ENXIO — so the guard covers any other way in. Tests: "a forged pgid line on the channel never wins over the wrapper's own" (fails with the guard removed) and "a command that tries to forge a pgid through /proc does not get another group stopped" (Linux; the named group stays alive, the command's own child is stopped).
+  - The wrapper installs its signal handlers before `spawn`; until there is a group, a SIGTERM just ends it, and forwarding is skipped.
+  - The `stopLeftGroup` comment says the group is the command's "in practice" (an overflow can find the group already gone, and its id reused only after the pid space cycles).
+  - Every `finally` in `test/validation-timeout-group.test.js` reads `pidsIn(dir)` again, and `cleanup` signals only pids above 1 (a half-written pid file reads as 0).
 
 ## Review findings
 
@@ -68,9 +74,9 @@ Decisions:
 
 No P0/P1: fd 3 not inherited, a normal finish leaves a daemon alone (as documented), overflow stops left children, both key mutations killed, every verdict caller reads a timeout as a fail. Fix before round 3:
 
-- [ ] **P2 — the docs give the wrong `/dev/tty` mechanism**: `detached: true` is `setsid()`, so the command has no controlling terminal and opening `/dev/tty` fails (ENXIO) at once — not SIGTTIN. A tty prompt (ssh/gpg passphrase, `npm login`) now fails instead of asking. Fix: reword the five places (group-run.js header, comment above `killTree`, rules-and-limits row, CHANGELOG, Result) and say it is a change to a normally finishing command.
-- [ ] **P2 — red-at-base still reads `exitCode`, not the verdict** (`red-at-base.js:957, 974`): a timed-out HEAD or base whose shell exited 0 is read as finished. Fix: a `timedOut` check before both `exitCode` checks ("did not finish …, an unfinished run is not a red"); tests with `sleeper & exit 0` on each side.
-- [ ] **P3 — a forged `pgid` line wins** (`readGroupChannel`, via `/proc/$PPID/fd/3`): keep only the first `pgid` and the first `signal`.
-- [ ] **P3 — a SIGTERM before the handlers are installed** (`group-run.js main`): install them before `spawn`, guarded on `pgid`.
-- [ ] **P3 — pgid reuse comment**: say "in practice" for the overflow case.
-- [ ] **P3 — test cleanup**: read `pidsIn(dir)` inside `finally`.
+- [x] **P2 — the docs give the wrong `/dev/tty` mechanism**: `detached: true` is `setsid()`, so the command has no controlling terminal and opening `/dev/tty` fails (ENXIO) at once — not SIGTTIN. A tty prompt (ssh/gpg passphrase, `npm login`) now fails instead of asking. Fix: reword the five places (group-run.js header, comment above `killTree`, rules-and-limits row, CHANGELOG, Result) and say it is a change to a normally finishing command.
+- [x] **P2 — red-at-base still reads `exitCode`, not the verdict** (`red-at-base.js:957, 974`): a timed-out HEAD or base whose shell exited 0 is read as finished. Fix: a `timedOut` check before both `exitCode` checks ("did not finish …, an unfinished run is not a red"); tests with `sleeper & exit 0` on each side.
+- [x] **P3 — a forged `pgid` line wins** (`readGroupChannel`, via `/proc/$PPID/fd/3`): keep only the first `pgid` and the first `signal`.
+- [x] **P3 — a SIGTERM before the handlers are installed** (`group-run.js main`): install them before `spawn`, guarded on `pgid`.
+- [x] **P3 — pgid reuse comment**: say "in practice" for the overflow case.
+- [x] **P3 — test cleanup**: read `pidsIn(dir)` inside `finally`.

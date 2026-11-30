@@ -322,8 +322,9 @@ function isUnattended() {
 // The wrapper stays in ai-flow's group and forwards SIGINT/SIGHUP/SIGQUIT/SIGTERM,
 // so a Ctrl-C still reaches the command; it also stops the group if ai-flow
 // itself is killed. A process that leaves the group itself (`setsid`) still
-// escapes, and the command is not the terminal's foreground job: a read from
-// `/dev/tty` stops it, Ctrl-Z is not forwarded (story 36-06).
+// escapes. The group is a session of its own with no controlling terminal, so
+// opening `/dev/tty` fails at once (ENXIO) rather than prompting — a change even
+// for a command that finishes — and Ctrl-Z is not forwarded (story 36-06).
 //
 // Windows never updates a process's parent id and reuses ids, so "names it as
 // parent" alone could kill an unrelated orphan whose dead parent once had that
@@ -469,14 +470,18 @@ function commandLine(command, env, platform = process.platform) {
 }
 
 // What the wrapper wrote on its channel: `pgid <n>` once the command started,
-// `signal <name>` if the command died by one.
+// `signal <name>` if the command died by one. Only the first of each counts. The
+// command is not given the channel, and reopening it through `/proc/$PPID/fd/3`
+// fails (ENXIO: `spawnSync`'s pipes are sockets); should some other way reach it,
+// the wrapper wrote its `pgid` before the command ran, so a later line naming
+// another group is still never the one ai-flow signals.
 function readGroupChannel(text) {
   const found = {};
   for (const line of String(text || "").split("\n")) {
     const [key, value] = line.split(" ");
-    if (key === "pgid" && Number.isInteger(Number(value)) && Number(value) > 1) {
+    if (key === "pgid" && found.pgid === undefined && Number.isInteger(Number(value)) && Number(value) > 1) {
       found.pgid = Number(value);
-    } else if (key === "signal" && /^SIG[A-Z0-9]+$/.test(value || "")) {
+    } else if (key === "signal" && found.signal === undefined && /^SIG[A-Z0-9]+$/.test(value || "")) {
       found.signal = value;
     }
   }
@@ -487,7 +492,10 @@ function readGroupChannel(text) {
 // `server & echo started` lets the shell, and the wrapper, exit while the
 // background child holds the pipes until the timeout. ai-flow then stops what is
 // left of the group itself: SIGTERM, `graceMs`, SIGKILL. A group id is not handed
-// out again while one member lives, so a group still answering is the command's.
+// out again while one member lives, so a group still answering is the command's
+// in practice: on an output overflow the whole group may have exited before this
+// runs, and its id could then be reused — only once the kernel has cycled through
+// the pid space in those few milliseconds.
 function stopLeftGroup(pgid, graceMs = GROUP_GRACE_MS) {
   if (!pgid || !groupAlive(pgid)) {
     return false;
