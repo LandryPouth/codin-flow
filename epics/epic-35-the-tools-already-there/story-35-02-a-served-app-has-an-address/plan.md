@@ -46,6 +46,44 @@
   them; a pane per server would add a call with no new capability.
 - **Warn, never rewrite the command**: serve cannot know every tool's host
   flag; it gives env, tokens and a warning, and the project's script decides.
+- **D1 — the record is ignored through `info/exclude`** (implementer,
+  2026-11-30): an untracked `.coding-flow/worktree-processes.json` would make
+  `worktree remove` refuse (dirty), `git worktree remove` refuse (untracked)
+  and `ship` commit it from a worktree. serve appends
+  `/.coding-flow/worktree-processes.json` once to the repository's
+  `info/exclude` (git's own file, not tracked, never a user file), and
+  `realDirtyLines` also skips the path in case that write failed.
+- **D2 — the record's lock lives in the git common dir**
+  (`coding-flow/serve/<hash>.lock`), not next to the record: a held lock never
+  shows in `git status` nor blocks a removal, and serve's own cleanup after its
+  worktree is gone never recreates the directory (a checkout that is no longer
+  a git checkout is skipped).
+- **D3 — stop reads, signals, then clears**: the record is read, each process
+  stopped outside the lock (up to 10 s each), then the file is removed under
+  the lock, so serve's own exit handler is never blocked for 10 s. The stop
+  never throws or exits: it runs inside land's lock (lock-exit check).
+- **D4 — ports held by a live record are skipped too**: "free" is a bind on
+  127.0.0.1 *and* no live recorded server of the repository on it, so two
+  servers started at once never pick the same port before either binds.
+- **D5 — the command is spawned without a shell, in its own session**
+  (`detached: true`, so its pid is its process group): no quoting surprises;
+  `npm run dev`, `pnpm dev`, `next dev` run as argv. Ctrl-C does not reach a
+  child in another session, so serve forwards SIGINT, SIGTERM and SIGHUP.
+  serve exits with the child's code, 128 + signal when a signal ended it, 127
+  when the command cannot be run.
+- **D6 — the command runs in the current directory; the port slot and the
+  record belong to the checkout's git top level** (so `cd apps/web &&
+  ai-flow serve -- pnpm dev` works in a monorepo, and remove/land find the
+  record). serve needs a git checkout.
+- **D7 — test knobs**: `CODING_FLOW_SERVE_STOP_MS` (SIGKILL grace) and
+  `CODING_FLOW_SERVE_READY_MS` (readiness wait), documented in the env table;
+  the defaults stay 10 s and 60 s.
+- **D8 — `.coding-flow/` created by serve is removed with its last record**
+  (only when empty): an empty `.coding-flow/` would otherwise become the
+  project-root marker of a repository that never installed Coding Flow.
+- **D9 — arguments after `--` are never ai-flow's**: the global `--help`
+  check stops at `--` (`serve -- next dev --help` runs next's help), and serve
+  is dispatched before the other modules load, like `guard`.
 
 ## Test Plan
 
@@ -65,6 +103,7 @@ to the serve process in a test.
 - 7 → `test/worktree.test.js::a reused pid is never signalled`
 - 8 → `test/serve.test.js::serve --list shows both worktrees' servers`
 - 9 → `test/serve.test.js::SIGINT removes the record`
+- Edge cases → `test/serve.test.js::a command that exits at once: serve says so, exits with its code, records nothing`, `test/serve.test.js::a taken --port exits non-zero naming the port; a full range names the range`, `test/serve.test.js::a port that never answers: one warning, and the server keeps running`, `test/worktree.test.js::a server that ignores SIGTERM is killed after the grace period, and reported`, `test/worktree.test.js::a record whose pid is dead is dropped silently`
 
 ## Commands
 
