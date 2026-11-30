@@ -699,6 +699,12 @@ function checkGuardUnchecked(warnings) {
 // unprotected while every other signal still says "installed correctly", so it
 // is an error, not a warning. A stale command still enforces, just via the
 // slower fallback — that one stays a warning.
+// The guard's wiring, then the commands it cannot check: both reports run the pair.
+function checkGuard(errors, warnings) {
+  checkGuardWiring(errors, warnings);
+  checkGuardUnchecked(warnings);
+}
+
 function checkGuardWiring(errors, warnings) {
   // The Claude hook is Claude's guard; another platform's guard is judged by its
   // own check (a later story), and `.claude/settings.json` is not its business.
@@ -952,8 +958,7 @@ function collectMinimalReport({ strict = false } = {}) {
 
   checkEvidenceAndRecovery(warnings, notes);
   checkNotifyConfig(warnings);
-  checkGuardWiring(errors, warnings);
-  checkGuardUnchecked(warnings);
+  checkGuard(errors, warnings);
   const codexProbe = checkCodexSandbox(errors, warnings);
   checkOpenCodeWiring(errors, warnings, notes);
   checkReleaseTag(warnings);
@@ -1189,8 +1194,7 @@ function collectDoctorReport({ strict = false } = {}) {
   checkReleaseTag(warnings);
   checkEvidenceAndRecovery(warnings, notes);
   checkNotifyConfig(warnings);
-  checkGuardWiring(errors, warnings);
-  checkGuardUnchecked(warnings);
+  checkGuard(errors, warnings);
   const codexProbe = checkCodexSandbox(errors, warnings);
   checkOpenCodeWiring(errors, warnings, notes);
 

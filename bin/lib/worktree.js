@@ -1119,8 +1119,7 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
         }
 
         landCleanup(root, match, branch, found);
-        announceLanded(root, branch, found);
-        return { story: found.story.path, report: evidencePath };
+        return announceLanded(root, branch, found, evidencePath);
       },
       { waitTimeoutMs, staleMs },
     ));
@@ -1213,9 +1212,12 @@ function fastForwardToMergedPr(root, branch, pr) {
   }
 }
 
-function announceLanded(root, branch, found) {
+// Says the land and returns what landed, for the notification sent once the
+// land lock is released (story 26-10).
+function announceLanded(root, branch, found, report) {
   log(`Landed: "${branch}" merged. Worktree removed and branch deleted.`);
   sayDeployTodos(root, found);
+  return { story: found.story.path, report };
 }
 
 // story-26-07: the landed stories' open `before: deploy` items, said out loud
