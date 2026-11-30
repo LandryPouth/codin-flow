@@ -135,3 +135,12 @@ the new test files) and are green after; the controls pass on both.
 - [x] **P3 — the duplicate-token rule has no test** (mutation `values.size >= 1` survives). Add a judgeTree case with two different `treeToken` values, the first another tree.
 - [x] **P3 — a ledger entry can vouch for a file now corrupt and naming another tree.** Treat an unreadable file that has a ledger entry as "cannot tell".
 - [x] **P3 — land says nothing when an unreadable file forces a re-verify.** Log the file, as pre-push does.
+
+### Round 2 — PASS (lens: blocking too much, and what the user sees)
+
+No P0/P1; six mutations caught; healthy repos (479 run files) answer the same as 970f4b6. Fix before land:
+
+- [ ] **P2 — a corrupt file forces a re-verify on every land and pre-push, and the messages give no remedy** (`worktree.js:1252`, `scripts/tree-proved.js:55`). Fix: say "until it is repaired or removed (`trash <path>`)", print the path absolute (at least for the story worktree), say "every tree" when the tree cannot be told; one clause in the docs' land re-verify row.
+- [ ] **P3 — the "already landed" retry prints "re-verify needed" but runs none** (`recordThenCleanUp`). Fix: log in the caller; on the retry, "land not recorded: run file X cannot be read".
+- [ ] **P3 — run files are scanned twice per check** (~249 → 324 ms per `judgeTree`). Fix: share one `scanRunFiles` result.
+- [ ] **P3 — a story worktree whose `runs/` cannot be listed aborts the land** instead of re-verifying. Fix: treat it as "block reuse", or document it.
