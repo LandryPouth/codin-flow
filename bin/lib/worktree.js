@@ -23,7 +23,15 @@ const { readJson, writeJson, canonicalPath, relativePath, samePath, writeTimesta
 const { readConfig, shipMode } = require("./config");
 const { baseBranchNames } = require("./diff-base");
 const { getStorage } = require("./storage");
-const { latestVerifyByStoryDir, latestLandByStoryDir, collectAll, isStale } = require("./audit");
+const {
+  latestVerifyByStoryDir,
+  latestLandByStoryDir,
+  collectAll,
+  isStale,
+  scanRunFiles,
+  unreadableRunsOf,
+  unreadableRunReason,
+} = require("./audit");
 const { currentTreeToken } = require("./identity");
 const { policyFingerprint } = require("./policy-fingerprint");
 const { verifyStoryOnce, writeVerifyEvidence, printVerify, resolveValidationCommands } = require("./harness");
@@ -1179,7 +1187,7 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
         // test exemption a landed story already earned. Judging the merged result on
         // whether its commands pass, not on a heuristic scoped to the wrong diff, is
         // what this re-verify is for; coverage stays a per-story concern.
-        const onProof = !reverify && ffOnly.code === 0 && landOnStoryProof(root, match, branch, found, verifyEntry);
+        const onProof = !reverify && ffOnly.code === 0 && landOnStoryProof(root, match, branch, found, verifyEntry, preMergeSha);
         if (onProof) return onProof.landed;
         const evidence = verifyStoryOnce({ story: null, skipCoverage: true, unattended: true, runFix: false });
         const evidencePath = writeVerifyEvidence(evidence);
@@ -1215,8 +1223,8 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
 // proved — the re-verify is skipped then, only on an exact match (see
 // `reusableStoryProof`); `--reverify` always runs it. `{ landed }` (the vault
 // row, story 21-02) when the land is done, false otherwise.
-function landOnStoryProof(root, match, branch, found, verifyEntry) {
-  const reused = reusableStoryProof(root, match.path, verifyEntry);
+function landOnStoryProof(root, match, branch, found, verifyEntry, preMergeSha) {
+  const reused = reusableOrRollBack(root, match, verifyEntry, preMergeSha);
   if (!reused) {
     return false;
   }
@@ -1224,22 +1232,45 @@ function landOnStoryProof(root, match, branch, found, verifyEntry) {
   return { landed: finishLand(root, match, branch, found, { reused, storyEntry: verifyEntry }) };
 }
 
+// Story 36-01: a reuse check that throws (a run file or ledger it cannot read)
+// fails closed. The fast-forward already happened, so it is undone the way a red
+// re-verify is — back to the pre-merge commit — and the reason is said.
+function reusableOrRollBack(root, match, verifyEntry, preMergeSha) {
+  try {
+    return reusableStoryProof(root, match.path, verifyEntry, (reason) => log(`re-verify needed: ${reason}`));
+  } catch (err) {
+    const reset = git(root, ["reset", "--hard", preMergeSha], { allowFail: true });
+    const where =
+      reset.code === 0
+        ? `The target branch was reset to its pre-merge commit (${preMergeSha.slice(0, 12)}).`
+        : `Resetting the target branch to its pre-merge commit (${preMergeSha.slice(0, 12)}) failed too: ${reset.stderr.trim()}.`;
+    throw new Error(
+      `checking whether the story's proof covers the landed tree failed: ${err.message}. ${where} The story worktree, ` +
+        `branch, and lock at ${match.path} are untouched — fix what cannot be read and land again.`,
+    );
+  }
+}
+
 // Story 19-11: a retry after a crash between the fast-forward and `recordLand`
 // lands here. With no land record for the story yet, the same reuse check runs
 // and, when it holds, the proof is copied and recorded before the worktree (and,
-// runs gitignored, the proof with it) goes. Otherwise nothing is recorded.
+// runs gitignored, the proof with it) goes. Otherwise nothing is recorded —
+// and no re-verify runs here, so an unreadable run file is said as such.
 // Returns the vault's row, read before the cleanup (story 21-02).
 function recordThenCleanUp(root, match, branch, found) {
   try {
     if (found && !latestLandByStoryDir(root).has(found.story.path)) {
       const verifyEntry = latestVerifyByStoryDir(match.path).get(found.story.path);
-      const reused = verifyEntry && verifyEntry.ok === true ? reusableStoryProof(root, match.path, verifyEntry) : null;
+      const notRecorded = (reason) => log(`land not recorded: ${reason}`);
+      const reused = verifyEntry && verifyEntry.ok === true ? reusableStoryProof(root, match.path, verifyEntry, notRecorded) : null;
       if (reused) {
         recordLand(root, found, branch, { reused, storyEntry: verifyEntry });
       }
     }
-  } catch {
-    // Best effort: the merge is already in the target; cleanup proceeds as before.
+  } catch (err) {
+    // Best effort: the merge is already in the target; cleanup proceeds as before,
+    // and the reason nothing was recorded is said (review round 3).
+    log(`land not recorded: ${err.message}`);
   }
   return landCleanupAndRead(root, match, branch, found, "reused");
 }
@@ -1265,15 +1296,25 @@ function finishLand(root, match, branch, found, proof) {
 // and a hand-edited run file are not seen either: see docs/rules-and-limits.md.
 // And only on a tree the target never ran under that policy: any verify of it in
 // the target besides the story's own (red, newer, or simply another run) means
-// a full re-verify, so no later run can contradict a reused proof.
-function reusableStoryProof(root, storyRoot, verifyEntry) {
+// a full re-verify, so no later run can contradict a reused proof. A run file
+// that cannot be read blocks the reuse too: `onBlocked` is told why (story 36-01).
+function reusableStoryProof(root, storyRoot, verifyEntry, onBlocked = () => {}) {
   if (!verifyEntry.file || !verifyEntry.treeToken || !verifyEntry.policyFingerprint) {
     return null;
   }
 
   const tree = currentTreeToken(root);
   const policy = policyFingerprint(root);
-  if (tree !== verifyEntry.treeToken || policy !== verifyEntry.policyFingerprint || targetRanTree(root, tree, policy, verifyEntry)) {
+  if (tree !== verifyEntry.treeToken || policy !== verifyEntry.policyFingerprint) {
+    return null;
+  }
+  const scan = scanRunFiles(root);
+  if (targetRanTree(root, tree, policy, verifyEntry, scan)) {
+    return null;
+  }
+  const blocked = unreadableRunBlock(root, storyRoot, tree, policy, scan);
+  if (blocked) {
+    onBlocked(blocked);
     return null;
   }
 
@@ -1294,11 +1335,35 @@ function reusableStoryProof(root, storyRoot, verifyEntry) {
 
 // True when the target holds a verify of this tree and policy that is not the
 // story's own run (same file and, when known, the same content id).
-function targetRanTree(root, tree, policy, verifyEntry) {
+function targetRanTree(root, tree, policy, verifyEntry, scan) {
   const own = (entry) => entry.file === verifyEntry.file && (!verifyEntry.id || entry.id === verifyEntry.id);
-  return collectAll(root).some(
+  return collectAll(root, scan).some(
     (entry) => entry.type === "verify" && entry.treeToken === tree && entry.policyFingerprint === policy && !own(entry),
   );
+}
+
+// Story 36-01: a verify run file that cannot be read, in the target or in the
+// story worktree (its runs are often gitignored, so a later red run there is
+// never in the target), counts as a run of this tree that did not pass when it
+// names this tree or its tree cannot be told. Returns why for the first one, or
+// null. The target's run files were listed by the caller (`scan`; a target it
+// cannot read throws, and land rolls back). Review round 2: a story worktree
+// whose run files (or ledger) cannot be read blocks the reuse — land re-verifies —
+// rather than aborting a land the target can still verify itself.
+function unreadableRunBlock(root, storyRoot, tree, policy, scan) {
+  const [inTarget] = unreadableRunsOf(root, tree, policy, scan);
+  if (inTarget) {
+    return unreadableRunReason(root, inTarget, tree, "the target");
+  }
+  if (samePath(root, storyRoot)) {
+    return null;
+  }
+  try {
+    const [inStory] = unreadableRunsOf(storyRoot, tree, policy);
+    return inStory ? unreadableRunReason(storyRoot, inStory, tree, "the story worktree") : null;
+  } catch (err) {
+    return `the story worktree's run files or ledger cannot be read and may hold a verify of tree ${tree.slice(0, 12)} (${err.message})`;
+  }
 }
 
 // Story 19-11: what proved the landed tree, written next to the target's other
