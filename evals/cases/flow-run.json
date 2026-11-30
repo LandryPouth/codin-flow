@@ -7,12 +7,23 @@
       { "prompt": "code this story, this one touches permissions so be careful", "top_k": 2 },
       { "prompt": "fix this copy typo on the pricing page", "top_k": 3 },
       { "prompt": "the export button crashes when the list is empty, fix it", "top_k": 2 },
-      { "prompt": "the review failed: implement the fix round for this story, starting from the story brief", "top_k": 2 }
+      { "prompt": "the review failed: implement the fix round for this story, starting from the story brief", "top_k": 2 },
+      { "prompt": "verify flagged a placeholder in the code I just wrote, fix it or suppress the false positive with a reason", "top_k": 2 }
     ],
     "negative": [
       { "prompt": "grill me on this feature request before planning the epic", "owner": "flow-plan" },
       { "prompt": "slice this request into stories before we build anything", "owner": "flow-plan" },
       { "prompt": "go over the diff and flag anything blocking before I merge", "owner": "flow-review" }
     ]
-  }
+  },
+  "misses": [
+    {
+      "doing": "runs npm test, then ai-flow verify on the same tree",
+      "rule": "don't run the test command right before it"
+    },
+    {
+      "doing": "merges develop into the story branch after every other story lands, then verifies again",
+      "rule": "Don't merge the base branch into the story branch each time another story lands"
+    }
+  ]
 }

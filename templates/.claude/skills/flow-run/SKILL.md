@@ -56,6 +56,12 @@ It runs the declared validation commands and captures pass/fail verbatim; the st
 is not finished until it has. Fix real failures; never weaken a test to pass. An
 unchanged story replays its proof, so a re-run without an edit tells you nothing.
 
+**Verify is the suite.** It runs the project's checks, so don't run the test
+command right before it. While fixing, run only the affected test files; run one
+`verify` before reporting. Don't merge the base branch into the story branch each
+time another story lands: landing brings the base in (a rebase) and proves the
+result.
+
 - **Strict project: settle the criteria first.** An unticked `## Acceptance
   Criteria` item makes verify `NOT PROVEN`. Tick what is done (`[x]`), mark what you
   knowingly leave out `[~]` (or list it under `## Deferred Criteria`), never tick
@@ -76,6 +82,15 @@ unchanged story replays its proof, so a re-run without an edit tells you nothing
   covered"; `Coverage: exempted` rests on a declared reason. A coverage report
   (`lcov.info`, `coverage-final.json`) from the command the project already runs
   turns `evidence` into `verified`: say so.
+- **`Scan:` lines are `ai-flow scan` on your diff's added lines:** a placeholder
+  that only throws "not implemented", an import of a package declared nowhere, a
+  relative import to no file, a focused test (`it.only(`). Each finding is a
+  contrary signal (`NOT PROVEN` in a strict project): fix it. Run `ai-flow scan`
+  to check before verify, `ai-flow scan --explain <rule>` for what a rule matches.
+  Only a false positive is suppressed, with a reason, on the line or the line
+  above: `// ai-flow-scan-ignore <rule> -- <reason>`. Without `-- <reason>` it
+  suppresses nothing; every suppression is copied into the evidence, and so is
+  every file the scan skipped as generated (`Scan: <file> skipped`).
 - **A tool error is not a red suite.** Report it. If the harness cannot run at all,
   continue and record that verification could not run. Either way, no
   `## Status: done` — no proof exists.

@@ -787,11 +787,17 @@ test('19-08: a hostile 100 KB line of escaped quotes is read in linear time', ()
   const line = `'${"\\'".repeat(50000)}`;
   assert.equal(line.length, 100001);
 
-  const started = process.hrtime.bigint();
-  tokensOf([line, `"${'\\"'.repeat(50000)}`]);
-  const ms = Number(process.hrtime.bigint() - started) / 1e6;
+  // The fastest of up to three reads (story 36-05): a loaded machine can stall
+  // a read past the bound, while the quadratic scan took seconds on every read,
+  // so it fails all three. The bound is the same.
+  const times = [];
+  for (let i = 0; i < 3 && !(Math.min(...times) < 1000); i += 1) {
+    const started = process.hrtime.bigint();
+    tokensOf([line, `"${'\\"'.repeat(50000)}`]);
+    times.push(Number(process.hrtime.bigint() - started) / 1e6);
+  }
 
-  assert.ok(ms < 1000, `took ${ms} ms`);
+  assert.ok(Math.min(...times) < 1000, `took ${times.join(', ')} ms`);
 });
 
 for (const [name, content] of [
