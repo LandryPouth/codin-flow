@@ -71,6 +71,16 @@ the known ones`; 6 → `an event outside notify.events is not sent`; 7 →
 fails midway sends nothing`, `the runner killed by a signal takes the command
 group with it`, the outside-repository `--story` and `notify.events` string
 cases, and the BOM and lock cases in `machine-config.test.js`.
+Review round 3 (P3s): `insideRoot` resolves symlinks on the root and on an
+existing target (`a story given through a symlinked path is inside the
+repository`); the caller's backstop sends SIGTERM, which the runner catches, and
+the runner installs its signal handlers before `spawn`; the two shell tests kill
+the command's whole group on failure and the signal test awaits the runner's
+exit in `t.after`; the lock wait is a 10 s deadline and the hanging-land bound
+9500 ms; `writeMachineSection` writes a symlinked config.json through its
+target and keeps its mode (`writeJson` takes an optional `mode`; `a section
+write through a symlinked config.json keeps the link and the mode`). Now
+`notify.test.js` (21), `machine-config.test.js` (8).
 
 ### Rollback Notes
 

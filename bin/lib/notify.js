@@ -77,9 +77,21 @@ function storyFields(root, story) {
 
 // A path (report, story) relative to the repository, or null when it is not
 // inside it (`../..`, another drive): a path outside the repository is never sent.
+// Symlinks are resolved on the root and on a target that exists, so a story
+// given through a symlinked path still counts as inside.
+function realOrResolved(p) {
+  const resolved = path.resolve(p);
+  try {
+    return fs.realpathSync.native(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
 function insideRoot(root, target) {
   if (!target) return null;
-  const relative = path.relative(path.resolve(root), path.resolve(root, String(target)));
+  const realRoot = realOrResolved(root);
+  const relative = path.relative(realRoot, realOrResolved(path.resolve(realRoot, String(target))));
   if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
   return portable(relative);
 }
@@ -152,9 +164,10 @@ function sendEvent(event, { env = process.env } = {}) {
       encoding: "utf8",
       stdio: ["pipe", "pipe", "ignore"],
       // The runner kills the command at `bound`; this is only for a runner that
-      // could not (it never should).
+      // could not (it never should). SIGTERM, which the runner catches to kill
+      // the command's group first; a SIGKILL would orphan that group.
       timeout: bound + 5000,
-      killSignal: "SIGKILL",
+      killSignal: "SIGTERM",
       env,
       windowsHide: true,
     });

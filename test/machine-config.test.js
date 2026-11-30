@@ -112,13 +112,32 @@ test('a section write waits for another writer holding config.json.lock, and kee
   );
   const exited = new Promise((resolve) => other.on('exit', resolve));
   const pause = new Int32Array(new SharedArrayBuffer(4));
-  for (let i = 0; !fs.existsSync(lock) && i < 200; i += 1) Atomics.wait(pause, 0, 0, 10);
+  const deadline = Date.now() + 10000;
+  while (!fs.existsSync(lock) && Date.now() < deadline) Atomics.wait(pause, 0, 0, 10);
   assert.ok(fs.existsSync(lock), 'the other writer holds the lock');
 
   writeMachineSection('notify', { command: 'true' }, env);
   assert.deepStrictEqual(readMachineConfig(env), { vault: { path: '/v' }, notify: { command: 'true' } });
   assert.ok(!fs.existsSync(lock), 'the lock is released');
   return exited;
+});
+
+test('a section write through a symlinked config.json keeps the link and the mode', { skip: process.platform === 'win32' && 'symlinks and POSIX modes' }, (t) => {
+  const base = tmp(t);
+  const env = { XDG_CONFIG_HOME: base, HOME: base };
+  const file = machineConfigPath(env);
+  const real = path.join(base, 'dotfiles', 'coding-flow.json');
+  fs.mkdirSync(path.dirname(real), { recursive: true });
+  fs.writeFileSync(real, JSON.stringify({ vault: { path: '/v' } }));
+  fs.chmodSync(real, 0o600);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.symlinkSync(real, file);
+
+  writeMachineSection('notify', { command: 'true' }, env);
+  assert.ok(fs.lstatSync(file).isSymbolicLink(), 'the link is still a link');
+  assert.equal(fs.readlinkSync(file), real);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(real, 'utf8')), { vault: { path: '/v' }, notify: { command: 'true' } });
+  assert.equal(fs.statSync(real).mode & 0o777, 0o600, 'the mode is kept');
 });
 
 test('doctor reports a user config it cannot read, and does not crash', (t) => {

@@ -42,6 +42,31 @@ function finish(outcome) {
 }
 
 let child;
+
+// The whole group (POSIX) or tree (Windows): `child.kill` alone would end only
+// the shell and leave its children running.
+function killAll() {
+  if (!child) return;
+  try {
+    if (posix) process.kill(-child.pid, "SIGKILL");
+    else spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  } catch {
+    // already gone, or taskkill missing: nothing more to do
+  }
+}
+
+// The runner itself interrupted (Ctrl-C reaching the caller's process group,
+// or the caller's SIGTERM backstop): the command's group goes with it, never
+// orphaned. Installed before `spawn`, so no window leaves a started group
+// behind. A SIGKILL cannot be caught; the backstop sends SIGTERM and only fires
+// if this runner missed its own timeout, which it never should.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => {
+    killAll();
+    process.exit(0);
+  });
+}
+
 try {
   child = spawn(file, args, {
     ...options,
@@ -53,28 +78,6 @@ try {
 } catch (error) {
   process.stdout.write(`${JSON.stringify({ ok: false, reason: `could not start: ${error.message}` })}\n`);
   process.exit(0);
-}
-
-// The whole group (POSIX) or tree (Windows): `child.kill` alone would end only
-// the shell and leave its children running.
-function killAll() {
-  try {
-    if (posix) process.kill(-child.pid, "SIGKILL");
-    else spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-  } catch {
-    // already gone, or taskkill missing: nothing more to do
-  }
-}
-
-// The runner itself interrupted (Ctrl-C reaching the caller's process group,
-// or the caller's backstop): the command's group goes with it, never orphaned.
-// A SIGKILL cannot be caught; the caller's backstop only fires if this runner
-// missed its own timeout, which it never should.
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-  process.on(signal, () => {
-    killAll();
-    process.exit(0);
-  });
 }
 
 const timer = setTimeout(() => {

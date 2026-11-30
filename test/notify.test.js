@@ -142,6 +142,23 @@ function running(pid) {
   return true;
 }
 
+// Failure-path cleanup: kills the whole process group `pid` belongs to (the
+// notify command's shell and its children), never this test's own group.
+function killGroupOf(pid) {
+  const pgidOf = (p) => Number(spawnSync('ps', ['-o', 'pgid=', '-p', String(p)], { encoding: 'utf8' }).stdout.trim()) || 0;
+  const pgid = pgidOf(pid);
+  try {
+    if (pgid > 0 && pgid !== pgidOf(process.pid)) process.kill(-pgid, 'SIGKILL');
+  } catch {
+    // already gone
+  }
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // already gone
+  }
+}
+
 test('a successful land sends story.landed once', (t) => {
   const m = machine(t);
   const rec = recorder(m);
@@ -182,6 +199,11 @@ test('a hanging command is killed and logged, exit code unchanged', POSIX_SHELL,
   const child = `${JSON.stringify(process.execPath)} -e "for (const s of ['SIGTERM','SIGHUP','SIGINT']) process.on(s, () => {}); setInterval(() => {}, 1000)"`;
   m.writeUserConfig({ notify: { command: `${child} & echo $! > ${JSON.stringify(pidFile)}; sleep 30` } });
   m.env.CODING_FLOW_NOTIFY_TIMEOUT_MS = '800';
+  // An assertion failing before the liveness check still leaves nothing behind.
+  t.after(() => {
+    const p = fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8').trim()) : 0;
+    if (p && running(p)) killGroupOf(p);
+  });
   const { repo } = readyToLand(t, m);
 
   const started = Date.now();
@@ -190,7 +212,7 @@ test('a hanging command is killed and logged, exit code unchanged', POSIX_SHELL,
   assert.equal(landed.code, 0, landed.output);
   assert.match(landed.stdout, /Landed: "story-01" merged/);
   assert.doesNotMatch(landed.output, /notif/i, 'the failure is not mixed into the output');
-  assert.ok(elapsed < 8000, `bounded by the timeout, took ${elapsed} ms`);
+  assert.ok(elapsed < 9500, `bounded by the timeout, took ${elapsed} ms`);
 
   const log = fs.readFileSync(m.logFile, 'utf8');
   assert.match(log, /notify\.failed event=story\.landed project=repo reason=timed out after 800 ms/);
@@ -202,7 +224,7 @@ test('a hanging command is killed and logged, exit code unchanged', POSIX_SHELL,
     spawnSync('sleep', ['0.05']);
     alive = running(pid);
   }
-  if (alive) process.kill(pid, 'SIGKILL');
+  if (alive) killGroupOf(pid);
   assert.equal(alive, false, `the child ${pid} that ignored the shell's death is gone`);
 });
 
@@ -404,6 +426,21 @@ test('a story outside the repository is not sent, nor its epic', () => {
   assert.equal(inside.epic, 'epic-01-a');
 });
 
+test('a story given through a symlinked path is inside the repository', { skip: process.platform === 'win32' && 'symlinks' }, (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-notify-link-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const real = path.join(base, 'proj');
+  const link = path.join(base, 'link');
+  const story = path.join('epics', 'epic-01-a', 'story-01-01-b');
+  fs.mkdirSync(path.join(real, story), { recursive: true });
+  fs.symlinkSync(real, link);
+  for (const [root, given] of [[real, path.join(link, story)], [link, path.join(real, story)]]) {
+    const event = buildEvent({ event: 'blocked', root, summary: 'x', story: given });
+    assert.equal(event.story, 'epics/epic-01-a/story-01-01-b', `${root} + ${given}`);
+    assert.equal(event.epic, 'epic-01-a');
+  }
+});
+
 test('ai-flow notify --story outside the repository sends the event without story or epic', (t) => {
   const m = machine(t);
   const rec = recorder(m);
@@ -472,9 +509,17 @@ test('the runner killed by a signal takes the command group with it', POSIX_SHEL
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const runner = spawn(process.execPath, [path.join(__dirname, '..', 'bin', 'lib', 'notify-runner.js')], { stdio: ['pipe', 'ignore', 'ignore'] });
   const exited = new Promise((resolve) => runner.on('exit', resolve));
+  const pidOf = () => (fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8').trim()) : 0);
+  // Whatever fails below, nothing outlives the test: the runner (SIGTERM, which
+  // takes its group) and, if it is still there, the command's group.
+  t.after(async () => {
+    if (runner.exitCode === null && runner.signalCode === null) runner.kill('SIGTERM');
+    await exited;
+    const p = pidOf();
+    if (p && running(p)) killGroupOf(p);
+  });
   runner.stdin.end(JSON.stringify(job));
 
-  const pidOf = () => (fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8').trim()) : 0);
   for (let i = 0; !pidOf() && i < 200; i += 1) await delay(25);
   const pid = pidOf();
   assert.ok(pid > 0, 'the command started its child');
@@ -486,7 +531,7 @@ test('the runner killed by a signal takes the command group with it', POSIX_SHEL
     await delay(50);
     alive = running(pid);
   }
-  if (alive) process.kill(pid, 'SIGKILL');
+  if (alive) killGroupOf(pid);
   assert.equal(alive, false, `the command's child ${pid} died with the runner`);
 });
 
