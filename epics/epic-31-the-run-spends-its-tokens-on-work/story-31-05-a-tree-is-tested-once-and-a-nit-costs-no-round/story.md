@@ -157,3 +157,53 @@ green), `test/layering.test.js`, `test/cli-help.test.js`, `test/plugin.test.js`,
 Revert the story's commit. `scripts/tree-proved.js` goes back to holding the
 judgement itself; no data format changed (run files, ledger and review evidence are
 read and written as before), so nothing needs migrating.
+
+## Review findings
+
+### Round 1 — FAIL
+
+Reviewed `git diff 3fc1293 6c808d1` (fresh reviewer). Ran `test/proved.test.js`,
+`test/review-rounds.test.js`, `test/pre-push-hook.test.js`,
+`test/proof-reuse-in-process.test.js`: 62/62 green. `plugin check` in sync; no
+existing test edited or removed (`test/` diff: one new file, one appended test, one
+`CORE` entry in `layering.test.js`). Criteria 1–7 are met and tested; the pre-push
+wrapper prints the same strings as before. Fail-closed paths checked and holding:
+stale token, other policy fingerprint, untracked file verify saw, partial staging,
+`git commit <paths>` / `commit -a` (GIT_INDEX_FILE), unresolved merge (`write-tree`
+fails → no token), pushed ref ≠ HEAD, deleted ref lines, unknown `--hook`, unknown flag.
+
+- [ ] P1 bin/lib/proved.js:132 — `--hook` given with no value falls back to the no-hook
+  mode and can exit 0 on a tree the hook never had proved. `getFlagValue("--hook", null)`
+  returns `null` when the flag is last or followed by another `--flag`, so
+  `ai-flow proved --hook || npm test` (or `--hook $HOOK` with an empty variable, or
+  `--hook --json`) judges the working tree only. Reproduced: after a green verify on
+  `main`, piping `refs/heads/other <other sha> refs/heads/other 000…` into
+  `ai-flow proved --hook` printed `proved: already proved …` and exited 0 (the suite is
+  skipped for a push of an unverified branch), while `--hook pre-push` correctly exited
+  1; with a partially staged file, `proved --hook` exited 0 while `--hook pre-commit`
+  exited 1. This is the same typo class the story refuses for `--hook typo`
+  (Decisions: "so `proved --hook typo || npm test` still runs the suite"). — fix: when
+  `--hook` is present in the args without a value (or with an empty one), refuse with
+  exit 1 like an unknown hook; add the case to the "unknown hook is refused" test.
+- [ ] P3 bin/lib/proved.js:90 — the pre-commit check's porcelain `git diff` refreshes and
+  writes the real index's stat cache (verified: `.git/index` mtime moves after a
+  `touch`), and during `commit -a` that is git's own `index.lock`. Content-neutral, but
+  the module says "Read-only" and the Decisions say the real index is never written. —
+  fix: run the git reads with `GIT_OPTIONAL_LOCKS=0` (also covers the pre-push
+  `git status --porcelain`).
+- [ ] P3 bin/lib/doctor.js:455 — any line matching `ai-flow proved` silences the warning
+  for the whole hook: `ai-flow proved --hook pre-commit; npm test` (suite still runs
+  every time), `ai-flow proved || npm test` with no `--hook`, or a pre-push hook calling
+  `--hook pre-commit` (pushes of non-HEAD commits skip the suite) are not warned. —
+  fix: warn unless the proved call is on the same line as the test command, joined by
+  `||`, with `--hook` naming this hook.
+- [ ] P3 templates/.claude/skills/flow-run/SKILL.md:288 — "STRICT needs two clean rounds
+  in a row" is not reconciled with the new rule: is a P3-only pass a clean round, and
+  does the post-fix capture (no new round) count as the second? — fix: say it in one
+  line next to the after-PASS paragraph.
+- [ ] P3 bin/lib/proved.js:90 — `.coding-flow/` is excluded from the unstaged check and
+  the policy fingerprint is read from the working tree, so a commit that stages a
+  different `.coding-flow/config.json` (another `validation`) than the working copy is
+  judged under the working copy's policy. The code committed is the code proved, so low
+  impact. — fix: decline with a reason in Decisions, or include tracked policy files in
+  the unstaged check.
