@@ -193,3 +193,7 @@ No P0/P1; every grown shape caught; none of 2319 real functions measured worse; 
 
 - [x] **P2 — the wider "touched" check lists an untouched unclosed-body function as unsure** (`complexity.js:864, 882-883`): the head's `reachLength` is compared with the base's bounded span. Fix: keep the base's own reach in `baseSpan` (`reachEnd` from `functionSpan(baseSource, …)`, mapped through the hunks) and compare like for like (`reachLength > max && (beforeReach <= max || reachLength > beforeReach)`), also for the touched check. Test: same unclosed `f` in base and head, an edit to top-level code only lists nothing; the column-0 comment case (75→95) still listed.
 - [x] **P3 — `postfix_regex` (develop: item, ok=false) is now unsure, ok=true** — by the documented rule; say it in the Result.
+
+### Confirmation of b7a620b — CONFIRMED
+
+The three noise listings are gone; six extra growth scenarios (base closes / head never closes, unclosed in both, new and moved unclosed functions, a masking attempt) are caught as before. Known trade-off, as decided in round 1: an unsure function that grew is a warning, not a failure, under `enforce`.
