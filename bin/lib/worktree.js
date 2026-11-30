@@ -33,7 +33,7 @@ const { commandTimeoutDefault } = require("./validation-run");
 // for `worktreeAdd`. See placement-store.js's own header.
 const { parseBackbone, labelForDir } = require("./backbone");
 const { clearChainPlacement, gitCommonDir, withFileLock } = require("./placement-store");
-const { herdrActive, herdrOpenWorktree, herdrCloseWorktree, herdrCloseGone } = require("./herdr");
+const { herdrReconcilePending, herdrOpenWorktree, herdrCloseWorktree, herdrCloseGone } = require("./herdr");
 
 function log(message) {
   process.stdout.write(`${message}\n`);
@@ -367,9 +367,10 @@ function parseWorktrees(root) {
 // Inside Herdr, the workspace of a worktree removed by another route (`git
 // worktree remove`, a deleted folder) is closed on the first read of the
 // worktrees (herdr.js, once per command). The lines are on stderr: `--json`
-// output keeps stdout. Outside Herdr it costs nothing: no git, no herdr call.
+// output keeps stdout. Outside Herdr, or once this repository is reconciled,
+// it costs nothing: no git, no herdr call.
 function closeGoneInHerdr(root, entries) {
-  if (!herdrActive()) return;
+  if (!herdrReconcilePending({ root })) return;
   const listed = entries || parseWorktreesFrom(git(root, ["worktree", "list", "--porcelain"], { allowFail: true }).stdout);
   const common = git(root, ["rev-parse", "--git-common-dir"], { allowFail: true });
   const commonDir = common.code === 0 ? path.resolve(root, common.stdout.trim()) : null;

@@ -69,10 +69,12 @@ function herdrOpenWorktree({ root, dest, env = process.env }) {
   return id;
 }
 
-// `herdr workspace list`, asked once per process (a failure included): every
-// read of the worktrees, and the close that follows in `remove` / `land`,
-// share it. Only workspaces Herdr links to a git checkout (`worktree`) are
-// kept. Forgotten once a workspace opens or closes, since the answer changed.
+// `herdr workspace list`, asked once per process (a failure included) and
+// shared by the reads of the worktrees. Only workspaces Herdr links to a git
+// checkout (`worktree`, with an absolute `checkout_path`: an empty or relative
+// one would resolve against the cwd) are kept. Forgotten once a workspace opens
+// or closes, since the answer changed, and before the close of `remove` /
+// `land`, which may come minutes after the read (the lock wait, the verify).
 // (`herdr worktree list` mirrors git: a worktree removed with plain `git
 // worktree remove` drops out of it while its workspace stays open.)
 const listings = new Map();
@@ -86,7 +88,12 @@ function herdrWorkspaces(env) {
     const all = list && list.result && list.result.workspaces;
     const linked = Array.isArray(all)
       ? all.filter(
-          (w) => w && w.workspace_id && w.worktree && typeof w.worktree.checkout_path === "string",
+          (w) =>
+            w &&
+            w.workspace_id &&
+            w.worktree &&
+            typeof w.worktree.checkout_path === "string" &&
+            path.isAbsolute(w.worktree.checkout_path),
         )
       : [];
     listings.set(key, linked);
@@ -103,32 +110,41 @@ const BUSY_STATUSES = new Set(["working", "busy"]);
 // Closes workspace `ws`, unless an agent runs in it (its `agent_status`, or a
 // pane with an agent) or this process itself runs from it: closing it would
 // kill the agent doing the work. `panes` is a lazy `pane list`, asked at most
-// once per call site.
+// once per call site; when it fails (null), an idle agent cannot be ruled out,
+// so the workspace is kept.
 function closeUnlessBusy(ws, panes, env) {
   const id = ws.workspace_id;
   if (env.HERDR_WORKSPACE_ID === id) return { kept: id, reason: "this command runs from it" };
-  const agent = BUSY_STATUSES.has(ws.agent_status) || panes().some((p) => p && p.workspace_id === id && p.agent);
-  if (agent) return { kept: id, reason: "an agent runs in it" };
+  if (BUSY_STATUSES.has(ws.agent_status)) return { kept: id, reason: "an agent runs in it" };
+  const all = panes();
+  if (!all) return { kept: id, reason: "herdr pane list failed" };
+  if (all.some((p) => p && p.workspace_id === id && p.agent)) return { kept: id, reason: "an agent runs in it" };
   if (!runHerdr(["workspace", "close", id], env)) return null;
   forgetListings();
   return { closed: id };
 }
 
+// null when `pane list` fails or answers garbage.
 function lazyPanes(env) {
+  let asked = false;
   let panes = null;
   return () => {
-    if (!panes) {
+    if (!asked) {
+      asked = true;
       const res = runHerdr(["pane", "list"], env);
-      panes = (res && res.result && Array.isArray(res.result.panes) && res.result.panes) || [];
+      panes = (res && res.result && Array.isArray(res.result.panes) && res.result.panes) || null;
     }
     return panes;
   };
 }
 
 // Closes the Herdr workspace open on this worktree, before the directory goes.
+// It lists afresh: the read's answer may be minutes old (a `land` waits for its
+// lock and runs the verify), and a restarted Herdr reuses ids.
 // Returns { closed: id } | { kept: id, reason } | null (nothing open, or no Herdr).
 function herdrCloseWorktree({ dest, env = process.env }) {
   if (!herdrActive(env)) return null;
+  forgetListings();
   const ws = herdrWorkspaces(env).find((w) => samePath(w.worktree.checkout_path, dest));
   if (!ws) return null;
   return closeUnlessBusy(ws, lazyPanes(env), env);
@@ -143,11 +159,17 @@ function herdrCloseWorktree({ dest, env = process.env }) {
 // still lists as live (a locked one on a missing disk) is left alone. Once per
 // process and repository. Returns [{ closed } | { kept, reason }, with path],
 // empty when nothing is gone or outside Herdr.
+const reconcileKey = (root, env) => `${binOf(env)}\0${root}`;
+
+// True when `herdrCloseGone` would still run for this repository: the caller
+// checks it before the git calls that build `entries`.
+function herdrReconcilePending({ root, env = process.env }) {
+  return herdrActive(env) && !reconciled.has(reconcileKey(root, env));
+}
+
 function herdrCloseGone({ root, commonDir, entries = [], env = process.env }) {
-  if (!herdrActive(env)) return [];
-  const key = `${binOf(env)}\0${root}`;
-  if (reconciled.has(key)) return [];
-  reconciled.add(key);
+  if (!herdrReconcilePending({ root, env })) return [];
+  reconciled.add(reconcileKey(root, env));
 
   const primary = entries[0] && entries[0].path;
   const ours = (wt) =>
@@ -175,4 +197,11 @@ function herdrCloseGone({ root, commonDir, entries = [], env = process.env }) {
   return outcomes;
 }
 
-module.exports = { herdrActive, herdrOpenWorktree, herdrCloseWorktree, herdrCloseGone, labelFor };
+module.exports = {
+  herdrActive,
+  herdrOpenWorktree,
+  herdrCloseWorktree,
+  herdrCloseGone,
+  herdrReconcilePending,
+  labelFor,
+};

@@ -172,8 +172,16 @@ test('worktree add opens it in Herdr, worktree remove closes it', { skip: POSIX_
   assert.match(cli('add', 'side', '--deps', 'skip'), /herdr: opened as workspace wZ/);
   cli('remove', 'side');
   const made = calls().map((c) => c.slice(0, 2).join(' '));
-  // add: one list (story 35-04, nothing gone), then open; remove: one list, shared with the close.
-  assert.deepStrictEqual(made, ['workspace list', 'worktree open', 'workspace list', 'pane list', 'workspace close']);
+  // add: one list (story 35-04, nothing gone), then open; remove: the read's list, then a fresh
+  // one right before the close.
+  assert.deepStrictEqual(made, [
+    'workspace list',
+    'worktree open',
+    'workspace list',
+    'workspace list',
+    'pane list',
+    'workspace close',
+  ]);
   assert.strictEqual(path.relative(fs.realpathSync(base), calls()[1][5]).split(path.sep).join('/'), 'repo-worktrees/side');
 });
 
@@ -287,14 +295,16 @@ test('the primary checkout, a live or locked worktree, another repository and an
   assert.deepStrictEqual(calls().map((c) => c.slice(0, 2).join(' ')), ['workspace list']);
 });
 
-test('when nothing is gone it costs one herdr list call, and none outside Herdr', { skip: POSIX_FAKE }, (t) => {
+test('when nothing is gone it costs one herdr list call per read, and none outside Herdr', { skip: POSIX_FAKE }, (t) => {
   const { repo, live, gone, commonDir } = layout(t);
   const entries = [{ path: repo }, { path: live }];
 
   const inside = fakeHerdr(t, { 'workspace list': workspaces(workspace('wL', live, { repo })), 'workspace close': '' });
   assert.deepStrictEqual(herdrCloseGone({ root: repo, commonDir, entries, env: inside.env }), []);
-  assert.deepStrictEqual(herdrCloseWorktree({ root: repo, dest: path.join(repo, 'x'), env: inside.env }), null);
   assert.deepStrictEqual(inside.calls(), [['workspace', 'list']]);
+  // The close of remove / land lists afresh: one more, right before a worktree goes.
+  assert.deepStrictEqual(herdrCloseWorktree({ root: repo, dest: path.join(repo, 'x'), env: inside.env }), null);
+  assert.deepStrictEqual(inside.calls(), [['workspace', 'list'], ['workspace', 'list']]);
 
   const withGone = { 'workspace list': workspaces(workspace('wG', gone, { repo })), 'workspace close': '' };
   for (const extra of [{ HERDR_ENV: undefined }, { AI_FLOW_HERDR: '0' }, { NODE_TEST_CONTEXT: 'child-v8' }]) {
@@ -312,6 +322,62 @@ test('a missing, failing or garbled herdr reconciles nothing, silently', { skip:
   assert.deepStrictEqual(herdrCloseGone(args(fakeHerdr(t, { 'workspace list': 'not json' }).env)), []);
   const odd = fakeHerdr(t, { 'workspace list': { result: { workspaces: [null, 'x', { worktree: { checkout_path: '/gone' } }, { workspace_id: 'wX', worktree: null }] } } });
   assert.deepStrictEqual(herdrCloseGone(args(odd.env)), []);
+});
+
+test('the close of remove / land lists afresh, not from the read made minutes before', { skip: POSIX_FAKE }, (t) => {
+  const { repo, live, commonDir } = layout(t);
+  const { env, calls } = fakeHerdr(t, {
+    'workspace list': workspaces(workspace('wOld', live, { repo })),
+    'pane list': { result: { panes: [] } },
+    'workspace close': '',
+  });
+  assert.deepStrictEqual(herdrCloseGone({ root: repo, commonDir, entries: [{ path: repo }, { path: live }], env }), []);
+  // Herdr restarted during the lock wait and the verify: the workspace has a new id.
+  fs.writeFileSync(
+    path.join(path.dirname(env.HERDR_BIN_PATH), 'replies.json'),
+    JSON.stringify({ 'workspace list': workspaces(workspace('wNew', live, { repo })), 'pane list': { result: { panes: [] } }, 'workspace close': '' }),
+  );
+  assert.deepStrictEqual(herdrCloseWorktree({ root: repo, dest: live, env }), { closed: 'wNew' });
+  assert.deepStrictEqual(calls().at(-1), ['workspace', 'close', 'wNew']);
+});
+
+test('a worktree folder that still exists is never closed, even when git lists nothing', { skip: POSIX_FAKE }, (t) => {
+  // `entries: []` is what a failed `git worktree list` (allowFail) hands over.
+  const { repo, live, commonDir } = layout(t);
+  const { env, calls } = fakeHerdr(t, {
+    'workspace list': workspaces(workspace('wL', live, { repo })),
+    'pane list': { result: { panes: [] } },
+    'workspace close': '',
+  });
+  assert.deepStrictEqual(herdrCloseGone({ root: repo, commonDir, entries: [], env }), []);
+  assert.ok(!calls().some((c) => c[1] === 'close'));
+});
+
+test('when herdr pane list fails, the workspace is left open with the reason', { skip: POSIX_FAKE }, (t) => {
+  const { repo, gone, commonDir } = layout(t);
+  for (const pane of [undefined, 'not json', { result: { panes: 'x' } }]) {
+    const replies = { 'workspace list': workspaces(workspace('wG', gone, { repo })), 'workspace close': '' };
+    if (pane !== undefined) replies['pane list'] = pane;
+    const gonePass = fakeHerdr(t, replies);
+    assert.deepStrictEqual(herdrCloseGone({ root: repo, commonDir, entries: [{ path: repo }], env: gonePass.env }), [
+      { kept: 'wG', reason: 'herdr pane list failed', path: gone },
+    ]);
+    assert.ok(!gonePass.calls().some((c) => c[1] === 'close'), JSON.stringify(pane));
+  }
+  const removing = fakeHerdr(t, { 'workspace list': listed('wF'), 'workspace close': '' });
+  assert.deepStrictEqual(herdrCloseWorktree({ root, dest, env: removing.env }), { kept: 'wF', reason: 'herdr pane list failed' });
+  assert.ok(!removing.calls().some((c) => c[1] === 'close'));
+});
+
+test('an empty or relative checkout_path is never taken for a gone worktree', { skip: POSIX_FAKE }, (t) => {
+  const { repo, commonDir } = layout(t);
+  const { env, calls } = fakeHerdr(t, {
+    'workspace list': workspaces(workspace('wE', '', { repo }), workspace('wRel', 'repo-worktrees/story-01-09', { repo })),
+    'pane list': { result: { panes: [] } },
+    'workspace close': '',
+  });
+  assert.deepStrictEqual(herdrCloseGone({ root: repo, commonDir, entries: [{ path: repo }], env }), []);
+  assert.ok(!calls().some((c) => c[1] === 'close'));
 });
 
 // The CLI, end to end: a worktree removed with plain `git worktree remove`
@@ -367,6 +433,42 @@ test('every ai-flow command that reads the worktrees closes the gone one, on std
   assert.strictEqual(kept.code, 0);
   assert.ok(kept.stderr.includes(`herdr: workspace wG left open though ${gone} is gone (this command runs from it)`), kept.stderr);
   assert.ok(!calls().slice(before).some((c) => c[1] === 'close'));
+});
+
+test('once a repository is reconciled, later reads make no extra git call for Herdr', { skip: POSIX_FAKE }, (t) => {
+  const { base, repo, gone } = goneWorktreeRepo(t);
+  // Two planned stories, each with its worktree: `status` reads the worktrees again for each.
+  const git = (...args) => require('node:child_process').execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
+  const stories = ['story-01-01-a', 'story-01-02-b'];
+  for (const story of stories) {
+    const dir = path.join(repo, 'epics', 'epic-01-e', story);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'story.md'), `# ${story}\n\n## Status: planned\n`);
+  }
+  git('add', '.');
+  git('commit', '-m', 'stories');
+  for (const story of stories) git('worktree', 'add', '-b', story, path.join(base, 'repo-worktrees', story));
+  const { env } = fakeHerdr(t, {
+    'workspace list': workspaces(workspace('wG', gone, { repo })),
+    'pane list': { result: { panes: [] } },
+    'workspace close': '',
+  });
+  // A git shim that logs each call, then runs the real git.
+  const shim = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-git-shim-'));
+  t.after(() => fs.rmSync(shim, { recursive: true, force: true }));
+  const realGit = require('node:child_process').execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  fs.writeFileSync(
+    path.join(shim, 'git'),
+    `#!/bin/sh\nprintf '%s\\n' "$*" >> '${path.join(shim, 'calls.log')}'\nexec '${realGit}' "$@"\n`,
+  );
+  fs.chmodSync(path.join(shim, 'git'), 0o755);
+  const shimmed = { ...env, PATH: `${shim}${path.delimiter}${env.PATH}` };
+  for (const args of [['worktree', 'list'], ['status', '--json'], ['worktree', 'add', 'side', '--deps', 'skip'], ['worktree', 'land', 'not-there']]) {
+    fs.writeFileSync(path.join(shim, 'calls.log'), '');
+    runCli(repo, shimmed, args);
+    const common = fs.readFileSync(path.join(shim, 'calls.log'), 'utf8').split('\n').filter((l) => l === 'rev-parse --git-common-dir');
+    assert.ok(common.length <= 1, `${args.join(' ')}: ${common.length} git-common-dir calls`);
+  }
 });
 
 test('a failing herdr, or none, leaves the output and the exit code as they were', { skip: POSIX_FAKE }, (t) => {
