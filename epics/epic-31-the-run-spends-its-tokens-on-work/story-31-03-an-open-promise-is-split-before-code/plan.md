@@ -65,3 +65,23 @@ level. One `doctor` test on a `mktemp -d` project. A calibration script under
 npm test
 node scripts/calibrate-open-promise.js
 ```
+
+## Review findings
+
+### Round 1 — FAIL (independent review of e8af97a)
+
+Checked: the five criteria and both edge cases are met and each has a behavioural test
+(`test/open-promise.test.js`, 12/12 green). The calibration reproduces exactly: 4/5
+long (26-06 quiet) and 1/6 short (19-10). `doctor` exits 0 with the warning on a full
+install, on a `--minimal` install and under `--strict`. A `config.json` override
+replaces the defaults, and `ai-flow rules` shows its source. The skill was edited in
+`templates/`, `plugin check` is in sync, the eval prompt was added, and the
+rules-registry, layering and skill-evals tests are green. No runtime dependency was
+added, no function exceeds 80 lines and no test was weakened.
+
+- [ ] 1. should-fix bin/lib/open-promise.js:30 — `MODES` makes `Execution` optional and is matched on spec+plan joined (spec first), so it does not read "the plan's `Execution mode`" as D3 says. Any `mode: strict` in prose wins. A STANDARD plan whose spec says "under harness mode: strict" is reported as "its plan says STRICT" (it warns, and gives the wrong reason). A STRICT plan whose spec says "in mode: standard" is read as not STRICT and is silently skipped (verified with a probe; specs 18-06, 20-01 and 29-01 in this repo hold `mode: strict` prose) — fix: match `Execution mode` only, as `story-brief.js:165` does, and read it from the plan file (or `story.md`) rather than from the spec. Add a test that covers both directions.
+- [ ] 2. should-fix templates/.claude/skills/flow-plan/SKILL.md:390 — the new verification checkbox asks for "no `open_promise` left unanswered: each one is bounded, split, or a false positive you can name". A false positive has nowhere to be named that `doctor` reads, so the warning stays and the planner cannot tick the box truthfully. This matters because of the backlog: on this repo's 18 warnings, my reading finds ~4 real open-input promises (29-04 "every form", 19-03 "any command", 24-05, 33-02). Most of the other 14 are bounded postconditions or conditions: "then no other file changed" (22-09), "no file change … → timeout" (20-03), "holds no command output" (18-01), "changed a source file and no test" (30-03), "never copy a tracked file over" (20-02). The bare `no` quantifier causes 8 of the 18. The calibration (1/6 false positives) does not describe this backlog precision. D6 accepts the count, but the skill should not demand an answer that cannot be recorded — fix: either (a) let a named false positive silence the story, e.g. an `open-promise: not open — <reason>` line in plan.md `## Decisions` (and test it), or (b) reword the checkbox so the false positive is named in `## Decisions` while the warning is expected to remain. In both cases, record the backlog precision (18 warnings, about N real) in tasks.md `## Result` and in the Limits cell of `docs/rules-and-limits.md`.
+- [ ] 3. nit bin/lib/doctor.js:626 — `indexLine` is the first index line that contains the slug, anywhere in `index.md` (Intent prose, Readiness), not the `## Stories` entry. A prose mention placed earlier hides the entry's `*(STRICT)*`. The same pattern is in story-brief.js:168 (out of scope) — fix: take the line that links `[<slug>](`.
+- [ ] 4. nit bin/lib/open-promise.js:119 — `highRiskFilesNamed` counts every backticked path in spec and plan, including those under "Avoid:" and `## Out of Scope`. For example, a plan that says "Avoid: `bin/lib/guard.js`" makes the story STRICT — fix: skip the Avoid line and the Out of Scope section, or accept it and add it to the documented limits.
+- [ ] 5. nit bin/lib/open-promise.js:88 — the reported pair is the first quantifier that has a noun in its window, not the closest pair. "prints no output for any input" is reported as `"no" … "input"`, and "then all tests pass" (a common STRICT criterion) fires — fix: prefer the nearest noun, and consider `all` + `test` + `pass` as a known false positive in the limits.
+- [ ] 6. nit test/open-promise.test.js:159 — the doctor tests cover only a full `init`. `collectMinimalReport` calls `checkOpenPromises` too, and I verified it by hand on `init --minimal`, but no test covers it — fix: one `init --minimal` case in the existing doctor test.
