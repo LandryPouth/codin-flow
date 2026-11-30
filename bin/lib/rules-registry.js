@@ -31,7 +31,8 @@ const RULES = [
   // .coding-flow/config.json
   { key: "storage", file: "config", scope: "project", default: "local", cap: "`local` or `github` (reserved)", doc: "Where epics and stories live." },
   { key: "branchPerEpic", file: "config", scope: "project", default: true, cap: "advisory: status warns on the default branch", doc: "One epic, one branch, never main." },
-  { key: "autoMergeEpic", file: "config", scope: "project", default: false, doc: "ship merges the epic's PR once every story is proven." },
+  { key: "ship", file: "config", scope: "project", default: "manual", story: "29-09", cap: "`manual`, `story` or `epic`", doc: "How a proven story reaches the base: by hand, its own auto-merged PR, or the epic's." },
+  { key: "autoMergeEpic", file: "config", scope: "project", default: false, doc: "Alias: `true` reads as `ship: \"epic\"` when `ship` is not set." },
   { key: "protectBranches", file: "config", scope: "project", default: true, story: "29-08", doc: "init and ship protect the GitHub base with the CI checks as required checks." },
   { key: "skills", file: "config", scope: "project", default: "project", cap: "`plugin` or `project`", doc: "Where the skills come from." },
   { key: "install", file: "config", scope: "project", default: "full", cap: "`full` or `minimal`", doc: "How much of the tool this project installed." },
@@ -46,6 +47,7 @@ const RULES = [
   { key: "docs.check.include", file: "config", scope: "project", default: ["docs/**/*.md", "README.md", "RULES.md"], noun: "globs", story: "26-03", cap: "a list of non-empty strings, else the default", doc: "The docs `ai-flow docs check` reads." },
   { key: "docs.check.exclude", file: "config", scope: "project", default: [], noun: "globs", story: "26-03", doc: "Docs left out of `docs check`." },
   { key: "docs.check.ignorePaths", file: "config", scope: "project", default: [], noun: "globs", story: "26-03", doc: "Missing paths `docs check` never reports." },
+  { key: "ideas.markers", file: "config", scope: "project", default: [], noun: "markers", story: "28-01", cap: "a list of non-empty strings, else none", doc: "Code markers `ai-flow ideas scan` turns into ideas." },
 
   // .coding-flow/harness.json
   { key: "mode", file: "harness", scope: "project", defaultFrom: harnessDefault("mode"), cap: "only `strict` tightens", doc: "How hard the gates and the guard bite." },

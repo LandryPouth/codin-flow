@@ -66,7 +66,7 @@ Everything else is a layer you add when it pays for itself. A plain `init` (with
 | **Stories and epics** | `epics/` with vertical stories whose acceptance criteria and risk feed `verify` | A story format and scaffolding (`RULES.md`, `docs/`) to maintain | `ai-flow init`, then `/flow-plan` |
 | **Worktrees and placement** | One Git worktree per parallel chain of stories, placed and landed automatically | More checkouts on disk, and the rules that go with them | `ai-flow worktree add`; `/flow-run` places stories itself |
 | **Review evidence** | A findings-first pre-merge review attached to the proof | An extra pass over the diff; independent (a fresh agent) at STRICT | `/flow-review` or `ai-flow review` |
-| **Ship and auto-merge** | One PR per branch with the latest evidence in its body; optional merge once the epic is done | Pushes and PRs on your behalf; needs `gh` for the PR | `ai-flow ship`, `ai-flow ship --auto-merge` |
+| **Ship and auto-merge** | One PR per branch with the latest evidence in its body; optional merge once the epic is done, or each story through its own PR (`ship: "story"`) | Pushes and PRs on your behalf; needs `gh` for the PR | `ai-flow ship`, `ai-flow ship --auto-merge` |
 
 ## How It Works
 
@@ -297,7 +297,7 @@ When the boundary must hold, use `mode: strict` plus OS-level isolation — a co
 
 **Story status** — `ai-flow status` (add `--json`), or `/flow-status` without leaving Claude Code, lists epics/stories and their state, backed by executed proof, not prose: an explicit `## Status` override wins, otherwise the latest `verify` (green → `verified`, red → `blocked`, code changed since → `stale`), and only then a fallback heuristic. So `verified` means the machine actually ran the validation and it passed.
 
-**What to do next** — `status` describes state, `ai-flow next` (or `/flow-next`) decides: it ranks that same state (blocked stories first, then a "done" claim with no captured verify behind it, then stale proof, then a proven story with unshipped work, then a planned story with no worktree yet) and prints the one command worth running right now (`--all` for the whole ranked queue). It is read-only and scoped to the checkout it runs from — with several worktrees open in parallel, each terminal's `next` answers for *that* worktree, not a global view across all of them. When something only you can do is waiting — a `## Human to-do` item such as `- [ ] (before: deploy) Run the backfill in production`, a Needs you question — `next` prints it first, under **We need you**, `before: deploy` items on top; `ship` and `land` repeat the `before: deploy` ones, and `ai-flow todo done <id>` ticks one. `ai-flow todo` opens with the count per group (`Waiting on you: 8 before deploy, 14 to do later, 31 to check by hand`), prints the `before: deploy` items and summarises the rest (`--all` for every item with its id); `ai-flow todo drop <id> --reason "obsolete since epic 30"` sets aside one that no longer applies — the line is ticked and keeps the date and the reason (`- [x] (set aside 2026-11-25: obsolete since epic 30) …`); `--dry-run` shows it first.
+**What to do next** — `status` describes state, `ai-flow next` (or `/flow-next`) decides: it ranks that same state (blocked stories first, then a "done" claim with no captured verify behind it, then stale proof, then a proven story with unshipped work, then a planned story with no worktree yet) and prints the one command worth running right now (`--all` for the whole ranked queue). It is read-only and scoped to the checkout it runs from — with several worktrees open in parallel, each terminal's `next` answers for *that* worktree, not a global view across all of them. When something only you can do is waiting — a `## Human to-do` item such as `- [ ] (before: deploy) Run the backfill in production`, a Needs you question — `next` prints it first, under **We need you**, `before: deploy` items on top; `ship` and `land` repeat the `before: deploy` ones, and `ai-flow todo done <id>` ticks one. `ai-flow todo` opens with the count per group (`Waiting on you: 8 before deploy, 14 to do later, 31 to check by hand`), prints the `before: deploy` items and summarises the rest (`--all` for every item with its id); `ai-flow todo drop <id> --reason "obsolete since epic 30"` sets aside one that no longer applies — the line is ticked and keeps the date and the reason (`- [x] (set aside 2026-11-25: obsolete since epic 30) …`); `--dry-run` shows it first. When nothing is left to run, `next` ends with **Ideas**: at most three things the repository itself names as next — an unchecked line of `docs/roadmap.md`, a deferred criterion, an unconfirmed assumption, a "Later" item of a landed epic, a code marker you declare in `ideas.markers` — each with its id, size and source. `ai-flow ideas scan` keeps them in `docs/ideas.md`; `ai-flow idea plan <id>` prints the `/flow-plan` prompt to paste, `idea park <id>` and `idea kill <id> "why"` put one aside for good.
 
 **Parallel work (worktrees)** — *optional* support to develop genuinely independent features in parallel, each in its own Git worktree, without any runtime dependency:
 
@@ -334,11 +334,25 @@ ai-flow ship --all                 # commit the whole dirty tree, not only the s
 ai-flow ship --dry-run
 ```
 
-**Auto-merge** — off by default (`autoMergeEpic: false` in `.coding-flow/config.json`).
-When on, `ship` merges its PR itself via GitHub's native auto-merge, but only once
-every story in the current branch's epic has an actual captured green verify (a
-written `## Status: done` alone does not count — see Auto-Merge in the `/flow-ship`
-skill), and never on a draft PR or one that conflicts with the base:
+**Auto-merge** — the `ship` setting in `.coding-flow/config.json` says how a proven
+story reaches the base: `"manual"` (the default: `ship` is a step you run),
+`"epic"` or `"story"`. With `"epic"` (what `autoMergeEpic: true` still means),
+`ship` merges its PR itself via GitHub's native auto-merge, but only once every
+story in the current branch's epic has an actual captured green verify (a written
+`## Status: done` alone does not count — see Auto-Merge in the `/flow-ship`
+skill), and never on a draft PR or one that conflicts with the base. With
+`"story"`, each story ships itself: closing it (`ai-flow worktree autoland`) runs
+`ship` for its branch and arms auto-merge on that PR once the story is proven and
+every story it depends on (the epic's dependency tree; directory order without
+one) has shipped — `done` on `origin/<base>`, or its PR merged; anything unread
+holds it — never a local merge. On a base that cannot be protected (a private
+repository on GitHub Free, "Allow auto-merge" off), it watches the PR's own checks
+and merges only when every one is green, never a PR with no checks, then lands.
+Once GitHub merged it, `ai-flow worktree land` fast-forwards the base to the remote
+and removes the worktree and branch, with no second merge (`ai-flow next` says
+so); a PR `gh` cannot read is never landed by a local merge. With no GitHub origin
+no PR can exist, so the story lands locally and says why (`doctor` warns
+`ship_story_no_pr`). `ai-flow rules ship` shows the mode in force:
 
 ```bash
 ai-flow ship --auto-merge                          # force-enable for this run
@@ -435,7 +449,7 @@ current machine.
 | `ai-flow ci init` | Scaffold a clean-room GitHub Actions workflow (per-story `run` or `verify`, then `audit --check`). |
 | `ai-flow hook install\|uninstall\|status` | Opt-in local pre-push gate running `audit --check`. |
 | `ai-flow worktree add\|list\|remove` | Optional Git worktrees for parallel work. |
-| `ai-flow ship` | Commit a dirty tree, push, and open/update one PR against the base; can auto-merge when the epic is done (opt-in). |
+| `ai-flow ship` | Commit a dirty tree, push, and open/update one PR against the base; can auto-merge when the epic is done, or each story on its own (`ship` setting, opt-in). |
 | `ai-flow list-skills` / `commands` / `version` | Show skills / the useful project commands / the CLI version. |
 
 After `init`, shorter local scripts are available: `npm run flow:doctor`, `flow:check`, `flow:skills`, `flow:status`, `flow:next`, `flow:harness`, `flow:commands`, `flow:upgrade`, `flow:fix`, `flow:uninstall`. All accept `-- --json` for CI.

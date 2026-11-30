@@ -39,8 +39,12 @@ const LAYER = [
   'opencode', 'opencode-config', 'rules', 'settings', 'trace', 'uninstall', 'unwire', 'usage',
   // story 26-03: reads the project's docs for stale references; doctor and rules call it
   'docs-check', 'docs-markdown',
+  // story 28-01: what the repository names as next; next reads it
+  'ideas',
   // story 29-08: GitHub branch protection; init, ship and doctor call it
   'protect',
+  // story 29-09: ship: "story" — dependency order, watch-and-merge, merged PR
+  'ship-story',
   'platforms/*', 'storage/*',
 ];
 
