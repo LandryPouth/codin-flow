@@ -172,3 +172,21 @@ multi-line template string is taken as top level.
 
 Tests: `test/review-pack.test.js` 15/15; with `test/story-brief.test.js`,
 `test/layering.test.js`, `test/complexity.test.js` 49/49.
+
+### Round 3 — FAIL (fresh reviewer, blind from `review pack --blind`, whole diff e026b71..56418a7)
+
+Round 2 confirmed fixed (ticked above): names now come from the `-U0` line
+ranges read in the file (HEAD, or the base for a deletion-only hunk), not
+from git's header; the JSDoc/IIFE test fails on 07cc904's `review-pack.js`
+(`src/x.js: a, b`) and passes now; the deletion test reads the base side.
+Probed in a throwaway repo: `const x = () =>`, `async` arrows,
+`export function`, `async function`, `export default function`, a renamed
+file with an edit (`edited`, new path), a deleted file (`doomed`, base side),
+an added file (`fresh, helper`) all name exactly what changed; a class method
+edit names the class (the accepted "nested reports the outer one" limit).
+CHANGELOG and `docs/rules-and-limits.md` match the new method; named suites
+(review-pack, story-brief, layering, complexity) 49/49; no test weakened.
+One gap remains on the TypeScript half of the claim:
+
+- [ ] P2 (should-fix) bin/lib/review-pack.js:52-53 — the declaration patterns miss common TypeScript shapes, so a changed TS function is silently not listed while the file still lists its other names. `export const shout = (user: User): string => {` (return-type annotation), `export const get = async (req: Request): Promise<Response> => {`, `const handler: Handler = async (event) => {` (typed const) and `function id<T>(x: T): T {` / `export async function load<T>(…)` (type parameters) all yield no name. Reproduced through the CLI: a `.ts` file whose story edits the bodies of `shout` and `Svc.run` lists `src/types.ts: Svc` only. D7, the CHANGELOG and the rules row claim JavaScript/TypeScript, and none of the recorded known limits covers this. — fix: allow optional type parameters after the name in the `function` pattern (`IDENT\s*(?:<[^>]*>)?\s*\(`), an optional `: Type` between the name and `=` in the `const|let|var` pattern, and an optional return type before `=>` (`\([^)]*\)\s*(?::[^=]+)?=>`); add a `.ts` test editing the body of a return-typed arrow and of a generic function, asserting both names. (Or, if declined, record these shapes as a known limit in the rules row and the CHANGELOG.)
+- [ ] P3 (nit) epics/epic-31-the-run-spends-its-tokens-on-work/story-31-02-the-reviewer-reads-one-pack/plan.md:43 — D7 still says names are "read from the `-U0` hunk headers" and describes round 1's indented-first-line rule; the code no longer does either, and `review pack` prints D7 to every reviewer as the contract. — fix: rewrite D7 to the round-2 method (a changed line names itself, else the nearest non-blank, non-comment column-0 line above if it declares; the file read at HEAD, the base for a deletion-only hunk; hunk headers only as the no-name fallback and for other languages) and note D1's narrower wording.
