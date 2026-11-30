@@ -102,3 +102,7 @@ Round 1 bypasses retried with variants (rename + header, back-and-forth renames,
 - [x] **P3 — the default-globs fallback is untested** (`scanForVerify` ~482): verify test with no base harness, tree `testGlobs: []`, `it.only` in `test/pay.js` still found.
 - [x] **P3 — the stub first/last-word rule is noisy** ("stub server started", "Stub not found", "Unknown stub", "Invalid pay stub"…): last word only after `is a|a|method|TODO`, first word only as `stub(bed)` followed by `:`/`-`/`.`/`!`/end or `out|implementation`; keep the six round 1 misses caught; add the noisy cases as quiet.
 - [x] **P3 — `scanForVerify`'s `root` is unused by `readBaseHarness`** (reads `context.cwd`): pass the root through.
+
+### Confirmation of a02aaf7 — CONFIRMED
+
+The base reader is right in every diff mode and fails closed (a base read error scans the file). A placeholder added inside a file already generated at the base is hidden but listed in `skipped` and documented (accepted). Residual P3, accepted: header + many new lines + rename reads as a new file, skipped and listed. Stub rule: round 1's messages and the labelled forms caught, 11 more ordinary messages quiet.
