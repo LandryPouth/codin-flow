@@ -213,13 +213,20 @@ function entryFromRunFile(file, root) {
 }
 
 function collectRunEntries(root) {
+  return scanRunFiles(root).entries;
+}
+
+// Every run file in `.coding-flow/runs/`: the entries it reads, and (story 36-01)
+// the verify run files it cannot read or parse. An unreadable run does not
+// invalidate the ledger, so it is no entry; a proof check still sees it.
+function scanRunFiles(root) {
   const dir = runsDir(root);
+  const entries = [];
+  const unreadable = [];
 
   if (!fs.existsSync(dir)) {
-    return [];
+    return { entries, unreadable };
   }
-
-  const entries = [];
 
   for (const name of fs.readdirSync(dir).sort()) {
     if (!name.endsWith("-verify.json") && !name.endsWith("-evidence.json")) {
@@ -228,11 +235,64 @@ function collectRunEntries(root) {
     try {
       entries.push(entryFromRunFile(path.join(dir, name), root));
     } catch {
-      // An unreadable run does not invalidate the ledger: we ignore it.
+      if (name.endsWith("-verify.json")) {
+        unreadable.push(unreadableRun(path.join(dir, name), root));
+      }
     }
   }
 
-  return entries;
+  return { entries, unreadable };
+}
+
+// What an unreadable verify run file still names: its tree token and policy
+// fingerprint when its raw text holds exactly one value for each, else null
+// (cannot be told). It never passed: `ok` is false.
+function unreadableRun(file, root) {
+  let raw = "";
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch {
+    // Not even readable: nothing is named.
+  }
+  const named = (key) => {
+    const values = new Set([...raw.matchAll(new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]+)"`, "g"))].map((match) => match[1]));
+    return values.size === 1 ? [...values][0] : null;
+  };
+  return {
+    file: normalizePortable(path.relative(root, file)),
+    type: "verify",
+    ok: false,
+    unreadable: true,
+    treeToken: named("treeToken"),
+    policyFingerprint: named("policyFingerprint"),
+  };
+}
+
+// Story 36-01: the verify run files in `.coding-flow/runs/` that cannot be read
+// and may be a run of this tree under this policy — each names it, or cannot
+// tell. A proof check counts each one as a run that did not pass.
+function unreadableRunsOf(root, tree, policy) {
+  return scanRunFiles(root).unreadable.filter(
+    (run) => (!run.treeToken || run.treeToken === tree) && (!run.policyFingerprint || run.policyFingerprint === policy),
+  );
+}
+
+// A run entry the ledger already holds: by id, or (story 19-05) by file when the
+// ledger's entry for that file describes the same run — a formatter re-indented
+// it, so it hashes to a new id. A different run at the same path is not hidden
+// (story 36-01). Fields an older ledger line lacks are not compared.
+const SAME_RUN_FIELDS = ["type", "generatedAt", "ok", "story", "commit", "treeToken", "policyFingerprint"];
+
+function recordedIn(ledger) {
+  const ids = new Set(ledger.map((entry) => entry.id));
+  const byFile = new Map();
+  for (const entry of ledger) {
+    if (entry.file) {
+      byFile.set(entry.file, [...(byFile.get(entry.file) || []), entry]);
+    }
+  }
+  const sameRun = (known, entry) => SAME_RUN_FIELDS.every((key) => !(key in known) || known[key] === entry[key]);
+  return (entry) => ids.has(entry.id) || (byFile.get(entry.file) || []).some((known) => sameRun(known, entry));
 }
 
 function readLedger(root) {
@@ -266,9 +326,9 @@ function collectAll(root) {
       byId.set(entry.id, entry);
     }
   }
-  const files = new Set([...byId.values()].map((entry) => entry.file).filter(Boolean));
+  const recorded = recordedIn([...byId.values()]);
   for (const entry of collectRunEntries(root)) {
-    if (!byId.has(entry.id) && !files.has(entry.file)) {
+    if (!recorded(entry)) {
       byId.set(entry.id, entry);
     }
   }
@@ -281,10 +341,8 @@ function collectAll(root) {
 function syncLedger(root, { dryRun = false } = {}) {
   // Known by id or by run file: a run file a formatter re-indented hashes to a new
   // id, and is still the same run (story 19-05).
-  const ledger = readLedger(root);
-  const known = new Set(ledger.map((entry) => entry.id));
-  const knownFiles = new Set(ledger.map((entry) => entry.file).filter(Boolean));
-  const added = collectRunEntries(root).filter((entry) => !known.has(entry.id) && !knownFiles.has(entry.file));
+  const recorded = recordedIn(readLedger(root).filter((entry) => entry && entry.id));
+  const added = collectRunEntries(root).filter((entry) => !recorded(entry));
 
   if (added.length > 0 && !dryRun) {
     fs.mkdirSync(path.dirname(ledgerPath(root)), { recursive: true });
@@ -804,6 +862,7 @@ function auditCommand({ getFlagValue, flags }) {
 module.exports = {
   auditCommand,
   collectAll,
+  unreadableRunsOf,
   syncLedger,
   gate,
   isStale,

@@ -23,7 +23,7 @@ const { readJson, writeJson, canonicalPath, relativePath, samePath, writeTimesta
 const { readConfig, shipMode } = require("./config");
 const { baseBranchNames } = require("./diff-base");
 const { getStorage } = require("./storage");
-const { latestVerifyByStoryDir, latestLandByStoryDir, collectAll, isStale } = require("./audit");
+const { latestVerifyByStoryDir, latestLandByStoryDir, collectAll, isStale, unreadableRunsOf } = require("./audit");
 const { currentTreeToken } = require("./identity");
 const { policyFingerprint } = require("./policy-fingerprint");
 const { verifyStoryOnce, writeVerifyEvidence, printVerify, resolveValidationCommands } = require("./harness");
@@ -1100,7 +1100,7 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
         // test exemption a landed story already earned. Judging the merged result on
         // whether its commands pass, not on a heuristic scoped to the wrong diff, is
         // what this re-verify is for; coverage stays a per-story concern.
-        if (!reverify && ffOnly.code === 0 && landOnStoryProof(root, match, branch, found, verifyEntry)) return;
+        if (!reverify && ffOnly.code === 0 && landOnStoryProof(root, match, branch, found, verifyEntry, preMergeSha)) return;
         const evidence = verifyStoryOnce({ story: null, skipCoverage: true, unattended: true, runFix: false });
         const evidencePath = writeVerifyEvidence(evidence);
         printVerify(evidence, evidencePath);
@@ -1133,14 +1133,33 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
 // Story 19-11: on a fast-forward the landed tree is the tree the story's verify
 // proved — the re-verify is skipped then, only on an exact match (see
 // `reusableStoryProof`); `--reverify` always runs it. True when the land is done.
-function landOnStoryProof(root, match, branch, found, verifyEntry) {
-  const reused = reusableStoryProof(root, match.path, verifyEntry);
+function landOnStoryProof(root, match, branch, found, verifyEntry, preMergeSha) {
+  const reused = reusableOrRollBack(root, match, verifyEntry, preMergeSha);
   if (!reused) {
     return false;
   }
   log(`re-verify skipped: tree ${reused.tree.slice(0, 12)} was proved by ${reused.file}`);
   finishLand(root, match, branch, found, { reused, storyEntry: verifyEntry });
   return true;
+}
+
+// Story 36-01: a reuse check that throws (a run file or ledger it cannot read)
+// fails closed. The fast-forward already happened, so it is undone the way a red
+// re-verify is — back to the pre-merge commit — and the reason is said.
+function reusableOrRollBack(root, match, verifyEntry, preMergeSha) {
+  try {
+    return reusableStoryProof(root, match.path, verifyEntry);
+  } catch (err) {
+    const reset = git(root, ["reset", "--hard", preMergeSha], { allowFail: true });
+    const where =
+      reset.code === 0
+        ? `The target branch was reset to its pre-merge commit (${preMergeSha.slice(0, 12)}).`
+        : `Resetting the target branch to its pre-merge commit (${preMergeSha.slice(0, 12)}) failed too: ${reset.stderr.trim()}.`;
+    throw new Error(
+      `checking whether the story's proof covers the landed tree failed: ${err.message}. ${where} The story worktree, ` +
+        `branch, and lock at ${match.path} are untouched — fix what cannot be read and land again.`,
+    );
+  }
 }
 
 // Story 19-11: a retry after a crash between the fast-forward and `recordLand`
@@ -1210,11 +1229,14 @@ function reusableStoryProof(root, storyRoot, verifyEntry) {
 
 // True when the target holds a verify of this tree and policy that is not the
 // story's own run (same file and, when known, the same content id).
+// Story 36-01: a verify run file there that cannot be read counts as such a run
+// when it names this tree, or its tree cannot be told — it did not pass.
 function targetRanTree(root, tree, policy, verifyEntry) {
   const own = (entry) => entry.file === verifyEntry.file && (!verifyEntry.id || entry.id === verifyEntry.id);
-  return collectAll(root).some(
+  const ran = collectAll(root).some(
     (entry) => entry.type === "verify" && entry.treeToken === tree && entry.policyFingerprint === policy && !own(entry),
   );
+  return ran || unreadableRunsOf(root, tree, policy).length > 0;
 }
 
 // Story 19-11: what proved the landed tree, written next to the target's other

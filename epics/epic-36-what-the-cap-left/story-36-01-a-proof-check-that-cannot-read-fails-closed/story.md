@@ -1,6 +1,6 @@
 # Story 36-01 — A proof check that cannot read fails closed
 
-## Status: planned
+## Status: in-progress
 
 ## User Value
 
@@ -20,13 +20,13 @@ unseen. Here, "cannot read" counts as "a run that did not pass".
 
 ## Acceptance Criteria
 
-- [ ] Given a run file in `.coding-flow/runs/` that cannot be parsed and names
+- [x] Given a run file in `.coding-flow/runs/` that cannot be parsed and names
       the tree being landed, or whose tree cannot be told, when `worktree land`
       checks reuse, then it re-verifies; and when pre-push checks the tree, then
       it runs the suite.
-- [ ] Given a ledger entry naming file X with one id, and a different file at X,
+- [x] Given a ledger entry naming file X with one id, and a different file at X,
       when the runs are collected, then both are seen (neither hides the other).
-- [ ] Given `targetRanTree` (or the collection it reads) throws after the
+- [x] Given `targetRanTree` (or the collection it reads) throws after the
       fast-forward, when land runs, then the landing is rolled back to the
       pre-merge commit, as a red re-verify is, and the reason is printed.
 
@@ -37,3 +37,64 @@ npm test
 ```
 
 ## Result
+
+### Base
+
+19-11 (PR #81) is not on `develop` yet and this story edits what it added
+(`targetRanTree`, `scripts/tree-proved.js`), so the local
+`story-19-11-one-tree-is-proved-once` branch (b49bbad, its develop-merge
+resolution) is merged in first (970f4b6). Once #81 lands, this branch's diff
+shrinks to 36-01's own commit.
+
+### Decisions
+
+- **"Cannot read" is a separate list, not ledger entries.** `audit.js`
+  `scanRunFiles` returns the entries it reads and the `-verify.json` files it
+  cannot read or parse; `unreadableRunsOf(root, tree, policy)` keeps those whose
+  raw text names that tree token (and policy fingerprint), or cannot tell
+  (no value, or two different ones). `collectAll` and the ledger are unchanged by
+  them: `audit --check`, `status` and `syncLedger` never record a garbage file.
+  Only the two proof-reuse checks read the list: `targetRanTree` (land
+  re-verifies) and `judgeTree` (pre-push runs the suite, naming the file).
+- A JSON file that parses but carries no tree token is older evidence, not
+  unreadable: lenient as before. An unparseable `-evidence.json` is not a verify
+  and is not counted. An unparseable ledger line is still dropped (out of the
+  criterion: "a run file in `.coding-flow/runs/`").
+- **Same file, same run** (criterion 2): a run file is hidden by a ledger entry
+  for its path only when that entry describes the same run — `type`,
+  `generatedAt`, `ok`, `story`, `commit`, `treeToken`, `policyFingerprint` equal
+  (a field an older ledger line lacks is not compared). A re-indented file
+  (19-05) stays one entry; a different run at the path is seen and `syncLedger`
+  appends it. Same predicate (`recordedIn`) in `collectAll` and `syncLedger`.
+- **A throw rolls back** (criterion 3): `landOnStoryProof` calls
+  `reusableOrRollBack`, which catches a throw from `reusableStoryProof`
+  (`targetRanTree`, the collection, the tree token), resets the target to the
+  pre-merge commit with `allowFail` (lock-exit checker stays green; a failed
+  reset is said too) and throws the reason, which land prints through `fail`.
+  `worktreeLand` did not grow (one argument added on the same line). The
+  "already landed" retry path keeps its best-effort catch (nothing to roll back).
+- `scripts/tree-proved.js` `main` catches a throwing `judgeTree` and prints
+  `not proved yet (the proof check failed: …)`; it exited 1 before too, with a
+  stack trace.
+
+### Criterion → test
+
+1. Land: `test/worktree-land-proof-reuse.test.js` "an unparseable run file in
+   the target naming the landed tree means a re-verify", "… whose tree cannot be
+   told means a re-verify" (control: "… of another tree does not block the
+   reuse"). Pre-push: `test/pre-push-hook.test.js` "pre-push runs npm test when
+   an unparseable run file names the pushed tree" / "… cannot tell its tree".
+   In-process: `test/proof-reuse-in-process.test.js` judgeTree (names / no tree
+   / a directory; controls for another tree or policy) and reusableStoryProof.
+2. `test/proof-reuse-in-process.test.js` "collectAll: a ledger entry naming file
+   X does not hide a different run now at X; both are seen, and sync records it"
+   (control: "the same run at X re-indented by a formatter is still one entry").
+3. `test/worktree-land-proof-reuse.test.js` "a reuse check that throws after the
+   fast-forward rolls the landing back and says why" (the story commits a
+   relative-symlink ledger that only resolves to a directory from the target, so
+   the throw starts with the fast-forward; skipped on win32), plus
+   "tree-proved main: a proof check that throws is not proved, and says why".
+
+All ten new criterion tests were red on the pre-change tree (a copy of HEAD with
+the new test files) and are green after; the controls pass on both.
+

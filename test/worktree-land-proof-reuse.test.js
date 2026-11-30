@@ -301,3 +301,74 @@ test('a retry through "already landed" on a tree the proof does not describe rec
   assert.ok(!fs.existsSync(storyWt));
   assert.equal(fs.existsSync(path.join(repo, '.coding-flow', 'runs')) ? landRecords(repo).length : 0, 0, 'no land is recorded');
 });
+
+// Story 36-01: a proof check that cannot read fails closed. A verify run file in
+// the target that does not parse; `tree` is the tree token its raw text names.
+function plantUnreadableRun(repo, tree) {
+  const dir = path.join(repo, '.coding-flow', 'runs');
+  fs.mkdirSync(dir, { recursive: true });
+  const named = tree ? `"treeToken": "${tree}"` : '';
+  fs.writeFileSync(path.join(dir, '2026-06-01T00-00-00-000Z-verify.json'), `{ "ok": true, "provenance": { "git": { ${named}`);
+}
+
+// The tree token the story verify proved (the landed tree on a fast-forward).
+function provedTree(storyWt) {
+  const dir = path.join(storyWt, '.coding-flow', 'runs');
+  const name = fs.readdirSync(dir).find((entry) => entry.endsWith('-verify.json'));
+  return JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')).provenance.git.treeToken;
+}
+
+test('an unparseable run file in the target naming the landed tree means a re-verify', (t) => {
+  const { repo, storyWt, counter } = setup(t);
+  verifyStory(storyWt);
+  plantUnreadableRun(repo, provedTree(storyWt));
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 2, 'the re-verify ran');
+  assert.doesNotMatch(output, /re-verify skipped/);
+});
+
+test('an unparseable run file in the target whose tree cannot be told means a re-verify', (t) => {
+  const { repo, storyWt, counter } = setup(t);
+  verifyStory(storyWt);
+  plantUnreadableRun(repo, null);
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 2, 'the re-verify ran');
+  assert.doesNotMatch(output, /re-verify skipped/);
+});
+
+test('an unparseable run file of another tree does not block the reuse', (t) => {
+  const { repo, storyWt, counter } = setup(t);
+  verifyStory(storyWt);
+  plantUnreadableRun(repo, 'f'.repeat(40));
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 1);
+  assert.match(output, /re-verify skipped/);
+});
+
+// The throw has to start with the fast-forward (anything before it reads the
+// same ledger): the story commits a ledger that is a relative symlink. From the
+// story worktree it points at nothing (no ledger); from the target, two levels
+// up is the test's base directory, where it names a directory — reading it throws.
+test('a reuse check that throws after the fast-forward rolls the landing back and says why', { skip: process.platform === 'win32' }, (t) => {
+  const { repo, storyWt, counter } = setup(t);
+  fs.mkdirSync(path.join(path.dirname(repo), 'unreadable-ledger'));
+  fs.symlinkSync('../../unreadable-ledger', path.join(storyWt, '.coding-flow', 'ledger.jsonl'));
+  commitAll(storyWt, 'story: a ledger the target cannot read');
+  verifyStory(storyWt);
+  const before = sh(repo, 'git', ['rev-parse', 'HEAD']).trim();
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.notEqual(code, 0, output);
+  assert.match(output, /checking whether the story's proof covers the landed tree failed: .*EISDIR/);
+  assert.match(output, /reset to its pre-merge commit/);
+  assert.equal(sh(repo, 'git', ['rev-parse', 'HEAD']).trim(), before, 'the target is reset to its pre-merge commit');
+  assert.equal(runs(counter), 1, 'nothing was reused, nothing ran');
+  assert.ok(fs.existsSync(storyWt), 'the story worktree is untouched');
+  assert.equal(fs.existsSync(path.join(repo, '.coding-flow', 'runs')) ? landRecords(repo).length : 0, 0, 'no land is recorded');
+});

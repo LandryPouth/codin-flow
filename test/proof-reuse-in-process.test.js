@@ -19,7 +19,7 @@ const CHECKER = path.join(ROOT, 'scripts', 'tree-proved.js');
 
 const { reusableStoryProof, recordLand } = require('../bin/lib/worktree');
 const { judgeTree } = require('../scripts/tree-proved');
-const { syncLedger } = require('../bin/lib/audit');
+const { syncLedger, collectAll } = require('../bin/lib/audit');
 const { resolveValidationCommands } = require('../bin/lib/harness');
 const { currentTreeToken } = require('../bin/lib/identity');
 const { policyFingerprint } = require('../bin/lib/policy-fingerprint');
@@ -324,4 +324,104 @@ test('tree-proved main: exit 0 and "already proved" on a proved tree, exit 1 and
   const notGit = spawnSync(process.execPath, [CHECKER], { cwd: outside, input: '', encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: base } });
   assert.equal(notGit.status, 1);
   assert.match(notGit.stdout, /pre-push: not proved yet \(not a git checkout\)/);
+});
+
+// Story 36-01: a proof check that cannot read fails closed.
+
+// A verify run file in `repo` that does not parse; `named` is what its raw text
+// still says (tree token and/or policy fingerprint), or nothing.
+function unreadableRun(repo, named = {}) {
+  const file = '.coding-flow/runs/2026-06-01T00-00-00-000Z-verify.json';
+  fs.mkdirSync(path.join(repo, '.coding-flow', 'runs'), { recursive: true });
+  const fields = Object.entries(named).map(([key, value]) => `"${key}": "${value}"`).join(', ');
+  fs.writeFileSync(path.join(repo, file), `{ "ok": true, "provenance": { "git": { ${fields}`);
+  return file;
+}
+
+test('judgeTree: an unparseable verify run file naming this tree, or naming no tree, is not proved', (t) => {
+  const { repo } = repoFixture(t);
+  assert.equal(verify(repo).status, 0);
+  assert.equal(judgeTree(repo, '').proved, true);
+  const tree = currentTreeToken(repo);
+
+  const file = unreadableRun(repo, { treeToken: tree });
+  assert.deepStrictEqual(judgeTree(repo, ''), { proved: false, reason: `run file ${file} cannot be read and may be a verify of tree ${tree.slice(0, 12)}` });
+  unreadableRun(repo);
+  assert.equal(judgeTree(repo, '').proved, false, 'its tree cannot be told');
+  unreadableRun(repo, { treeToken: tree, policyFingerprint: policyFingerprint(repo) });
+  assert.equal(judgeTree(repo, '').proved, false);
+});
+
+test('judgeTree: an unparseable run file of another tree, or of another policy, does not block the proof', (t) => {
+  const { repo } = repoFixture(t);
+  assert.equal(verify(repo).status, 0);
+  unreadableRun(repo, { treeToken: 'f'.repeat(40) });
+  assert.equal(judgeTree(repo, '').proved, true);
+  unreadableRun(repo, { treeToken: currentTreeToken(repo), policyFingerprint: 'another-policy' });
+  assert.equal(judgeTree(repo, '').proved, true);
+});
+
+test('judgeTree: a run file that is not even readable (a directory) is not proved', (t) => {
+  const { repo } = repoFixture(t);
+  assert.equal(verify(repo).status, 0);
+  fs.mkdirSync(path.join(repo, '.coding-flow', 'runs', '2026-06-01T00-00-00-000Z-verify.json'));
+  assert.match(judgeTree(repo, '').reason, /cannot be read/);
+});
+
+test('tree-proved main: a proof check that throws is not proved, and says why', (t) => {
+  const { repo } = repoFixture(t);
+  assert.equal(verify(repo).status, 0);
+  // A ledger that cannot be read: the collection throws.
+  fs.mkdirSync(path.join(repo, '.coding-flow', 'ledger.jsonl'));
+  const result = spawnSync(process.execPath, [CHECKER], { cwd: repo, input: '', encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /^pre-push: not proved yet \(the proof check failed: .*EISDIR/m);
+});
+
+test('reusableStoryProof: an unparseable verify run file in the target naming the tree, or no tree, means a re-verify', (t) => {
+  const { repo } = repoFixture(t);
+  const entry = provedEntry(repo, greenProof(repo));
+  assert.ok(reusableStoryProof(repo, repo, entry));
+
+  unreadableRun(repo, { treeToken: entry.treeToken });
+  assert.equal(reusableStoryProof(repo, repo, entry), null);
+  unreadableRun(repo);
+  assert.equal(reusableStoryProof(repo, repo, entry), null);
+  unreadableRun(repo, { treeToken: 'f'.repeat(40) });
+  assert.ok(reusableStoryProof(repo, repo, entry), 'a run of another tree is not about this one');
+});
+
+// A ledger line for `file`, written before the run file now at that path.
+function ledgerLine(repo, entry) {
+  fs.mkdirSync(path.join(repo, '.coding-flow'), { recursive: true });
+  fs.appendFileSync(path.join(repo, '.coding-flow', 'ledger.jsonl'), `${JSON.stringify(entry)}\n`);
+}
+
+test('collectAll: a ledger entry naming file X does not hide a different run now at X; both are seen, and sync records it', (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-collect-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const file = '.coding-flow/runs/2026-06-01T00-00-00-000Z-verify.json';
+  ledgerLine(base, { id: 'aaaaaaaaaaaa', file, type: 'verify', generatedAt: '2026-06-01T00:00:00.000Z', ok: true, story: null, commit: 'abc', treeToken: 't1', policyFingerprint: 'p1' });
+  fs.mkdirSync(path.join(base, '.coding-flow', 'runs'));
+  fs.writeFileSync(path.join(base, file), JSON.stringify({ ok: false, generatedAt: '2026-06-02T00:00:00.000Z', provenance: { git: { shortCommit: 'def', treeToken: 't1' } }, policyFingerprint: 'p1' }));
+
+  const atX = collectAll(base).filter((entry) => entry.file === file);
+  assert.equal(atX.length, 2, 'neither hides the other');
+  assert.deepStrictEqual(atX.map((entry) => entry.ok).sort(), [false, true]);
+  assert.equal(syncLedger(base).added.length, 1, 'the different run is recorded too');
+  assert.equal(collectAll(base).filter((entry) => entry.file === file).length, 2);
+});
+
+test('collectAll: the same run at X re-indented by a formatter is still one entry (story 19-05)', (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-collect-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const file = '.coding-flow/runs/2026-06-01T00-00-00-000Z-verify.json';
+  const run = { ok: true, generatedAt: '2026-06-01T00:00:00.000Z', provenance: { git: { shortCommit: 'abc', treeToken: 't1' } }, policyFingerprint: 'p1' };
+  fs.mkdirSync(path.join(base, '.coding-flow', 'runs'), { recursive: true });
+  fs.writeFileSync(path.join(base, file), JSON.stringify(run));
+  assert.equal(syncLedger(base).added.length, 1);
+  fs.writeFileSync(path.join(base, file), JSON.stringify(run, null, 4));
+
+  assert.equal(collectAll(base).filter((entry) => entry.file === file).length, 1);
+  assert.equal(syncLedger(base).added.length, 0);
 });

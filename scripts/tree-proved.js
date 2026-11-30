@@ -13,7 +13,7 @@ const { execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
-const { collectAll } = require("../bin/lib/audit");
+const { collectAll, unreadableRunsOf } = require("../bin/lib/audit");
 const { currentTreeToken } = require("../bin/lib/identity");
 const { policyFingerprint } = require("../bin/lib/policy-fingerprint");
 
@@ -46,6 +46,13 @@ function judgeTree(root, input) {
   const policy = policyFingerprint(root);
   if (!tree) {
     return { proved: false, reason: "no tree token" };
+  }
+
+  // Story 36-01: a verify run file that cannot be read is a run that did not
+  // pass, when it names this tree or its tree cannot be told.
+  const unreadable = unreadableRunsOf(root, tree, policy)[0];
+  if (unreadable) {
+    return { proved: false, reason: `run file ${unreadable.file} cannot be read and may be a verify of tree ${tree.slice(0, 12)}` };
   }
 
   // The LAST verify of this tree under this policy decides, green or red: a red
@@ -82,7 +89,14 @@ function main() {
     // No stdin: judge HEAD alone.
   }
 
-  const { proved, reason } = judgeTree(root, input);
+  // A check that cannot read fails closed: the suite runs (story 36-01).
+  let verdict;
+  try {
+    verdict = judgeTree(root, input);
+  } catch (err) {
+    verdict = { proved: false, reason: `the proof check failed: ${err.message}` };
+  }
+  const { proved, reason } = verdict;
   console.log(proved ? `pre-push: already proved — ${reason}` : `pre-push: not proved yet (${reason})`);
   process.exit(proved ? 0 : 1);
 }
