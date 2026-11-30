@@ -119,3 +119,7 @@ The P2s are fixed before landing:
 - [x] P3 — An unlocked worktree on an unmounted disk is prunable to git, so its workspace is closed. Document `git worktree lock` as the way to keep it. (fixed: docs/rules-and-limits.md, README.md, CHANGELOG.md; docs only)
 - [x] P3 — An empty `checkout_path` resolves to the cwd. Require `path.isAbsolute`. (fixed: bin/lib/herdr.js, test "an empty or relative checkout_path is never taken for a gone worktree")
 - [x] P3 — Inside Herdr, two extra git calls run per read after the once-per-process pass. Check the once-guard before the git calls. (fixed: bin/lib/herdr.js `herdrReconcilePending`, bin/lib/worktree.js, test "once a repository is reconciled, later reads make no extra git call for Herdr")
+
+### Confirmation of the round 1 fixes — PASS (fresh reviewer)
+
+A copy was mutated by reverting one fix at a time. Each of the five code fixes then fails its own test. The two changed tests still pin exact call sequences; they now expect one extra list on a real remove. The bound reads the same in the criterion, the rules doc and the CHANGELOG. A failed `pane list` keeps only gone candidates open, and prints nothing when nothing is gone.
