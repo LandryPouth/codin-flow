@@ -82,3 +82,17 @@ All in `test/review-pack.test.js`:
 ```bash
 npm test
 ```
+
+## Review findings
+
+### Round 1 — FAIL (fresh reviewer, blind, whole diff e026b71..4bbae7c)
+
+Acceptance criteria 1-3 and 5, the edge cases (binary, rename, no recorded
+start commit, other branch), the budget cut and give-back, zero dependencies,
+CHANGELOG, rules-and-limits row, layering, `plugin sync` (`plugin check` clean)
+and the eval case all hold; `test/review-pack.test.js` and
+`test/layering.test.js` pass (16/16). Criterion 4 does not hold as written:
+
+- [ ] P2 (should-fix) bin/lib/review-pack.js:191-200 — `changedNames` takes the name from every `-U0` hunk header, but that header is the nearest *preceding* top-level line, not the function the hunk edits: a function inserted after an untouched one, or a change to `module.exports`, lists the untouched function as changed. Reproduced: base `function untouched(){…}` + `module.exports`, story adds `function added(){…}` after it → `src/a.js: untouched, added`. On this very story the pack lists `readIfExists, humanTodosOf, storyBrief, storyCommand` for `bin/lib/story-brief.js`, none of which changed (4 of 8 names wrong). The test at test/review-pack.test.js:259 only passes because `untouched` is the file's first function, so no hunk falls after it. — fix: take a header's name only for changed lines that sit inside a body (indented) before the hunk's first declaration line; a hunk whose changed lines are top-level or start with a declaration does not take the header. Add a test where the story inserts a function after an untouched one and edits `module.exports`, asserting the untouched name is absent.
+- [ ] P3 (nit) bin/lib/review-pack.js:52 — `\bfunction\s*\*?\s*IDENT\s*\(` matches inside a call such as `functionLines(pack)` (`\s*` allows zero spaces), yielding the bogus name `Lines` in this story's own pack (and `Call` for `functionCall(1)`). — fix: `\bfunction\b\s*\*?\s*` (or `\s+`/`\s*\*\s*`).
+- [ ] P3 (nit) bin/lib/review-pack.js:207-209 — `startOf` reads `branch.<name>.codingFlowBase` from git config but the result only matters ANDed with `base.source === "fork-point"`, which already implies it. — fix: drop the git call and use `base.source === "fork-point"`.
