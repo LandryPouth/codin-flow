@@ -180,14 +180,12 @@ function tokenOfTree(cwd, tree) {
   return crypto.createHash("sha256").update(source).digest("hex").slice(0, 40);
 }
 
-// Story 31-05: the token of the tree the index would commit — the same hash as
-// the working-tree token, over `git write-tree` of the index instead of the
-// working tree. A pre-commit hook compares it with the last green verify's
-// token: equal means verify ran exactly the tree being committed (untracked
-// files included, since the verify's token counted them). `--git-path index`
-// honours GIT_INDEX_FILE, which git sets for `commit -a` and `commit <paths>`.
-// The tree is written from a throwaway copy, so the real index is never written.
-function stagedTreeToken(cwd) {
+// Runs `read(env)` with GIT_INDEX_FILE on a throwaway copy of the index git
+// would use (`--git-path index` honours GIT_INDEX_FILE, which git sets for
+// `commit -a` and `commit <paths>`), so a command that refreshes the index's
+// stat cache — `git diff` does, GIT_OPTIONAL_LOCKS or not — writes the copy,
+// never the real index. Null when the index cannot be copied.
+function withIndexCopy(cwd, read) {
   const index = gitField(cwd, ["rev-parse", "--git-path", "index"]);
 
   if (!index) {
@@ -200,8 +198,7 @@ function stagedTreeToken(cwd) {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "coding-flow-index-"));
     const tempIndex = path.join(dir, "index");
     copyIndex(path.resolve(cwd, index), tempIndex);
-    const tree = tryExec("git", ["write-tree"], cwd, { ...process.env, GIT_INDEX_FILE: tempIndex });
-    return tree ? tokenOfTree(cwd, tree) : null;
+    return read({ ...process.env, GIT_INDEX_FILE: tempIndex });
   } catch {
     return null;
   } finally {
@@ -209,6 +206,19 @@ function stagedTreeToken(cwd) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
+}
+
+// Story 31-05: the token of the tree the index would commit — the same hash as
+// the working-tree token, over `git write-tree` of the index instead of the
+// working tree. A pre-commit hook compares it with the last green verify's
+// token: equal means verify ran exactly the tree being committed (untracked
+// files included, since the verify's token counted them). The tree is written
+// from a throwaway copy, so the real index is never written.
+function stagedTreeToken(cwd) {
+  return withIndexCopy(cwd, (env) => {
+    const tree = tryExec("git", ["write-tree"], cwd, env);
+    return tree ? tokenOfTree(cwd, tree) : null;
+  });
 }
 
 // Recomputes the working-tree token for the current state, for freshness checks
@@ -383,5 +393,5 @@ function projectPathsFromTop(cwd) {
 const fromTop = (top, root) => (file) => path.relative(root, path.join(top, file)).split(path.sep).join("/");
 
 module.exports = {
-  captureIdentity, currentTreeToken, stagedTreeToken, EXCLUDE_PATHSPECS, workingTreeSnapshot, changedPaths, projectPathsFromTop, fromTop, snapshotBlob, snapshotRootsDigest,
+  captureIdentity, currentTreeToken, stagedTreeToken, tokenOfTree, withIndexCopy, EXCLUDE_PATHSPECS, workingTreeSnapshot, changedPaths, projectPathsFromTop, fromTop, snapshotBlob, snapshotRootsDigest,
 };

@@ -19,15 +19,30 @@ const fs = require("fs");
 const path = require("path");
 
 const { collectAll, scanRunFiles, unreadableRunsOf, unreadableRunReason } = require("./audit");
-const { currentTreeToken, stagedTreeToken, EXCLUDE_PATHSPECS } = require("./identity");
+const { currentTreeToken, stagedTreeToken, tokenOfTree, withIndexCopy, EXCLUDE_PATHSPECS } = require("./identity");
 const { policyFingerprint } = require("./policy-fingerprint");
 
 const HOOKS = ["pre-push", "pre-commit"];
 const ZERO = /^0+$/;
 
-function git(root, args) {
-  return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+// GIT_OPTIONAL_LOCKS=0: `git status` would otherwise refresh the index's stat
+// cache and write it back (during `commit -a`, through git's own index.lock). A
+// read-only check never writes the index; `git diff` ignores the variable, so
+// it runs on a copy of the index (judgeIndex).
+function git(root, args, env = process.env) {
+  return execFileSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...env, GIT_OPTIONAL_LOCKS: "0" },
+    stdio: ["ignore", "pipe", "ignore"],
+  }).trim();
 }
+
+// The files policyFingerprint reads. They sit in `.coding-flow/`, outside the
+// tree token, and the fingerprint reads the working copy: a commit that stages
+// another version than the working copy would be judged under rules it does
+// not commit.
+const POLICY_FILES = [".coding-flow/config.json", ".coding-flow/harness.json"];
 
 // The verdict on one tree token: `{ proved, reason }`. A ledger entry whose run
 // file is gone still counts as the last verify and is no proof: an older green
@@ -79,7 +94,9 @@ function judgeTree(root, input) {
   if (git(root, ["status", "--porcelain"]) !== "") {
     return { proved: false, reason: "the working tree has changes HEAD does not" };
   }
-  return judgeToken(root, currentTreeToken(root));
+  // A clean working tree is HEAD's tree, so its token is HEAD's: the same value
+  // currentTreeToken gives, without its `git stash create` refreshing the index.
+  return judgeToken(root, tokenOfTree(root, head));
 }
 
 // pre-commit: the index is what gets committed, so its tree is what must have
@@ -87,8 +104,18 @@ function judgeTree(root, input) {
 // (and a hook's suite would see) is not the one committed. The evidence and
 // story dirs are outside the token, so their unstaged edits do not count.
 function judgeIndex(root) {
-  if (git(root, ["diff", "--name-only", "--", ".", ...EXCLUDE_PATHSPECS]) !== "") {
+  const unstaged = withIndexCopy(root, (env) => ({
+    source: git(root, ["diff", "--name-only", "--", ".", ...EXCLUDE_PATHSPECS], env),
+    policy: git(root, ["diff", "--name-only", "--", ...POLICY_FILES], env),
+  }));
+  if (!unstaged) {
+    return { proved: false, reason: "the index could not be read" };
+  }
+  if (unstaged.source !== "") {
     return { proved: false, reason: "a tracked file has changes not staged for this commit" };
+  }
+  if (unstaged.policy !== "") {
+    return { proved: false, reason: "the policy in .coding-flow/ has changes not staged for this commit" };
   }
   return judgeToken(root, stagedTreeToken(root));
 }
@@ -128,8 +155,14 @@ function describe({ proved, reason, label }) {
 
 // The CLI entry point. Exit code 0 when proved, 1 otherwise; an unknown hook is
 // refused (exit 1 too, so `proved --hook typo || npm test` still runs the suite).
+// So is a `--hook` with no value (last, before another flag, or an empty
+// `$HOOK`): falling back to the working tree would skip the hook's own rules.
 function provedCommand({ cwd, getFlagValue, flags, log, fail }) {
+  const given = flags.has("--hook") || [...flags].some((flag) => flag.startsWith("--hook="));
   const hook = getFlagValue("--hook", null);
+  if (given && !hook) {
+    fail(`--hook needs a value, one of ${HOOKS.join(", ")}.`);
+  }
   if (hook !== null && !HOOKS.includes(hook)) {
     fail(`--hook must be one of ${HOOKS.join(", ")} — got "${hook}".`);
   }

@@ -160,6 +160,54 @@ test('proved --json says the verdict for machines; no --hook judges the working 
   assert.match(typo.out, /--hook must be one of pre-push, pre-commit/);
 });
 
+// A `--hook` with no value is refused like a typo, never read as "no hook": the
+// working-tree verdict skips the hook's rules (pushed commits, unstaged files).
+test('proved --hook with no value (last, before another flag, or empty) is refused with exit 1', (t) => {
+  const { repo } = repoFixture(t);
+  assert.equal(verify(repo).status, 0);
+  assert.equal(proved(repo).code, 0, 'the working tree itself is proved');
+  const other = `refs/heads/other ${'1'.repeat(40)} refs/heads/other ${ZERO}\n`;
+  for (const args of [['--hook'], ['--hook', '--json'], ['--json', '--hook'], ['--hook', ''], ['--hook=']]) {
+    const res = proved(repo, args, other);
+    assert.equal(res.code, 1, `${JSON.stringify(args)}: ${res.out}`);
+    assert.match(res.out, /--hook needs a value, one of pre-push, pre-commit/, JSON.stringify(args));
+    assert.doesNotMatch(res.out, /already proved/, JSON.stringify(args));
+  }
+});
+
+// The check is read-only: git's optional index refresh is switched off, so a
+// stale stat cache is not written back into the real index.
+test('proved --hook pre-commit and pre-push never write the real index', (t) => {
+  const { repo } = repoFixture(t);
+  assert.equal(verify(repo).status, 0);
+  const index = path.join(repo, '.git', 'index');
+  const later = new Date(Date.now() + 60_000);
+  fs.utimesSync(path.join(repo, 'feature.txt'), later, later);
+  const before = { mtime: fs.statSync(index).mtimeMs, bytes: fs.readFileSync(index) };
+  for (const hook of ['pre-commit', 'pre-push']) {
+    proved(repo, ['--hook', hook], pushLine(repo));
+    assert.equal(fs.statSync(index).mtimeMs, before.mtime, `${hook}: index mtime`);
+    assert.ok(fs.readFileSync(index).equals(before.bytes), `${hook}: index content`);
+  }
+});
+
+// The policy fingerprint is read from the working copy of `.coding-flow/`: a
+// commit that stages another policy than the working copy is not proved.
+test('proved --hook pre-commit: an unstaged change to the policy file is not proved', (t) => {
+  const { repo } = repoFixture(t);
+  assert.equal(verify(repo).status, 0);
+  const config = path.join(repo, '.coding-flow', 'config.json');
+  const proven = fs.readFileSync(config, 'utf8');
+  fs.writeFileSync(config, JSON.stringify({ validation: { commands: ['node -e 0'] } }, null, 2));
+  sh(repo, 'git', ['add', config]);
+  fs.writeFileSync(config, proven);
+  const res = proved(repo, ['--hook', 'pre-commit']);
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /^pre-commit: not proved yet \(the policy in \.coding-flow\/ has changes not staged for this commit\)$/m);
+  sh(repo, 'git', ['add', config]);
+  assert.equal(proved(repo, ['--hook', 'pre-commit']).code, 0, 'staged back to the proven policy');
+});
+
 // End to end: a project pre-commit hook of the documented form runs its test
 // command only on a tree verify did not prove — `git commit -a` included, where
 // git hands the hook a temporary index.
@@ -215,6 +263,27 @@ test('doctor warns about a pre-commit hook that runs npm test without ai-flow pr
 
   assert.deepStrictEqual(doctorWarnings(projectWithHook(t, 'ai-flow proved --hook pre-commit || npm test')).warnings, []);
   assert.deepStrictEqual(doctorWarnings(projectWithHook(t, '# npm test\nnpm run lint')).warnings, [], 'a comment, or a command verify does not run');
+});
+
+test('doctor warns unless `ai-flow proved --hook <this hook> ||` gates the test command on its line', (t) => {
+  for (const body of [
+    'ai-flow proved --hook pre-commit; npm test',
+    'ai-flow proved --hook pre-commit\nnpm test',
+    'ai-flow proved || npm test',
+    'ai-flow proved --hook pre-push || npm test',
+    'ai-flow proved --hook pre-commit || npm run lint && npm test',
+    'tree-proved || npm test',
+  ]) {
+    assert.equal(doctorWarnings(projectWithHook(t, body)).warnings.length, 1, body);
+  }
+  for (const body of [
+    'npx ai-flow proved --hook pre-commit || npm test',
+    'npx ai-flow proved --json --hook=pre-commit || npm run test',
+    '"/usr/bin/node" "/opt/bin/ai-flow.js" proved --hook "pre-commit" || npm test',
+    'coding-flow proved --hook pre-commit || { npm test; }',
+  ]) {
+    assert.deepStrictEqual(doctorWarnings(projectWithHook(t, body)).warnings, [], body);
+  }
 });
 
 test('doctor reads .git/hooks when core.hooksPath is unset', (t) => {

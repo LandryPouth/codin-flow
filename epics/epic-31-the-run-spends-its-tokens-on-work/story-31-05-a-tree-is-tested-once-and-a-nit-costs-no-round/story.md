@@ -109,6 +109,32 @@ This repository already skips its own pre-push suite on a proved tree (19-11,
   `npm run test` treated as one. A line counts only if it is not a comment; a hook
   naming `ai-flow proved`, `ai-flow.js proved`, `coding-flow proved` or
   `tree-proved` is not warned about (this repository's own pre-push).
+- **Round 1 fixes (fresh implementer).**
+  - **An empty `--hook` is refused** (P1): `--hook` last, before another flag
+    (`--hook --json`), `--hook ""` or `--hook=` exits 1 with "`--hook needs a
+    value`", never falls back to the working-tree verdict.
+  - **The hook checks never write the real index** (P3). `GIT_OPTIONAL_LOCKS=0`
+    covers `git status`, but git 2.43's `git diff` refreshes the index whatever the
+    variable says, and pre-push's `currentTreeToken` ran `git stash create`, which
+    writes it too. So pre-commit's two `git diff` reads run on a throwaway copy of
+    the index (`withIndexCopy` in `identity.js`, shared with `stagedTreeToken`), and
+    pre-push, once `git status --porcelain` is empty, takes HEAD's token
+    (`tokenOfTree(HEAD)`) — the value `currentTreeToken` gives a clean tree. No
+    `--hook` keeps `currentTreeToken`, as `verify` and `status` do: it is not run
+    inside a hook.
+  - **doctor counts only a gate** (P3): a line running the test command is quiet
+    only when the text before the command, on that line, is an
+    `ai-flow|ai-flow.js|coding-flow proved` call with `--hook <this hook>` ending in
+    `||` (an opening `{` or `(` allowed). `proved; npm test`, a proved call on the
+    line before, no `--hook`, another hook's name and `… || lint && npm test` warn.
+    `tree-proved` (this repository's pre-push, whose rules are pre-push's) silences
+    pre-push only.
+  - **STRICT's two clean rounds** (P3): flow-run says a P3-only pass counts as a
+    clean round, and its P3 fixes and capture belong to it, never a second round.
+  - **The staged policy** (P3, fixed rather than declined): pre-commit refuses when
+    `.coding-flow/config.json` or `harness.json` has unstaged changes, since the
+    policy fingerprint reads the working copy; the rest of `.coding-flow/` stays out
+    of the check.
 - **develop was merged into the story branch** before starting: 19-11 and 36-01,
   whose code this story moves, were on develop and not on the 31-01/31-02 base.
 
@@ -151,6 +177,14 @@ green), `test/layering.test.js`, `test/cli-help.test.js`, `test/plugin.test.js`,
 | doctor warns on `npm test` without `ai-flow proved`, names the fix; not with it | `proved.test.js` — the two doctor tests |
 | P3-only round is PASS; `capture --verdict pass --p3 2` without a new round; P1 still FAIL | `review-rounds.test.js` — "a pass with only P3 findings …"; skill text in `flow-review/SKILL.md` (Severity) |
 | skills state the after-PASS rule; `plugin check` in sync | `flow-run/SKILL.md` (Review Before Done), `flow-review/SKILL.md` (Output); `plugin.test.js` |
+
+Round 1 fixes: `bin/lib/proved.js` (empty `--hook` refused, git reads without
+index writes, unstaged policy check), `bin/lib/identity.js` (`withIndexCopy`,
+`tokenOfTree` exported), `bin/lib/doctor.js` (`gatedBy`, `runsUngated`),
+`flow-run/SKILL.md` (STRICT line) + `plugin sync`, `docs/rules-and-limits.md`,
+`CHANGELOG.md`. New tests in `test/proved.test.js`: "`--hook` with no value …",
+"… never write the real index", "… unstaged change to the policy file …", "doctor
+warns unless … gates the test command on its line". No test edited or removed.
 
 ### Rollback Notes
 

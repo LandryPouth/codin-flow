@@ -420,9 +420,31 @@ function checkReleaseTag(warnings) {
 
 // Story 31-05: a project hook that runs the suite verify already ran tests one
 // tree twice. Read the pre-commit and pre-push hooks git would run (core.hooksPath
-// or .git/hooks) and warn when one runs a validation command with no
-// `ai-flow proved` before it. A warning only: the hook is the user's.
-const PROVED_CALL = /\b(?:ai-flow(?:\.js)?|coding-flow)\s+proved\b|tree-proved/;
+// or .git/hooks) and warn when one runs a validation command that `ai-flow proved`
+// does not gate. A warning only: the hook is the user's.
+//
+// Gated means the line reads `ai-flow proved --hook <this hook> || <command>`:
+// `proved; npm test` still runs the suite, a proved call with no --hook judges
+// the working tree only, and another hook's rules are not this hook's. This
+// repository's own pre-push (`scripts/tree-proved.js`, pre-push rules) counts
+// for pre-push only.
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function gatedBy(hook, prefix) {
+  const proved = String.raw`\b(?:ai-flow(?:\.js)?|coding-flow)["']?\s+proved\b`;
+  const value = String.raw`--hook(?:\s+|=)(["']?)${escapeRegExp(hook)}\1(?=[\s|;&]|$)`;
+  return new RegExp(String.raw`${proved}[^|;&]*${value}[^|;&]*\|\|\s*[({]?\s*$`).test(prefix);
+}
+
+function runsUngated(hook, text, line, command) {
+  if (hook === "pre-push" && /tree-proved/.test(text)) return false;
+  let from = 0;
+  for (let at = line.indexOf(command); at !== -1; at = line.indexOf(command, from)) {
+    if (!gatedBy(hook, line.slice(0, at))) return true;
+    from = at + command.length;
+  }
+  return false;
+}
 
 function hookCommandsOf() {
   let commands = [];
@@ -451,14 +473,14 @@ function checkHookReruns(warnings) {
       continue;
     }
     const lines = text.split(/\r?\n/).filter((line) => !/^\s*#/.test(line));
-    const runs = commands.find((command) => lines.some((line) => line.includes(command)));
-    if (!runs || lines.some((line) => PROVED_CALL.test(line))) continue;
+    const runs = commands.find((command) => lines.some((line) => runsUngated(hook, text, line, command)));
+    if (!runs) continue;
     const shown = toPortable(path.relative(cwd, file));
     warnings.push({
       code: "hook_reruns_suite",
       file: shown,
       message:
-        `${shown} runs \`${runs}\` without \`ai-flow proved\`, so a tree verify already proved is tested again — ` +
+        `${shown} runs \`${runs}\` without \`ai-flow proved\` gating it, so a tree verify already proved is tested again — ` +
         `write \`ai-flow proved --hook ${hook} || ${runs}\` in its place`,
     });
   }
