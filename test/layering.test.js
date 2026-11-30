@@ -14,15 +14,15 @@ const path = require('node:path');
 const LIB = path.join(__dirname, '..', 'bin', 'lib');
 
 const CORE = [
-  'archive-members', 'audit', 'claim', 'complexity', 'config', 'context', 'coverage', 'coverage-gate', 'destructive', 'detect', 'diff-base',
-  'diff-scope', 'epic-index', 'evidence', 'guard', 'harness', 'harness-config', 'harness-report',
+  'archive-members', 'audit', 'claim', 'complexity', 'config', 'context', 'coverage', 'coverage-gate', 'destructive', 'destructive-29-03', 'destructive-judge-29-03', 'detect', 'diff-base',
+  'diff-scope', 'epic-index', 'evidence', 'group-run', 'guard', 'harness', 'harness-config', 'harness-report',
   'identity', 'mutation', 'policy', 'policy-drift', 'policy-fingerprint', 'read-memo', 'red-at-base', 'report', 'risk', 'rules-registry', 'scan', 'scan-imports',
-  'security-policy', 'shell-writes', 'spec-drift', 'story', 'test-tokens', 'util', 'validation-run',
+  'security-policy', 'shell-writes', 'shell-writes-29-03', 'spec-drift', 'story', 'test-tokens', 'util', 'validation-run',
 ];
 
 // Core modules that read nothing but their arguments: no fs, no config, no other
 // module of the tool. Whatever they need from the host is handed in.
-const PURE = ['shell-writes', 'test-tokens'];
+const PURE = ['shell-writes', 'shell-writes-29-03', 'test-tokens'];
 
 // `story` is core: a pure fs/path reader of the optional story files, used only
 // when verify is given a story. `doctor` is a layer for now: it mixes the core
@@ -32,6 +32,8 @@ const LAYER = [
   'archive', 'archive-restore', 'doctor', 'epic-numbers', 'backbone', 'claude-plugin', 'next', 'placement-store', 'plugin', 'recover',
   'fix-recipes', 'quality-recipes', 'review', 'run', 'security-recipes', 'ship', 'skills', 'speckit', 'status', 'story-links', 'templates', 'todo', 'worktree',
   'worktree-plan', 'herdr',
+  // story 21-02: the opt-in vault; worktree land calls it
+  'vault', 'vault-command', 'vault-land', 'vault-sanitize',
   // install, platform wiring and CLI plumbing: not needed to guard or prove
   'bootstrap', 'ci', 'codex-probe', 'codex-settings', 'commands', 'hook',
   'opencode', 'opencode-config', 'rules', 'settings', 'trace', 'uninstall', 'unwire', 'usage',
@@ -41,6 +43,9 @@ const LAYER = [
   'ideas',
   // story 29-08: GitHub branch protection; init, ship and doctor call it
   'protect',
+  // story 26-10: the user global config's reader (machine settings, never a
+  // repository's) and the notify command it names; land, doctor and the CLI call them
+  'machine-config', 'notify', 'notify-runner',
   // story 29-09: ship: "story" — dependency order, watch-and-merge, merged PR
   'ship-story',
   // story 31-01: the brief a fresh implementer starts a fix round from

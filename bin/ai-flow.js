@@ -111,6 +111,7 @@ const { archiveCommand } = require("./lib/archive");
 const { ciCommand } = require("./lib/ci");
 const { pluginCommand } = require("./lib/plugin");
 const { worktreeCommand, storyWorkElsewhere, sayDeployTodos } = require("./lib/worktree");
+const { vaultCommand } = require("./lib/vault-command");
 
 // `verify --story` run from a checkout that is not where the story's work is
 // would prove this checkout's copy — green on the wrong tree, recorded as
@@ -926,6 +927,19 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
   } catch (error) {
     fail(error.message);
   }
+} else if (command === "notify") {
+  // `--summary`, `--story`, `--next` and `--report` take a value: not positional.
+  const valueFlags = new Set(["--summary", "--story", "--next", "--report"]);
+  const positional = [];
+  for (let i = 0; i < commandArgs.length; i += 1) {
+    const arg = commandArgs[i];
+    if (arg.startsWith("-")) {
+      if (valueFlags.has(arg)) i += 1;
+      continue;
+    }
+    positional.push(arg);
+  }
+  require("./lib/notify").notifyCommand({ root: cwd, cwd: invocationDir, positional, getFlagValue, log, fail });
 } else if (command === "ideas" || command === "idea") {
   try {
     require("./lib/ideas").ideasCli(cwd, command, commandArgs);
@@ -1096,8 +1110,11 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
     story: getFlagValue("--story", null),
     dryRun: flags.has("--dry-run"),
     force: flags.has("--force"),
+    reverify: flags.has("--reverify"),
     cwd,
   });
+} else if (command === "vault") {
+  vaultCommand({ commandArgs, flags, cwd });
 } else if (command === "ship") {
   shipCommand({ getFlagValue, flags, cwd });
 } else if (command === "protect") {

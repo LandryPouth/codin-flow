@@ -11,8 +11,8 @@ const { coverageTier } = require("./coverage");
 const { log, normalizePortable, printablePath } = require("./util");
 const { resultStatus } = require("./validation-run");
 const { NO_CONTRARY } = require("./coverage-gate");
-const { describeGrowth } = require("./complexity");
-const { formatFinding, formatSuppressed } = require("./scan");
+const { describeGrowth, describeUnsure } = require("./complexity");
+const { formatFinding, formatSuppressed, formatSkipped } = require("./scan");
 
 function printHarnessReport(report) {
   if (report.ok) {
@@ -122,6 +122,11 @@ function printComplexity(complexity) {
   if (complexity && complexity.unlisted && complexity.unlisted.length > 0) {
     const verdict = complexity.enforced ? "FAILED (functionSize.enforce)" : "warning";
     log(`  Complexity not measured: ${verdict} — the lcov does not list ${complexity.unlisted.join(", ")} (no test loaded it).`);
+  }
+
+  if (complexity && complexity.unsure && complexity.unsure.length > 0) {
+    log("  Complexity unsure: warning — the brace counter could not tell where these end; not judged as grown:");
+    complexity.unsure.forEach((item) => log(`    ${describeUnsure(item)}`));
   }
 
   if (!complexity || complexity.items.length === 0) {
@@ -594,6 +599,7 @@ function printScan(scan) {
   if (scan.base) log(`  Scan: ${n === 0 ? "no finding" : `${n} finding${n === 1 ? "" : "s"}`} on the diff since ${scan.base}`);
   for (const finding of scan.findings) log(`  Scan: ${formatFinding(finding)}`);
   for (const entry of scan.suppressed) log(`  Scan: ${formatSuppressed(entry)}`);
+  for (const entry of scan.skipped || []) log(`  Scan: ${formatSkipped(entry)}`);
 }
 
 function describeScanNotExamined(scan) {
@@ -611,9 +617,11 @@ function describeNotExamined(results) {
 function describeGrew(complexity) {
   const count = complexity ? complexity.items.length : 0;
   const unlisted = complexity && complexity.unlisted ? complexity.unlisted.length : 0;
+  const unsure = complexity && complexity.unsure ? complexity.unsure.length : 0;
 
   return [
     count > 0 ? `${count} function${count === 1 ? "" : "s"} grew (heuristic)` : "",
+    unsure > 0 ? `${unsure} function length${unsure === 1 ? "" : "s"} unsure` : "",
     unlisted > 0 ? `${unlisted} touched file${unlisted === 1 ? "" : "s"} not measured` : "",
     complexity && complexity.invalidMax !== undefined ? "functionSize.max ignored" : "",
   ].filter(Boolean).join(", ");

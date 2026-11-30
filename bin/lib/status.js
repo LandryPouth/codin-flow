@@ -11,7 +11,7 @@ const { cwd } = require("./context");
 const { log, toPortable, relativePath, samePath } = require("./util");
 const { collectWorktrees, realDirtyLines, storyWorkElsewhere } = require("./worktree");
 const { inferStoryStatus } = require("./storage/local");
-const { latestVerifyByStoryDir, latestReviewByStoryDir, latestVerifyScopeByStoryDir, isStale, staleReason } = require("./audit");
+const { latestVerifyByStoryDir, latestLandByStoryDir, latestReviewByStoryDir, latestVerifyScopeByStoryDir, isStale, staleReason } = require("./audit");
 const { currentTreeToken } = require("./identity");
 const { policyFingerprint } = require("./policy-fingerprint");
 const { getStorage } = require("./storage");
@@ -199,6 +199,24 @@ function statusInWorktree(config, wtRoot, story, verifyByRoot) {
   return status;
 }
 
+// Story 19-11: the evidence that proved the tree a land brought in, and how.
+function landedFields(record) {
+  const provedBy = record.provedBy || {};
+  return { at: record.generatedAt || null, evidence: provedBy.evidence || null, reused: provedBy.reused === true };
+}
+
+// Story 19-11: what proved each landed story's tree, from land's records in this
+// checkout — only for a story no worktree holds any more.
+function withLanded(epics) {
+  const landByStory = latestLandByStoryDir(cwd);
+  return epics.map((epic) => ({
+    ...epic,
+    stories: epic.stories.map((story) =>
+      !story.worktree && landByStory.has(story.path) ? { ...story, landed: landedFields(landByStory.get(story.path)) } : story,
+    ),
+  }));
+}
+
 const PLANS_DIR = "docs/plans";
 
 // A design doc under docs/plans/ that no epic's index.md references yet — a
@@ -303,10 +321,10 @@ function readStatusModel(config) {
     verifyByRoot: new Map(),
   };
 
-  const epics = withArchiveFields(storage.listEpics()).map((epic) => ({
+  const epics = withLanded(withArchiveFields(storage.listEpics()).map((epic) => ({
     ...epic,
     stories: epic.stories.map((listed) => storyModel(config, listed, shared)),
-  }));
+  })));
 
   const looseWorktrees = looseWorktreeList(wt.entries, mappedBranches);
 
@@ -545,7 +563,10 @@ function status({ json = false } = {}) {
               story.warnings.openCriteria ? `${story.warnings.openCriteria} open criteria` : "",
             ].filter(Boolean).join(", ")}`
           : "";
-        log(`- ${story.name.padEnd(42)} ${story.status.padEnd(12)}${staleSuffix}${wtSuffix}${reviewSuffix}${scopeSuffix}${warningSuffix}`);
+        const landedSuffix = story.landed && story.landed.evidence
+          ? `  landed: proved by ${story.landed.evidence} (${story.landed.reused ? "story verify reused" : "re-verified"})`
+          : "";
+        log(`- ${story.name.padEnd(42)} ${story.status.padEnd(12)}${staleSuffix}${wtSuffix}${reviewSuffix}${scopeSuffix}${warningSuffix}${landedSuffix}`);
       }
       log("");
     }

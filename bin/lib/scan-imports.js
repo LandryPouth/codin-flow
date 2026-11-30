@@ -120,7 +120,7 @@ function importsOnLine(original, masked) {
     const match = re.exec(masked);
     if (match) {
       const spec = specifierAt(original, match.index + match[0].length - 1);
-      if (spec !== null) found.push({ spec, typeOnly });
+      if (spec !== null) found.push(re === CLOSING_FROM ? { spec, typeOnly, closing: true } : { spec, typeOnly });
       break;
     }
   }
@@ -133,6 +133,20 @@ function importsOnLine(original, masked) {
   }
 
   return found;
+}
+
+// The 1-based line where the multi-line `import {`/`export {` statement that
+// closes on `lineNumber` (`} from "x"`) begins, read on the masked lines; null
+// when no such opening is found before the previous statement ends.
+const STATEMENT_OPEN = /^\s*(?:import|export)\b/;
+function statementStart(maskedLines, lineNumber) {
+  for (let index = lineNumber - 2; index >= 0 && index >= lineNumber - 1 - 500; index -= 1) {
+    const text = maskedLines[index];
+    if (text === undefined) return null;
+    if (STATEMENT_OPEN.test(text)) return index + 1;
+    if (text.includes(";")) return null;
+  }
+  return null;
 }
 
 // --- does an import resolve -----------------------------------------------------
@@ -300,4 +314,4 @@ function createResolver(root, listPackageJsons) {
   };
 }
 
-module.exports = { maskSource, importsOnLine, createResolver, readJsonc };
+module.exports = { maskSource, importsOnLine, statementStart, createResolver, readJsonc };
