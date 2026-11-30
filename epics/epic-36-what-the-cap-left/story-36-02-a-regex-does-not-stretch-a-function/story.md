@@ -142,3 +142,9 @@ npm test
 - [x] **P3 — `boundedEnd`'s `^[}\])]` rule adds the parent's closing line to correctly measured one-line arrows** (211 arrows +1 on the real lcov, e.g. `ai-flow.js:313`). Fix: only on the unsure path, or only when that line balances the function's own opening.
 - [x] **P3 — an early close (`if (x) /}/.test(x)`) is still silent** — same as develop; note it in the Result as a known limit.
 - [x] **P3 — docs:** `docs/rules-and-limits.md:60` says `enforce` turns the warning into a failure; say unsure items stay a warning.
+
+### Round 2 — FAIL (lens: the round 1 fixes and what they broke)
+
+- [ ] **P1 — a sibling starting on the closing line of a correct callback counts as swallowed** (`complexity.js:422`, `each <= closeLine`): `.then((x) => {…}).catch((e) => {` and `on("x", (x) => {…}, (e) => {` become unsure and pass under `enforce`; develop failed them. Fix: `each < closeLine`. Test: a `.then().catch()` growth fails under enforce.
+- [ ] **P2 — the backstop misses an unclosed misparse plus a column-0 comment** (`if (x) /{a/.test(x);` and `// note` inside): 2 lines, unsure, silent while 95 long (same as develop, but breaks "when unsure, list"). Fix: a comment-led line never cuts the span in `boundedEnd`, or when `braceEnd` is null apply the backstop to the length up to the next function's start. Test: that shape is listed unsure.
+- [ ] **P3 — `starts.filter` / `starts.includes` are O(F²)**: build a `Set` once in `measureFile` (optional; 3000-function file 2.5 s vs 1.5 s).
