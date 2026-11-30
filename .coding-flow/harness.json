@@ -110,6 +110,7 @@
     "bin/lib/risk.js",
     "bin/lib/harness-config.js",
     "bin/lib/validation-run.js",
+    "bin/lib/group-run.js",
     "bin/lib/diff-scope.js",
     "bin/lib/claim.js",
     "bin/lib/policy-drift.js",

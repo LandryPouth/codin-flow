@@ -35,7 +35,7 @@ const {
 } = require("./diff-scope");
 const { readHarnessConfig } = require("./harness-config");
 const { normalizePortable, matchesPattern } = require("./util");
-const { runValidationCommand } = require("./validation-run");
+const { commandTimeoutDefault, runValidationCommand } = require("./validation-run");
 
 // What a missing `redAtBase.command` points at. `{files}` is replaced by the
 // test paths. Only node's own test runner is read: its TAP output says, per
@@ -946,6 +946,45 @@ function commitCopies(tree, files) {
   ]);
 }
 
+// A side that timed out did not finish, whatever its exit code (a shell that
+// exited 0 while a background child held the output). HEAD's own failure is
+// read first: a broken fix says more than a base that ran out of time.
+function timedOutReason(baseResult, headResult, context) {
+  const limit = `The limit is redAtBase.timeoutMs, ${Number((context.timeoutMs / 1000).toFixed(1))} s.`;
+  const unfinished = (where, verdict, label, result) => {
+    const detail = outputDetail(result);
+    return `the test did not finish ${where} (timed out): an unfinished run is not ${verdict}. ${limit}` +
+      (detail ? `\n--- ${label} ---\n${detail}` : "");
+  };
+
+  if (headResult.timedOut) {
+    return unfinished("on HEAD", "a pass", "HEAD", headResult);
+  }
+  if (headResult.exitCode !== 0) {
+    return null;
+  }
+  if (baseResult.timedOut) {
+    return unfinished("at the merge base", "a red", "base", baseResult);
+  }
+  return null;
+}
+
+// HEAD finished and failed: the fix broke the test, or it never passes.
+function headFailureReason(baseResult, headResult) {
+  const baseDetail = outputDetail(baseResult);
+  const headDetail = outputDetail(headResult);
+  let why = "the test fails on the fix too, or cannot run in a clean tree.";
+  if (baseResult.timedOut) {
+    why = "the test fails on the fix (the merge base did not finish: timed out).";
+  } else if (baseResult.exitCode === 0) {
+    why = "the test passes at the merge base but fails on the fix: this change broke it.";
+  }
+
+  return why +
+    (baseDetail ? `\n--- base ---\n${baseDetail}` : "") +
+    (headDetail ? `\n--- HEAD ---\n${headDetail}` : "");
+}
+
 function evaluateRedAtBase(shape, baseResult, headResult, context) {
   if (baseResult.toolError || headResult.toolError) {
     return {
@@ -954,21 +993,13 @@ function evaluateRedAtBase(shape, baseResult, headResult, context) {
     };
   }
 
-  if (headResult.exitCode !== 0) {
-    const baseDetail = outputDetail(baseResult);
-    const headDetail = outputDetail(headResult);
-    const why =
-      baseResult.exitCode === 0
-        ? "the test passes at the merge base but fails on the fix: this change broke it."
-        : "the test fails on the fix too, or cannot run in a clean tree.";
+  const unfinished = timedOutReason(baseResult, headResult, context);
+  if (unfinished) {
+    return { ...shape, reason: unfinished };
+  }
 
-    return {
-      ...shape,
-      reason:
-        why +
-        (baseDetail ? `\n--- base ---\n${baseDetail}` : "") +
-        (headDetail ? `\n--- HEAD ---\n${headDetail}` : ""),
-    };
+  if (headResult.exitCode !== 0) {
+    return { ...shape, reason: headFailureReason(baseResult, headResult) };
   }
 
   if (baseResult.exitCode === 0) {
@@ -984,14 +1015,8 @@ function evaluateRedAtBase(shape, baseResult, headResult, context) {
     baseResult.signal ||
     (baseResult.exitCode > 128 && baseResult.exitCode < 160 ? `signal ${baseResult.exitCode - 128}` : null);
 
-  if (baseResult.timedOut || killedBy) {
-    return {
-      ...shape,
-      reason:
-        "the test did not finish at the merge base (" +
-        (baseResult.timedOut ? "timed out" : `killed by ${killedBy}`) +
-        "): an unfinished run is not a red.",
-    };
+  if (killedBy) {
+    return { ...shape, reason: `the test did not finish at the merge base (killed by ${killedBy}): an unfinished run is not a red.` };
   }
 
   const read = readBaseFailure(baseResult, context);
@@ -1118,6 +1143,7 @@ function runRedAtBase({
       files: target.files,
       // A stack prints the tree's real path (macOS: /private/var for /var).
       treeRoots: [...new Set([dirs.base, fs.realpathSync(dirs.base)])],
+      timeoutMs: timeoutMs || commandTimeoutDefault(),
     };
 
     return redAtBaseResult(started, evaluateRedAtBase(shape, baseResult, headResult, context));
