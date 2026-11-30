@@ -28,7 +28,8 @@ const { execFileSync } = require("child_process");
 
 const { cwd } = require("./context");
 const { log } = require("./util");
-const { readConfig } = require("./config");
+const { readConfig, shipMode } = require("./config");
+const { mergedPullRequest } = require("./ship-story");
 const { buildStatusModel, computeReviewStatus } = require("./status");
 const { latestVerifyByStoryDir, isStale } = require("./audit");
 const { currentTreeToken } = require("./identity");
@@ -177,7 +178,7 @@ function runThere(story, command) {
 }
 
 // A proven story: a STRICT review still owed, or work not shipped yet.
-function provenStoryItem(epic, story, base) {
+function provenStoryItem(epic, story, { base, storyMode }) {
   const location = storyLocation(story);
   const reviewGap = location ? strictReviewGap(location, story) : null;
 
@@ -190,21 +191,36 @@ function provenStoryItem(epic, story, base) {
       command: null,
     };
   }
-  if (hasUnshippedWork(location, base, story.path)) {
-    const here = location === cwd;
+  return landOrShipItem(epic, story, location, { base, storyMode });
+}
+
+// A proven story's next step (tier 6). Under `ship: "story"`, once GitHub
+// merged its PR it is landed, not shipped again: the local base has not seen
+// that merge, so its work still reads as unshipped (story 29-09). A PR gh
+// cannot read falls back to the unshipped-work check.
+function landOrShipItem(epic, story, location, { base, storyMode }) {
+  const merged = storyMode && location ? mergedPullRequest(location, story.name).merged : null;
+  if (merged) {
     return {
       tier: 6,
       epic: epic.name,
       story: story.name,
-      message: `"${story.name}" is proven and has unshipped work`,
-      command: here ? "ai-flow ship" : `cd ${story.worktree} && ai-flow ship`,
+      message: `"${story.name}" was merged on GitHub (PR #${merged.number}) — land it: fast-forward "${merged.base}", remove its worktree and branch`,
+      command: `ai-flow worktree land ${story.worktree ? path.basename(story.worktree) : story.name}`,
     };
   }
-  return null;
+  if (!hasUnshippedWork(location, base, story.path)) return null;
+  return {
+    tier: 6,
+    epic: epic.name,
+    story: story.name,
+    message: `"${story.name}" is proven and has unshipped work`,
+    command: location === cwd ? "ai-flow ship" : `cd ${story.worktree} && ai-flow ship`,
+  };
 }
 
 // The one item a story ranks as, or null when there is nothing to do on it.
-function storyItem(epic, story, proof, base) {
+function storyItem(epic, story, proof, { base, storyMode }) {
   const claimsDone = story.status === "done" || story.status === "verified";
 
   if (story.status === "blocked") {
@@ -239,7 +255,7 @@ function storyItem(epic, story, proof, base) {
       command: runThere(story, `ai-flow verify --story ${story.path}`),
     };
   }
-  if (claimsDone) return provenStoryItem(epic, story, base);
+  if (claimsDone) return provenStoryItem(epic, story, { base, storyMode });
   if (story.status === "planned" && !story.worktree) {
     return {
       tier: 7,
@@ -259,12 +275,13 @@ function rankQueue() {
   const model = buildStatusModel(config);
   const proofOf = proofReader();
   const base = defaultBranch(cwd);
+  const storyMode = shipMode(config) === "story";
 
   const items = recoveryItems(model);
 
   for (const epic of model.epics) {
     for (const story of epic.stories) {
-      const item = storyItem(epic, story, proofOf(story), base);
+      const item = storyItem(epic, story, proofOf(story), { base, storyMode });
       if (item) items.push(item);
     }
   }
