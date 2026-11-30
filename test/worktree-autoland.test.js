@@ -9,7 +9,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -685,4 +685,61 @@ test('auto-land: a STRICT-tier chain whose review evidence went stale (the tree 
   assert.equal(text.code, 0);
   assert.match(text.output, /has a stale review \(the tree moved since capture\) for its STRICT-tier story/);
   assert.match(text.output, /run \/flow-review before landing/);
+});
+
+// Story 21-02: autoland lands through `worktree land`, so a vault, when one is
+// provided, gets the landed row; a vault that fails says one `vault:` line on
+// stderr and never changes autoland's exit code or its JSON.
+function vaultEnv(base) {
+  const env = { ...process.env, XDG_CONFIG_HOME: path.join(base, 'xdg') };
+  delete env.AI_FLOW_VAULT;
+  const vault = path.join(base, 'vault');
+  fs.mkdirSync(vault);
+  execFileSync(process.execPath, [CLI, 'vault', 'init', vault], { cwd: base, env, stdio: 'ignore' });
+  return { env, vault };
+}
+
+function autolandWith(env, cwd, epicPath, storyPath) {
+  const res = spawnSync(process.execPath, [CLI, 'worktree', 'autoland', '--epic', epicPath, '--story', storyPath, '--json'], { cwd, env, encoding: 'utf8' });
+  return { code: res.status, stdout: res.stdout, stderr: res.stderr };
+}
+
+function chainReadyToLand(t) {
+  const { base, repo, epicPath } = freshRepo(t, { indexMd: TWO_CHAIN_INDEX, storyDirs: ['story-x-01-a', 'story-x-02-b', 'story-x-03-c'] });
+  place(repo, epicPath, `${epicPath}/story-x-01-a`);
+  const worktreeB = place(repo, epicPath, `${epicPath}/story-x-02-b`).location;
+  writeVerify(worktreeB, `${epicPath}/story-x-02-b`);
+  markStoryDone(worktreeB, epicPath, 'story-x-02-b');
+  writeVerify(worktreeB, `${epicPath}/story-x-03-c`);
+  markStoryDone(worktreeB, epicPath, 'story-x-03-c');
+  return { base, epicPath, worktreeB };
+}
+
+test('auto-land with a vault on: the landed row is written, exit 0, the JSON unchanged', { skip: process.platform === 'win32' && 'open bug (docs/DOGFOODING.md 2026-10-16): on Windows the landed worktree directory stays locked (EBUSY)' }, (t) => {
+  const { base, epicPath, worktreeB } = chainReadyToLand(t);
+  const { env, vault } = vaultEnv(base);
+
+  const res = autolandWith(env, worktreeB, epicPath, `${epicPath}/story-x-03-c`);
+  assert.equal(res.code, 0, res.stdout + res.stderr);
+  assert.equal(JSON.parse(res.stdout).landed, true);
+  const landedDir = path.join(vault, 'coding-flow', 'projects', 'repo', 'landed');
+  const rows = fs.readdirSync(landedDir).flatMap((name) => fs.readFileSync(path.join(landedDir, name), 'utf8').split('\n')).filter((line) => /^\| \d{4}-/.test(line));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].split('|')[2].trim(), 'story-x-02-b');
+  assert.doesNotMatch(res.stderr, /^vault: /m);
+});
+
+test('auto-land with a failing vault: it lands, exit 0, and the one vault line reaches stderr', { skip: process.platform === 'win32' && 'open bug (docs/DOGFOODING.md 2026-10-16): on Windows the landed worktree directory stays locked (EBUSY)' }, (t) => {
+  const { base, epicPath, worktreeB } = chainReadyToLand(t);
+  const { env, vault } = vaultEnv(base);
+  fs.mkdirSync(path.join(vault, 'coding-flow', 'projects'), { recursive: true });
+  fs.writeFileSync(path.join(vault, 'coding-flow', 'projects', 'repo'), 'a file where a folder goes\n');
+
+  const res = autolandWith(env, worktreeB, epicPath, `${epicPath}/story-x-03-c`);
+  assert.equal(res.code, 0, res.stdout + res.stderr);
+  assert.equal(JSON.parse(res.stdout).landed, true);
+  assert.ok(!fs.existsSync(worktreeB), 'the land went through');
+  const lines = res.stderr.split('\n').filter((line) => line.startsWith('vault: '));
+  assert.equal(lines.length, 1, res.stderr);
+  assert.match(lines[0], /ENOTDIR|EEXIST|not a directory/);
 });

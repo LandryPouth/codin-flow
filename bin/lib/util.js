@@ -525,11 +525,16 @@ function selectFailureLines(text, { limit = MAX_FAILURE_LINES } = {}) {
 // The real path of `p`: git reports the real one, while a project can be reached
 // through a symlink (macOS: /var -> /private/var) or a Windows 8.3 short name
 // (RUNNER~1). Comparing two spellings of one directory must not fail.
+// A path that does not exist (yet) is its nearest existing parent made
+// canonical, plus the rest: on macOS a missing file under /var/… would
+// otherwise stay un-resolved beside a /private/var/… root (19-11, CI).
 function canonicalPath(p) {
   try {
     return fs.realpathSync.native(p);
   } catch {
-    return path.resolve(p);
+    const resolved = path.resolve(p);
+    const parent = path.dirname(resolved);
+    return parent === resolved ? resolved : path.join(canonicalPath(parent), path.basename(resolved));
   }
 }
 

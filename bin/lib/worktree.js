@@ -19,11 +19,11 @@ const fs = require("fs");
 const path = require("path");
 
 const { hasStoryContent } = require("./story");
-const { readJson, writeJson, canonicalPath, relativePath, samePath } = require("./util");
+const { readJson, writeJson, canonicalPath, relativePath, samePath, writeTimestampedEvidence } = require("./util");
 const { readConfig, shipMode } = require("./config");
 const { baseBranchNames } = require("./diff-base");
 const { getStorage } = require("./storage");
-const { latestVerifyByStoryDir, isStale } = require("./audit");
+const { latestVerifyByStoryDir, latestLandByStoryDir, collectAll, isStale } = require("./audit");
 const { currentTreeToken } = require("./identity");
 const { policyFingerprint } = require("./policy-fingerprint");
 const { verifyStoryOnce, writeVerifyEvidence, printVerify, resolveValidationCommands } = require("./harness");
@@ -33,7 +33,10 @@ const { commandTimeoutDefault } = require("./validation-run");
 // for `worktreeAdd`. See placement-store.js's own header.
 const { parseBackbone, labelForDir } = require("./backbone");
 const { clearChainPlacement, gitCommonDir, withFileLock } = require("./placement-store");
-const { herdrOpenWorktree, herdrCloseWorktree } = require("./herdr");
+const { herdrReconcilePending, herdrOpenWorktree, herdrCloseWorktree, herdrCloseGone } = require("./herdr");
+// Optional, like Herdr: off and silent unless a vault is provided (vault.js).
+const { recordLand: recordVaultLand } = require("./vault");
+const { landPayload } = require("./vault-land");
 const { landGate } = require("./ship-story");
 
 function log(message) {
@@ -310,8 +313,10 @@ function worktreeAdd(name, { from, deps, dryRun, cwd, story, quiet }) {
   return { path: dest, branch: name, root, branchCreated: !branchExists };
 }
 
-// Inside Herdr, the new worktree shows in its sidebar (herdr.js). Silent elsewhere.
+// Inside Herdr, the new worktree shows in its sidebar, and the workspaces of
+// worktrees gone since are closed (herdr.js). Silent elsewhere.
 function showInHerdr(root, dest, quiet) {
+  closeGoneInHerdr(root);
   const workspace = herdrOpenWorktree({ root, dest });
   if (workspace && !quiet) log(`  herdr: opened as workspace ${workspace}`);
 }
@@ -358,7 +363,31 @@ function applyDeps(strategy, { pm, root, dest, hasNodeModules, quiet }) {
 }
 
 function parseWorktrees(root) {
-  return parseWorktreesFrom(git(root, ["worktree", "list", "--porcelain"]).stdout);
+  const entries = parseWorktreesFrom(git(root, ["worktree", "list", "--porcelain"]).stdout);
+  closeGoneInHerdr(root, entries);
+  return entries;
+}
+
+// Inside Herdr, the workspace of a worktree removed by another route (`git
+// worktree remove`, a deleted folder) is closed on the first read of the
+// worktrees (herdr.js, once per command). The lines are on stderr: `--json`
+// output keeps stdout. Outside Herdr, or once this repository is reconciled,
+// it costs nothing: no git, no herdr call.
+function closeGoneInHerdr(root, entries) {
+  if (!herdrReconcilePending({ root })) return;
+  const listed = entries || parseWorktreesFrom(git(root, ["worktree", "list", "--porcelain"], { allowFail: true }).stdout);
+  const common = git(root, ["rev-parse", "--git-common-dir"], { allowFail: true });
+  const commonDir = common.code === 0 ? path.resolve(root, common.stdout.trim()) : null;
+  for (const outcome of herdrCloseGone({ root, commonDir, entries: listed })) {
+    process.stderr.write(`  ${herdrLine(outcome)}\n`);
+  }
+}
+
+function herdrLine(outcome) {
+  const gone = outcome.path ? ` (${outcome.path} is gone)` : "";
+  return outcome.closed
+    ? `herdr: closed workspace ${outcome.closed}${gone}`
+    : `herdr: workspace ${outcome.kept} left open${gone ? ` though ${outcome.path} is gone` : ""} (${outcome.reason})`;
 }
 
 // Pure parser of `git worktree list --porcelain` output (no I/O).
@@ -372,6 +401,7 @@ function parseWorktreesFrom(out) {
       else if (line.startsWith("branch ")) entry.branch = line.slice("branch ".length).replace("refs/heads/", "");
       else if (line === "detached") entry.detached = true;
       else if (line === "bare") entry.bare = true;
+      else if (line === "prunable" || line.startsWith("prunable ")) entry.prunable = true;
     }
     return entry;
   });
@@ -421,11 +451,7 @@ function removeManagedLinks(wtPath) {
 function releaseWorktree(root, wtPath) {
   removeManagedLinks(wtPath);
   const outcome = herdrCloseWorktree({ root, dest: wtPath });
-  if (!outcome) return;
-  const line = outcome.closed
-    ? `herdr: closed workspace ${outcome.closed}`
-    : `herdr: workspace ${outcome.kept} left open (${outcome.reason})`;
-  process.stderr.write(`  ${line}\n`);
+  if (outcome) process.stderr.write(`  ${herdrLine(outcome)}\n`);
 }
 
 function worktreeRemove(name, { force, dryRun, cwd }) {
@@ -494,7 +520,9 @@ function collectWorktrees(cwd) {
   if (list.code !== 0) {
     return { isRepo: true, root: repoRoot, entries: [] };
   }
-  return { isRepo: true, root: repoRoot, entries: parseWorktreesFrom(list.stdout) };
+  const entries = parseWorktreesFrom(list.stdout);
+  closeGoneInHerdr(repoRoot, entries);
+  return { isRepo: true, root: repoRoot, entries };
 }
 
 // The lock is scoped to the checkout it is written in: a worktree created by
@@ -622,6 +650,18 @@ function conflictingFiles(wtPath) {
     .filter(Boolean)
     .filter((line) => UNMERGED_STATUSES.has(line.slice(0, 2)))
     .map((line) => line.slice(3).replace(/^"|"$/g, ""));
+}
+
+// Story 21-02: `landCleanup`, with the vault's row for the story read from its
+// worktree before the cleanup removes it, and returned. Off (no vault
+// provided), nothing is read (null). `proof` is "fresh" when the land
+// re-verified the merged result, "reused" when the target already held the
+// story (a land after a merged PR). The row is written by `worktreeLand` once
+// the land lock is released: a vault commit (its hooks, a push) never holds it.
+function landCleanupAndRead(root, match, branch, found, proof) {
+  const landed = landPayload({ root, worktree: match.path, branch, found, proof });
+  landCleanup(root, match, branch, found);
+  return landed;
 }
 
 // Clears the story's lock (if any), removes the worktree, and deletes its
@@ -854,7 +894,8 @@ function previewLand(root, match, branch, found) {
   const ahead = git(root, ["rev-list", "--count", `HEAD..${branch}`]).stdout.trim();
   const steps = [];
 
-  if (git(root, ["merge-base", "--is-ancestor", "HEAD", branch], { allowFail: true }).code === 0) {
+  const fastForward = git(root, ["merge-base", "--is-ancestor", "HEAD", branch], { allowFail: true }).code === 0;
+  if (fastForward) {
     steps.push(`fast-forward this checkout to "${branch}" (${ahead} commit(s))`);
   } else {
     const behind = git(root, ["rev-list", "--count", `${branch}..HEAD`]).stdout.trim();
@@ -881,7 +922,8 @@ function previewLand(root, match, branch, found) {
   }
   steps.push(
     `re-run the validation commands on the merged result (${commands.length ? commands.join(", ") : "the configured commands"}) ` +
-      "and reset this checkout if they fail",
+      "and reset this checkout if they fail" +
+      (fastForward ? " — skipped when the landed tree token and policy fingerprint equal the story verify's, it ran each of these commands green and the target never ran that tree under that policy (--reverify runs it)" : ""),
   );
   steps.push(`remove the worktree at ${match.path} and delete the branch "${branch}"`);
 
@@ -889,7 +931,29 @@ function previewLand(root, match, branch, found) {
   steps.forEach((step, index) => log(`  ${index + 1}. ${step}`));
 }
 
-function worktreeLand(name, { cwd, story, dryRun = false }) {
+// Command count resolved the same way the re-verify call inside the lock
+// resolves its own (`verifyStoryOnce({ story: null, ... })` → `storyDir:
+// null`) — a mismatch here would size the lock's timeouts for a different
+// set of commands than the ones actually about to run. Best-effort: an
+// unreadable config must not block land over sizing a lock, so this falls
+// back to the fixed floors in `landLockTimeouts` rather than throwing.
+function landLockTimeoutsForProject() {
+  let landCommandCount = 0;
+  let landWorstCaseMs = 0;
+  try {
+    const landResolution = resolveValidationCommands({ storyDir: null });
+    landCommandCount = landResolution.commands.length;
+    landWorstCaseMs = landResolution.commands.reduce(
+      (total, command) => total + ((landResolution.timeouts && landResolution.timeouts[command]) || commandTimeoutDefault()),
+      0,
+    );
+  } catch {
+    // Falls back to the fixed floors below.
+  }
+  return landLockTimeouts(landCommandCount, landWorstCaseMs);
+}
+
+function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
   const root = requireRepo(cwd);
   let lookupName = name;
 
@@ -983,35 +1047,18 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
   // itself is broken on a repo already proven valid moments earlier, at
   // which point a stuck lock is the least of the problem (the stale-timeout
   // reclaim below still recovers it, just not immediately).
-  //
-  // Command count resolved the same way the re-verify call inside the lock
-  // resolves its own (`verifyStoryOnce({ story: null, ... })` → `storyDir:
-  // null`) — a mismatch here would size the lock's timeouts for a different
-  // set of commands than the ones actually about to run. Best-effort: an
-  // unreadable config must not block land over sizing a lock, so this falls
-  // back to the fixed floors in `landLockTimeouts` rather than throwing.
-  let landCommandCount = 0;
-  let landWorstCaseMs = 0;
-  try {
-    const landResolution = resolveValidationCommands({ storyDir: null });
-    landCommandCount = landResolution.commands.length;
-    landWorstCaseMs = landResolution.commands.reduce(
-      (total, command) => total + ((landResolution.timeouts && landResolution.timeouts[command]) || commandTimeoutDefault()),
-      0,
-    );
-  } catch {
-    // Falls back to the fixed floors below.
-  }
-  const { waitTimeoutMs, staleMs } = landLockTimeouts(landCommandCount, landWorstCaseMs);
+  const { waitTimeoutMs, staleMs } = landLockTimeoutsForProject();
 
+  let landed = null;
   try {
-    withFileLock(
+    landed = withFileLock(
       path.join(gitCommonDir(root), "coding-flow", "land.lock"),
       () => {
         // Already landed here, or merged through its PR on GitHub: cleanup
         // only (after a fast-forward to the remote), never a second merge.
-        if (landedElsewhere(root, match, branch, found)) {
-          return;
+        const elsewhere = landedElsewhere(root, match, branch, found);
+        if (elsewhere) {
+          return elsewhere.landed;
         }
 
         if (!found) {
@@ -1098,6 +1145,8 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
         // test exemption a landed story already earned. Judging the merged result on
         // whether its commands pass, not on a heuristic scoped to the wrong diff, is
         // what this re-verify is for; coverage stays a per-story concern.
+        const onProof = !reverify && ffOnly.code === 0 && landOnStoryProof(root, match, branch, found, verifyEntry);
+        if (onProof) return onProof.landed;
         const evidence = verifyStoryOnce({ story: null, skipCoverage: true, unattended: true, runFix: false });
         const evidencePath = writeVerifyEvidence(evidence);
         printVerify(evidence, evidencePath);
@@ -1118,17 +1167,160 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
           );
         }
 
-        landCleanup(root, match, branch, found);
-        announceLanded(root, branch, found);
+        return finishLand(root, match, branch, found, { evidencePath, storyEntry: verifyEntry });
       },
       { waitTimeoutMs, staleMs },
     );
   } catch (err) {
     fail(err.message);
   }
+  recordVaultLand(landed, { root });
 }
 
-// True when there is nothing to merge: the target already has the branch
+// Story 19-11: on a fast-forward the landed tree is the tree the story's verify
+// proved — the re-verify is skipped then, only on an exact match (see
+// `reusableStoryProof`); `--reverify` always runs it. `{ landed }` (the vault
+// row, story 21-02) when the land is done, false otherwise.
+function landOnStoryProof(root, match, branch, found, verifyEntry) {
+  const reused = reusableStoryProof(root, match.path, verifyEntry);
+  if (!reused) {
+    return false;
+  }
+  log(`re-verify skipped: tree ${reused.tree.slice(0, 12)} was proved by ${reused.file}`);
+  return { landed: finishLand(root, match, branch, found, { reused, storyEntry: verifyEntry }) };
+}
+
+// Story 19-11: a retry after a crash between the fast-forward and `recordLand`
+// lands here. With no land record for the story yet, the same reuse check runs
+// and, when it holds, the proof is copied and recorded before the worktree (and,
+// runs gitignored, the proof with it) goes. Otherwise nothing is recorded.
+// Returns the vault's row, read before the cleanup (story 21-02).
+function recordThenCleanUp(root, match, branch, found) {
+  try {
+    if (found && !latestLandByStoryDir(root).has(found.story.path)) {
+      const verifyEntry = latestVerifyByStoryDir(match.path).get(found.story.path);
+      const reused = verifyEntry && verifyEntry.ok === true ? reusableStoryProof(root, match.path, verifyEntry) : null;
+      if (reused) {
+        recordLand(root, found, branch, { reused, storyEntry: verifyEntry });
+      }
+    }
+  } catch {
+    // Best effort: the merge is already in the target; cleanup proceeds as before.
+  }
+  return landCleanupAndRead(root, match, branch, found, "reused");
+}
+
+// The landed merge stays: say what proved it, clean the story worktree up
+// (reading the vault's row first — story 21-02), say so. Returns that row.
+function finishLand(root, match, branch, found, proof) {
+  recordLand(root, found, branch, proof);
+  const landed = landCleanupAndRead(root, match, branch, found, proof.reused ? "reused" : "fresh");
+  announceLanded(root, branch, found);
+  return landed;
+}
+
+// Story 19-11: the story's proof, when it proves the tree this checkout now
+// holds — the same tree token and policy fingerprint, both recorded (evidence
+// from before either field is never reused), and every command the re-verify
+// would run among the commands it ran green. Anything else: null, and land
+// re-verifies as before. Read after the fast-forward, in this checkout, so a
+// local config or a dirty file here that the story never saw is a mismatch.
+// The story text and `.coding-flow/` are outside the tree token and are not
+// compared: the re-verify this replaces reads neither (`story: null`, no fixers),
+// and flow-run writes `## Status: done` after the green verify. Gitignored files
+// and a hand-edited run file are not seen either: see docs/rules-and-limits.md.
+// And only on a tree the target never ran under that policy: any verify of it in
+// the target besides the story's own (red, newer, or simply another run) means
+// a full re-verify, so no later run can contradict a reused proof.
+function reusableStoryProof(root, storyRoot, verifyEntry) {
+  if (!verifyEntry.file || !verifyEntry.treeToken || !verifyEntry.policyFingerprint) {
+    return null;
+  }
+
+  const tree = currentTreeToken(root);
+  const policy = policyFingerprint(root);
+  if (tree !== verifyEntry.treeToken || policy !== verifyEntry.policyFingerprint || targetRanTree(root, tree, policy, verifyEntry)) {
+    return null;
+  }
+
+  try {
+    const source = path.join(storyRoot, verifyEntry.file);
+    const proof = JSON.parse(fs.readFileSync(source, "utf8"));
+    const ranGreen = new Set((proof.results || []).filter((item) => item.ok).map((item) => item.command));
+    const commands = resolveValidationCommands({ storyDir: null }).commands;
+
+    if (proof.ok !== true || commands.length === 0 || !commands.every((command) => ranGreen.has(command))) {
+      return null;
+    }
+    return { tree, file: verifyEntry.file, source };
+  } catch {
+    return null;
+  }
+}
+
+// True when the target holds a verify of this tree and policy that is not the
+// story's own run (same file and, when known, the same content id).
+function targetRanTree(root, tree, policy, verifyEntry) {
+  const own = (entry) => entry.file === verifyEntry.file && (!verifyEntry.id || entry.id === verifyEntry.id);
+  return collectAll(root).some(
+    (entry) => entry.type === "verify" && entry.treeToken === tree && entry.policyFingerprint === policy && !own(entry),
+  );
+}
+
+// Story 19-11: what proved the landed tree, written next to the target's other
+// run files (`<ts>-land.json`; `status` shows the latest per story). A reused
+// proof is copied here first when this checkout does not already have it (the
+// run files are often gitignored): the story worktree is about to be removed,
+// and a record naming a file that no longer exists is no proof chain.
+// The merge has landed by then: a failure to record it is said, never a failed land.
+function recordLand(root, found, branch, { reused = null, evidencePath = null, storyEntry }) {
+  try {
+    const evidence = reused ? copyProof(root, reused) : relativePath(root, evidencePath);
+
+    writeTimestampedEvidence(path.join(root, ".coding-flow", "runs"), "land", {
+      generatedAt: new Date().toISOString(),
+      story: found.story.path,
+      branch,
+      commit: git(root, ["rev-parse", "HEAD"], { allowFail: true }).stdout.trim() || null,
+      provedBy: { evidence, reused: Boolean(reused) },
+      storyEvidence: storyEntry.file || null,
+    });
+  } catch (err) {
+    log(`Landed, but recording which evidence proved it failed: ${err.message}`);
+  }
+}
+
+// The reused proof in the target, under its own name when that file is absent or
+// holds the same bytes; another run already there under that name keeps its file,
+// and the proof goes to a fresh `*-verify.json` name. Written through a temporary
+// file and a rename, as `writeJson` does, so a crash never leaves half a proof.
+function copyProof(root, reused) {
+  const content = fs.readFileSync(reused.source);
+  let evidence = reused.file;
+  const existing = path.join(root, evidence);
+  if (fs.existsSync(existing)) {
+    if (fs.readFileSync(existing).equals(content)) {
+      return evidence;
+    }
+    const stem = evidence.replace(/-verify\.json$/, "");
+    let n = 1;
+    while (fs.existsSync(path.join(root, `${stem}-${n}-verify.json`))) n += 1;
+    evidence = `${stem}-${n}-verify.json`;
+  }
+  const target = path.join(root, evidence);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const tmpPath = `${target}.${process.pid}.${require("crypto").randomBytes(6).toString("hex")}.tmp`;
+  fs.writeFileSync(tmpPath, content);
+  try {
+    fs.renameSync(tmpPath, target);
+  } catch (error) {
+    fs.rmSync(tmpPath, { force: true });
+    throw error;
+  }
+  return evidence;
+}
+
+// Truthy (`{ landed }`, the vault row read before cleanup — story 21-02) when there is nothing to merge: the target already has the branch
 // (cleanup only, as always), or — story 29-09 — GitHub merged the branch's PR:
 // this checkout fast-forwards to the remote base, then the worktree and branch
 // go. Throws, nothing removed, when that cannot be done safely — or when,
@@ -1138,9 +1330,9 @@ function landedElsewhere(root, match, branch, found) {
     refuseWhilePrOpen(root, branch, (message) => {
       throw new Error(message);
     });
-    landCleanup(root, match, branch, found);
+    const landed = recordThenCleanUp(root, match, branch, found);
     log(`Already landed: "${branch}" had nothing new for this branch. Worktree and branch cleaned up.`);
-    return true;
+    return { landed };
   }
 
   const pr = mergedOrRefuse(root, branch, (message) => {
@@ -1149,13 +1341,13 @@ function landedElsewhere(root, match, branch, found) {
   if (!pr) return false;
 
   fastForwardToMergedPr(root, branch, pr);
-  landCleanup(root, match, branch, found);
+  const landed = landCleanupAndRead(root, match, branch, found, "reused");
   log(
     `Merged on GitHub (PR #${pr.number}): "${pr.base}" fast-forwarded to origin/${pr.base}, no second merge. ` +
       "Worktree removed and branch deleted.",
   );
   sayDeployTodos(root, found);
-  return true;
+  return { landed };
 }
 
 // The branch's merged PR, or null; `refuse(message)` when the ship mode says a
@@ -1281,7 +1473,7 @@ function refuseDryRun(sub, dryRun) {
   }
 }
 
-function worktreeCommand({ commandArgs, from, deps, dryRun, force, cwd, story }) {
+function worktreeCommand({ commandArgs, from, deps, dryRun, force, cwd, story, reverify = false }) {
   const sub = commandArgs[0];
   const name = positionalArgs(commandArgs.slice(1))[0];
 
@@ -1298,7 +1490,7 @@ function worktreeCommand({ commandArgs, from, deps, dryRun, force, cwd, story })
     refuseDryRun(sub, dryRun);
     worktreeUnlock({ cwd, story, force });
   } else if (sub === "land") {
-    worktreeLand(name, { cwd, story, dryRun });
+    worktreeLand(name, { cwd, story, dryRun, reverify });
   } else {
     fail(`unknown worktree subcommand: "${sub || ""}". Use add, list, remove, lock, unlock, land, place or autoland.`);
   }
@@ -1315,4 +1507,6 @@ module.exports = {
   requireRepo,
   resolveStory,
   landLockTimeouts,
+  reusableStoryProof,
+  recordLand,
 };
