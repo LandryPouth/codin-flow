@@ -920,6 +920,12 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
   } else {
     todoCommand({ json: flags.has("--json"), all: flags.has("--all") });
   }
+} else if (command === "story") {
+  try {
+    require("./lib/story-brief").storyCommand({ root: cwd, commandArgs, getFlagValue, flags });
+  } catch (error) {
+    fail(error.message);
+  }
 } else if (command === "ideas" || command === "idea") {
   try {
     require("./lib/ideas").ideasCli(cwd, command, commandArgs);

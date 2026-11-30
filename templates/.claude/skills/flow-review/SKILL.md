@@ -299,6 +299,22 @@ ai-flow review capture --story <story-dir> --verdict pass|fail \
 - A `pass` with an open P0 or P1 is refused unless `--accept "<reason>"` is given —
   only with the user's agreement, never on your own. It is stored as `acceptedRisk`.
 
+Write a failed round's findings into the story, so the fix round starts from them
+instead of from your context: under `## Review findings` in its `plan.md` (`story.md`
+for a one-file story), one subsection per round, one checkbox line per finding — the
+format `ai-flow story brief` reads; prose or a plain bullet is not read:
+
+```md
+## Review findings
+
+### Round N — FAIL|PASS (<lens>)
+
+- [ ] P1 <file:line> — <what> — fix: <how>
+```
+
+The implementer ticks `[x]` a finding it fixed, or marks it `[~]` with the reason it
+declined it. Add a new round below the earlier ones; never rewrite an earlier round.
+
 After a `fail`, fix every finding, then review again: a failed review is cleared by
 a new review of the whole diff, never by a green verify or by the fixer's own word.
 The new round is a fresh reviewer (a new subagent, never the one that found the

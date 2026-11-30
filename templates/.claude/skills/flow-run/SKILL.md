@@ -272,6 +272,14 @@ new `/flow-review` round with a fresh reviewer on the whole diff (blind first, t
 the previous findings to confirm), captured with `--round` (`/flow-review` →
 Output). STRICT needs two clean rounds in a row.
 
+A fix round starts from the brief, not from the previous round's context: a fresh
+implementer runs `ai-flow story brief <story-dir>` (the story's criteria, decisions,
+the latest round's open findings from `## Review findings`, its own changed files and
+the last verify, in a bounded read), then reads only the files the open findings name.
+An orchestrator starts a fresh implementer for each fix round, briefed with that
+output, and never resumes the previous one. Tick each finding `[x]` once fixed, or
+mark it `[~]` with the reason it was declined.
+
 ## Common Rationalizations
 
 | Rationalization | Reality |

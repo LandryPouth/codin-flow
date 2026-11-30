@@ -43,6 +43,8 @@ const LAYER = [
   'protect',
   // story 29-09: ship: "story" — dependency order, watch-and-merge, merged PR
   'ship-story',
+  // story 31-01: the brief a fresh implementer starts a fix round from
+  'story-brief',
   'platforms/*', 'storage/*',
 ];
 

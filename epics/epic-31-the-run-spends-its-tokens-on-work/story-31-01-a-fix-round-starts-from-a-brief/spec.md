@@ -41,21 +41,21 @@ against ~87 k for reviewers, who always start fresh.
 
 ## Acceptance Criteria
 
-- [ ] Given a story with two review rounds in `plan.md`, when
+- [x] Given a story with two review rounds in `plan.md`, when
       `ai-flow story brief` runs, then it prints the latest round's open
       findings in full and a count of the closed ones, the criteria with their
       state, the decisions, the files changed since the start commit and the
       last verify's result.
-- [ ] Given a story branch that merged the base twice, then the
+- [x] Given a story branch that merged the base twice, then the
       changed-files list holds only the story's own changes, not the files
       the merges brought.
-- [ ] Given `--budget 1500` on a large story, then the output stays under
+- [x] Given `--budget 1500` on a large story, then the output stays under
       1,500 characters and names the sections it cut. Given open findings
       longer than the budget on their own, then every open finding is still
       printed and the overflow is stated.
-- [ ] Given the same story twice, then the two outputs are byte-identical, and
+- [x] Given the same story twice, then the two outputs are byte-identical, and
       `--json` holds the same content.
-- [ ] `flow-review` and `flow-run` carry the paragraphs above, `plugin sync`
+- [x] `flow-review` and `flow-run` carry the paragraphs above, `plugin sync`
       has been run, and their eval cases cover writing findings as checkbox
       lines and starting a fix from the brief.
 

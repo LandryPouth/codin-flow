@@ -136,6 +136,9 @@ Daily (you run these):
                items in full, one line per other group (--all: every item with its id).
                "todo done <id>" ticks that one checkbox; "todo drop <id> --reason \"…\"" sets it aside
                (--dry-run: show it). Read-only otherwise.
+  story        brief: the handoff a fresh implementer starts a fix round from — the story's risk, status,
+               start commit and worktree, its criteria, decisions, the latest review round's open findings
+               (never cut), its own changed files and the last verify, within --budget characters (6000).
   ideas        What the repository says could come next (docs/ideas.md): "ideas scan" appends the
                unchecked roadmap lines, deferred criteria, unconfirmed assumptions, Later items of
                landed epics and ideas.markers code lines; "idea plan|park <id>", "idea kill <id> \"why\""
