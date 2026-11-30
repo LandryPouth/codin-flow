@@ -41,7 +41,7 @@ const { commandTimeoutDefault } = require("./validation-run");
 // for `worktreeAdd`. See placement-store.js's own header.
 const { parseBackbone, labelForDir } = require("./backbone");
 const { clearChainPlacement, gitCommonDir, withFileLock } = require("./placement-store");
-const { herdrOpenWorktree, herdrCloseWorktree } = require("./herdr");
+const { herdrReconcilePending, herdrOpenWorktree, herdrCloseWorktree, herdrCloseGone } = require("./herdr");
 const { landGate } = require("./ship-story");
 
 function log(message) {
@@ -318,8 +318,10 @@ function worktreeAdd(name, { from, deps, dryRun, cwd, story, quiet }) {
   return { path: dest, branch: name, root, branchCreated: !branchExists };
 }
 
-// Inside Herdr, the new worktree shows in its sidebar (herdr.js). Silent elsewhere.
+// Inside Herdr, the new worktree shows in its sidebar, and the workspaces of
+// worktrees gone since are closed (herdr.js). Silent elsewhere.
 function showInHerdr(root, dest, quiet) {
+  closeGoneInHerdr(root);
   const workspace = herdrOpenWorktree({ root, dest });
   if (workspace && !quiet) log(`  herdr: opened as workspace ${workspace}`);
 }
@@ -366,7 +368,31 @@ function applyDeps(strategy, { pm, root, dest, hasNodeModules, quiet }) {
 }
 
 function parseWorktrees(root) {
-  return parseWorktreesFrom(git(root, ["worktree", "list", "--porcelain"]).stdout);
+  const entries = parseWorktreesFrom(git(root, ["worktree", "list", "--porcelain"]).stdout);
+  closeGoneInHerdr(root, entries);
+  return entries;
+}
+
+// Inside Herdr, the workspace of a worktree removed by another route (`git
+// worktree remove`, a deleted folder) is closed on the first read of the
+// worktrees (herdr.js, once per command). The lines are on stderr: `--json`
+// output keeps stdout. Outside Herdr, or once this repository is reconciled,
+// it costs nothing: no git, no herdr call.
+function closeGoneInHerdr(root, entries) {
+  if (!herdrReconcilePending({ root })) return;
+  const listed = entries || parseWorktreesFrom(git(root, ["worktree", "list", "--porcelain"], { allowFail: true }).stdout);
+  const common = git(root, ["rev-parse", "--git-common-dir"], { allowFail: true });
+  const commonDir = common.code === 0 ? path.resolve(root, common.stdout.trim()) : null;
+  for (const outcome of herdrCloseGone({ root, commonDir, entries: listed })) {
+    process.stderr.write(`  ${herdrLine(outcome)}\n`);
+  }
+}
+
+function herdrLine(outcome) {
+  const gone = outcome.path ? ` (${outcome.path} is gone)` : "";
+  return outcome.closed
+    ? `herdr: closed workspace ${outcome.closed}${gone}`
+    : `herdr: workspace ${outcome.kept} left open${gone ? ` though ${outcome.path} is gone` : ""} (${outcome.reason})`;
 }
 
 // Pure parser of `git worktree list --porcelain` output (no I/O).
@@ -380,6 +406,7 @@ function parseWorktreesFrom(out) {
       else if (line.startsWith("branch ")) entry.branch = line.slice("branch ".length).replace("refs/heads/", "");
       else if (line === "detached") entry.detached = true;
       else if (line === "bare") entry.bare = true;
+      else if (line === "prunable" || line.startsWith("prunable ")) entry.prunable = true;
     }
     return entry;
   });
@@ -429,11 +456,7 @@ function removeManagedLinks(wtPath) {
 function releaseWorktree(root, wtPath) {
   removeManagedLinks(wtPath);
   const outcome = herdrCloseWorktree({ root, dest: wtPath });
-  if (!outcome) return;
-  const line = outcome.closed
-    ? `herdr: closed workspace ${outcome.closed}`
-    : `herdr: workspace ${outcome.kept} left open (${outcome.reason})`;
-  process.stderr.write(`  ${line}\n`);
+  if (outcome) process.stderr.write(`  ${herdrLine(outcome)}\n`);
 }
 
 function worktreeRemove(name, { force, dryRun, cwd }) {
@@ -502,7 +525,9 @@ function collectWorktrees(cwd) {
   if (list.code !== 0) {
     return { isRepo: true, root: repoRoot, entries: [] };
   }
-  return { isRepo: true, root: repoRoot, entries: parseWorktreesFrom(list.stdout) };
+  const entries = parseWorktreesFrom(list.stdout);
+  closeGoneInHerdr(repoRoot, entries);
+  return { isRepo: true, root: repoRoot, entries };
 }
 
 // The lock is scoped to the checkout it is written in: a worktree created by
