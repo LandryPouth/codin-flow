@@ -92,3 +92,7 @@ Every verdict caller reads `ok`/`timedOut` first; Windows unchanged; the pre-pus
 - [x] **P3 — the red-at-base timeout message loses the output tail and the setting**: add `(redAtBase.timeoutMs, N s)` and the `outputDetail` of the side that timed out.
 - [x] **P3 — a HEAD failure is hidden by a base timeout**: order `headResult.timedOut`, HEAD's non-zero exit, then `baseResult.timedOut`.
 - [x] **P3 — the tty limit sits in the `validation.timeoutMs` row**: its own short row ("verify commands have no controlling terminal on POSIX").
+
+### Confirmation of 184f1c1 — CONFIRMED
+
+All four round 3 P3s fixed; tty claims limited to what was observed; red-at-base gives an actionable message in every HEAD × base combination; no assertion weakened; nothing above 80 lines grew. The stale comment above `timedOutReason` it pointed out is removed.

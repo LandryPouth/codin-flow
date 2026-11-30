@@ -946,9 +946,6 @@ function commitCopies(tree, files) {
   ]);
 }
 
-// A run that timed out did not finish, whatever its exit code: a shell that
-// exited 0 while a background child kept the output open past the limit reads
-// as 0 (story 36-06). Checked before either exit code is read.
 // A side that timed out did not finish, whatever its exit code (a shell that
 // exited 0 while a background child held the output). HEAD's own failure is
 // read first: a broken fix says more than a base that ran out of time.
