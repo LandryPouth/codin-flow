@@ -4,7 +4,7 @@
 // fixture HTTP server and a way to start `ai-flow serve` and wait for its URL.
 // No .js extension: node --test would run it as a test file.
 
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -96,9 +96,27 @@ function startServe(t, cwd, args, env = {}) {
   return { child, exited, ready, stderr: () => err };
 }
 
-// Kills a recorded server's group if a test left it behind.
+// The pid's start time (Linux /proc, `ps` elsewhere), or null when gone.
+function startTimeOf(pid) {
+  try {
+    const text = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return text.slice(text.lastIndexOf(')') + 2).split(' ')[19];
+  } catch {
+    if (process.platform === 'linux') return null;
+  }
+  try {
+    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// Kills a recorded server's group if a test left it behind — only while its
+// leader is still the process seen now (a reused pid's group is never hit).
 function killGroup(t, pid) {
+  const started = startTimeOf(pid);
   t.after(() => {
+    if (!started || startTimeOf(pid) !== started) return;
     try {
       process.kill(-pid, 'SIGKILL');
     } catch {

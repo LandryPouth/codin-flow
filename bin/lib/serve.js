@@ -80,12 +80,14 @@ function candidatePorts(checkout, range) {
   return ports;
 }
 
-function portIsFree(port) {
+// null when a bind on 127.0.0.1 succeeds, else the bind's error code
+// (EADDRINUSE: taken; EACCES: this user may not bind it, as ports below 1024).
+function bindError(port) {
   return new Promise((resolve) => {
     const server = net.createServer();
     server.unref();
-    server.once("error", () => resolve(false));
-    server.listen({ port, host: HOST, exclusive: true }, () => server.close(() => resolve(true)));
+    server.once("error", (err) => resolve(err.code || "error"));
+    server.listen({ port, host: HOST, exclusive: true }, () => server.close(() => resolve(null)));
   });
 }
 
@@ -276,7 +278,10 @@ function readRecords(checkout) {
 // An empty list removes the file, and the `.coding-flow/` directory too when
 // serve created it and it is empty again. A checkout whose directory is gone
 // (the worktree was removed while serve ran) is never recreated.
-function writeRecords(checkout, list) {
+// A record whose pid is dead is dropped on every write, so records of a serve
+// that was killed (no exit handler ran) never pile up.
+function writeRecords(checkout, records) {
+  const list = records.filter((record) => isAlive(record.pid));
   const file = recordPath(checkout);
   const dir = path.dirname(file);
   if (list.length === 0) {
@@ -341,11 +346,15 @@ function ensureRecordExcluded(checkout) {
 // Stops every server recorded in this checkout, then drops the record. Never
 // throws, never exits: it runs inside land's lock. A dead pid is dropped
 // silently; a pid that is now another process is reported and not signalled.
+// Only the records read here are cleared: a serve started meanwhile keeps its
+// record. No record file, nothing touched (no lock, no directory).
 function stopRecordedServers(checkout, { graceMs = stopGraceMs() } = {}) {
   const outcomes = [];
+  if (!fs.existsSync(recordPath(checkout))) return outcomes;
   try {
     const ours = [];
-    for (const record of readRecords(checkout)) {
+    const read = readRecords(checkout);
+    for (const record of read) {
       if (!isAlive(record.pid)) continue;
       const reason = mismatch(record);
       if (reason) outcomes.push({ ...record, outcome: "foreign", reason });
@@ -353,7 +362,8 @@ function stopRecordedServers(checkout, { graceMs = stopGraceMs() } = {}) {
     }
     const stopped = stopProcesses(ours, graceMs);
     ours.forEach((record, i) => outcomes.push({ ...record, outcome: stopped[i], graceMs }));
-    updateRecords(checkout, () => []);
+    const cleared = (r) => read.some((x) => x.pid === r.pid && x.startTime === r.startTime);
+    updateRecords(checkout, (list) => list.filter((r) => !cleared(r)));
   } catch (err) {
     outcomes.push({ outcome: "error", message: err.message });
   }
@@ -370,6 +380,7 @@ function stopLine(o) {
 
 // How many recorded servers still run, for the dry runs of remove and land.
 function liveServerCount(checkout) {
+  if (!fs.existsSync(recordPath(checkout))) return 0;
   return readRecords(checkout).filter(isRecordedProcess).length;
 }
 
@@ -392,6 +403,7 @@ function listServers(cwd) {
       port: record.port,
       url: `http://${HOST}:${record.port}`,
       command: record.command,
+      reserved: record.reserved === true,
       alive: isRecordedProcess(record),
     })),
   );
@@ -407,7 +419,9 @@ function printList(servers, json) {
     return;
   }
   for (const s of servers) {
-    process.stdout.write(`  ${s.name}  ${s.url}  ${s.alive ? "alive" : "not running"}  pid ${s.pid}  ${s.command}\n`);
+    const state = s.alive ? "alive" : "not running";
+    const what = s.reserved ? `${state}, reserved (serve pid ${s.pid}, its server not started yet)` : `${state}  pid ${s.pid}`;
+    process.stdout.write(`  ${s.name}  ${s.url}  ${what}  ${s.command}\n`);
   }
 }
 
@@ -465,6 +479,8 @@ function reservePort({ cwd, checkout, command }, port) {
 
 // Free = a bind on 127.0.0.1 succeeds and no live record holds it. With
 // `reserve` (a real run) the port is also reserved; a dry run only reads.
+const NO_PRIVILEGE = "EACCES: this user may not bind it (ports below 1024 usually need root)";
+
 async function pickPort({ cwd, checkout, config, explicit, command, reserve }) {
   let held = null;
   const claim = (port) => {
@@ -473,14 +489,19 @@ async function pickPort({ cwd, checkout, config, explicit, command, reserve }) {
     return !held.has(port);
   };
   if (explicit !== null) {
-    const ok = (await portIsFree(explicit)) && claim(explicit);
-    return ok ? { port: explicit } : { error: `port ${explicit} is taken (--port has no fallback)` };
+    const code = await bindError(explicit);
+    if (code === "EACCES") return { error: `port ${explicit} cannot be bound: ${NO_PRIVILEGE}` };
+    return !code && claim(explicit) ? { port: explicit } : { error: `port ${explicit} is taken (--port has no fallback)` };
   }
   const range = servePortRange(config);
+  let refused = 0;
   for (const port of candidatePorts(checkout, range)) {
-    if ((await portIsFree(port)) && claim(port)) return { port };
+    const code = await bindError(port);
+    if (code === "EACCES") refused += 1;
+    if (!code && claim(port)) return { port };
   }
-  return { error: `no free port in serve.ports ${range.text}` };
+  const why = refused ? ` (${refused} of them refused with ${NO_PRIVILEGE})` : "";
+  return { error: `no free port in serve.ports ${range.text}${why}` };
 }
 
 async function watchReady(port, state, env) {
@@ -533,30 +554,55 @@ function dropRecord(checkout, child) {
   }
 }
 
-function superviseChild(child, { checkout, cwd, argv, port, env }) {
-  const state = { ready: false, exited: false };
-  const forward = (signal) => child.pid && signalRecord({ pid: child.pid }, signal);
+// Installed before the port is reserved: from then on a remove or land may
+// signal serve's own pid. A signal that arrives before the child exists is
+// kept (`pending`); serve then starts nothing, and once a child exists every
+// signal goes to its group.
+function forwardSignals() {
+  const fwd = { child: null, pending: null };
+  const forward = (signal) => {
+    if (fwd.child && fwd.child.pid) signalRecord({ pid: fwd.child.pid }, signal);
+    else fwd.pending = fwd.pending || signal;
+  };
   for (const signal of FORWARDED_SIGNALS) process.on(signal, forward);
+  fwd.release = () => {
+    for (const signal of FORWARDED_SIGNALS) process.removeListener(signal, forward);
+  };
+  return fwd;
+}
+
+const signalStatus = (signal) => 128 + (os.constants.signals[signal] || 0);
+
+function superviseChild(child, { checkout, cwd, argv, port, env, fwd = forwardSignals() }) {
+  const state = { ready: false, exited: false };
+  fwd.child = child;
 
   return new Promise((resolve) => {
     child.once("error", (err) => {
       state.exited = true;
+      fwd.release();
       dropRecord(checkout, child);
       failWith(`cannot run "${argv[0]}": ${err.message}`);
       resolve(127);
     });
     child.once("exit", (code, signal) => {
       state.exited = true;
-      for (const name of FORWARDED_SIGNALS) process.removeListener(name, forward);
+      fwd.release();
       dropRecord(checkout, child);
-      const status = code !== null ? code : 128 + (os.constants.signals[signal] || 0);
       if (!state.ready) say(`${argv.join(" ")} exited before port ${port} answered (exit ${code !== null ? code : signal})`);
-      resolve(status);
+      resolve(state.unrecorded ? 1 : code !== null ? code : signalStatus(signal));
     });
-    if (child.pid) {
+    if (!child.pid) return;
+    try {
       recordChild(checkout, cwd, child, argv, port);
-      watchReady(port, state, env);
+    } catch (err) {
+      // Unrecorded, remove and land could never stop it: it does not run.
+      state.unrecorded = true;
+      failWith(`could not record the server, stopping it: ${err.message}`);
+      signalRecord({ pid: child.pid }, "SIGTERM");
+      return;
     }
+    watchReady(port, state, env);
   });
 }
 
@@ -565,13 +611,20 @@ async function serveRun({ cwd, projectRoot, command, port: explicit = null, dryR
   if (!checkout) return failWith("serve runs inside a git checkout (primary or worktree).");
   if (command.length === 0) return failWith("serve needs a command: ai-flow serve [--port <n>] -- <command…>");
 
+  const fwd = dryRun ? null : forwardSignals();
   let picked;
   try {
     picked = await pickPort({ cwd, checkout, config: readConfig(projectRoot || cwd), explicit, command, reserve: !dryRun });
   } catch (err) {
-    return failWith(`could not choose a port: ${err.message}`);
+    picked = { error: `could not choose a port: ${err.message}` };
   }
-  if (picked.error) return failWith(picked.error);
+  if (picked.error || (fwd && fwd.pending)) {
+    if (fwd) fwd.release();
+    if (picked.error) return failWith(picked.error);
+    dropRecord(checkout, { pid: process.pid });
+    say(`${fwd.pending} before the server started: nothing started`);
+    return signalStatus(fwd.pending);
+  }
   const argv = withTokens(command, picked.port);
 
   if (dryRun) {
@@ -580,7 +633,7 @@ async function serveRun({ cwd, projectRoot, command, port: explicit = null, dryR
     return 0;
   }
   const child = startChild(argv, { cwd, port: picked.port, env });
-  return superviseChild(child, { checkout, cwd, argv, port: picked.port, env });
+  return superviseChild(child, { checkout, cwd, argv, port: picked.port, env, fwd });
 }
 
 // --- CLI ---------------------------------------------------------------------
@@ -631,6 +684,7 @@ async function serveCli(args, { cwd = process.cwd(), projectRoot } = {}) {
 module.exports = {
   serveCli,
   serveRun,
+  superviseChild,
   parseServeArgs,
   servePortRange,
   slotPort,

@@ -945,12 +945,13 @@ const { stopRecordedServers, stopLine } = require('../bin/lib/serve');
 
 const POSIX_SERVE = process.platform === 'win32' ? 'process groups and signals are POSIX' : false;
 
-// repoWithStory, with a random high `serve.ports` range so no test meets a
-// real server (or another test file) on the default range.
+// repoWithStory, with a random `serve.ports` range (30000-32759, below
+// Linux's ephemeral range) so no test meets a real server, another test file
+// (serve.test.js uses 20000-29999) or an outgoing connection's port.
 function repoServing(t) {
   const { base, repo } = repoWithStory(t);
   const configPath = path.join(repo, '.coding-flow', 'config.json');
-  const low = 45000 + Math.floor(Math.random() * 1000) * 10;
+  const low = 30000 + Math.floor(Math.random() * 276) * 10;
   fs.writeFileSync(configPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(configPath, 'utf8')), serve: { ports: `${low}-${low + 9}` } }));
   commitAll(repo, 'serve range');
   return { base, repo, server: writeServer(base) };
@@ -1083,4 +1084,71 @@ test('a record whose pid is dead is dropped silently', (t) => {
 
   assert.deepEqual(stopRecordedServers(dir), []);
   assert.equal(fs.existsSync(path.join(dir, '.coding-flow', 'worktree-processes.json')), false);
+});
+
+test('a stop clears only the records it read: a serve recorded meanwhile keeps its record', { skip: POSIX_SERVE }, async (t) => {
+  const { base, repo, server } = repoServing(t);
+  const wt = addStoryWorktree(base, repo, 'story-05');
+  const serve = startServe(t, wt, ['--', process.execPath, server, '--ignore-term']);
+  await serve.ready;
+  const file = path.join(wt, '.coding-flow', 'worktree-processes.json');
+  const [record] = servedRecords(wt);
+  killGroup(t, record.pid);
+
+  // While the stop waits out its grace, another serve's record lands in the file.
+  const late = { pid: process.pid, startTime: 'late', cwd: wt, port: 2, command: 'started meanwhile' };
+  const writer = require('node:child_process').spawn(
+    process.execPath,
+    ['-e', `setTimeout(() => { const fs = require('fs'); const f = ${JSON.stringify(file)}; const d = JSON.parse(fs.readFileSync(f, 'utf8')); d.processes.push(${JSON.stringify(late)}); fs.writeFileSync(f, JSON.stringify(d)); }, 200)`],
+    { stdio: 'ignore' },
+  );
+  const written = new Promise((resolve) => writer.once('exit', resolve));
+  const outcomes = stopRecordedServers(wt, { graceMs: 1500 });
+  await written;
+
+  assert.deepEqual(outcomes.map((o) => [o.pid, o.outcome]), [[record.pid, 'killed']]);
+  assert.equal(await serve.exited, 137);
+  assert.deepEqual(servedRecords(wt).map((r) => r.command), ['started meanwhile']);
+});
+
+test('remove of a worktree that never served touches nothing of serve\'s', (t) => {
+  const { base, repo } = repoWithStory(t);
+  addStoryWorktree(base, repo, 'story-06');
+  const common = execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: repo, encoding: 'utf8' }).trim();
+
+  const preview = cli(repo, ['remove', 'story-06', '--dry-run']);
+  assert.equal(preview.code, 0, preview.output);
+  assert.doesNotMatch(preview.output, /recorded servers/);
+  const remove = cli(repo, ['remove', 'story-06']);
+  assert.equal(remove.code, 0, remove.output);
+  assert.doesNotMatch(remove.output, /serve:/);
+  assert.equal(fs.existsSync(path.join(path.resolve(repo, common), 'coding-flow', 'serve')), false, 'no serve lock directory');
+});
+
+test('an untracked .coding-flow/ that holds only the record is not uncommitted work', (t) => {
+  const { base, repo } = freshRepo(t);
+  const wt = addStoryWorktree(base, repo, 'story-07');
+  const dir = path.join(wt, '.coding-flow');
+  const record = (extra) => {
+    fs.mkdirSync(dir, { recursive: true });
+    const dead = require('node:child_process').spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
+    fs.writeFileSync(
+      path.join(dir, 'worktree-processes.json'),
+      JSON.stringify({ createdDir: true, processes: [{ pid: Number(dead.stdout), startTime: 'x', cwd: wt, port: 1, command: 'gone' }] }),
+    );
+    if (extra) fs.writeFileSync(path.join(dir, extra), 'work\n');
+  };
+  // info/exclude never got its line (serve could not write it).
+  assert.match(execFileSync('git', ['status', '--porcelain'], { cwd: wt, encoding: 'utf8' }), /^$/);
+
+  record('notes.txt');
+  assert.match(execFileSync('git', ['status', '--porcelain'], { cwd: wt, encoding: 'utf8' }), /\?\? \.coding-flow\//);
+  const refused = cli(repo, ['remove', 'story-07']);
+  assert.notEqual(refused.code, 0, 'another file in .coding-flow/ is work');
+  assert.match(refused.output, /uncommitted changes/);
+
+  fs.rmSync(path.join(dir, 'notes.txt'));
+  const remove = cli(repo, ['remove', 'story-07']);
+  assert.equal(remove.code, 0, remove.output);
+  assert.ok(!fs.existsSync(wt));
 });

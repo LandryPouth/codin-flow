@@ -3,7 +3,7 @@
 // Story 35-02: `ai-flow serve` gives a checkout's dev server a stable port on
 // 127.0.0.1, prints its URL, records it, and forgets it when it exits. Real
 // throwaway repositories and a real fixture HTTP server; only ports of a
-// random high range are used.
+// random range below the ephemeral one are used.
 
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -14,7 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { CLI, writeServer, startServe, waitFor, pidAlive } = require('./fixtures/serve-fixture');
-const { candidatePorts, listensOnAllInterfaces, parseServeArgs, servePortRange } = require('../bin/lib/serve');
+const { candidatePorts, listensOnAllInterfaces, parseServeArgs, servePortRange, superviseChild } = require('../bin/lib/serve');
 
 const POSIX = process.platform === 'win32' ? 'process groups and signals are POSIX' : false;
 const LINUX = process.platform === 'linux' ? false : '/proc/net is Linux only';
@@ -23,10 +23,11 @@ function sh(cwd, args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-// A random 20-port range per repository, far from the default, so parallel
-// test files never meet.
+// A random 20-port range per repository (20000-29999), far from the default
+// and below Linux's ephemeral range (32768+), so parallel test files never
+// meet and an outgoing connection never takes a test's port.
 function randomRange() {
-  const low = 40000 + Math.floor(Math.random() * 1000) * 20;
+  const low = 20000 + Math.floor(Math.random() * 500) * 20;
   return { low, high: low + 19, text: `${low}-${low + 19}` };
 }
 
@@ -255,4 +256,72 @@ test('serve.ports: a range or one port; anything else reads as the default', (t)
   assert.equal(res.status, 0, res.stderr);
   const [rule] = JSON.parse(res.stdout).rules;
   assert.deepEqual([rule.value, rule.source], ['3100-3199', 'default (project value ignored)']);
+});
+
+// A pid that is certainly dead: a child that already exited.
+function deadPid() {
+  return Number(spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout);
+}
+
+test('dead records are dropped when serve writes; a reservation is listed as one', { skip: POSIX }, async (t) => {
+  const r = repo(t);
+  const file = path.join(r.root, '.coding-flow', 'worktree-processes.json');
+  const [dead, reserving] = [deadPid(), deadPid()];
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      processes: [
+        { pid: dead, startTime: 'x', cwd: r.root, port: 1, command: 'killed serve' },
+        { pid: reserving, startTime: 'x', cwd: r.root, port: 2, command: 'starting', reserved: true },
+      ],
+    }),
+  );
+
+  const json = spawnSync(process.execPath, [CLI, 'serve', '--list', '--json'], { cwd: r.root, encoding: 'utf8' });
+  const byPid = Object.fromEntries(JSON.parse(json.stdout).servers.map((s) => [s.pid, s]));
+  assert.deepEqual([byPid[dead].reserved, byPid[reserving].reserved], [false, true]);
+  const plain = spawnSync(process.execPath, [CLI, 'serve', '--list'], { cwd: r.root, encoding: 'utf8' });
+  assert.match(plain.stdout, new RegExp(`reserved \\(serve pid ${reserving}, its server not started yet\\)  starting`));
+  assert.doesNotMatch(plain.stdout.split('\n').find((line) => line.includes('killed serve')), /reserved/);
+
+  const run = startServe(t, r.root, ['--', process.execPath, r.server]);
+  const { port } = await run.ready;
+  assert.deepEqual(records(r.root).map((rec) => rec.port), [port], 'only the live server is left in the record');
+});
+
+test('a port this user may not bind is named EACCES, not "taken"', async (t) => {
+  const r = repo(t);
+  const refused = await new Promise((resolve) => {
+    const probe = net.createServer().once('error', (err) => resolve(err.code === 'EACCES'));
+    probe.listen(1, '127.0.0.1', () => probe.close(() => resolve(false)));
+  });
+  if (!refused) return t.skip('port 1 can be bound here (root or unprivileged ports)');
+
+  const res = spawnSync(process.execPath, [CLI, 'serve', '--port', '1', '--', process.execPath, r.server], { cwd: r.root, encoding: 'utf8' });
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /port 1 cannot be bound: EACCES/);
+  assert.doesNotMatch(res.stderr, /is taken/);
+
+  const low = repo(t, { ports: { text: '1-2' } });
+  const full = spawnSync(process.execPath, [CLI, 'serve', '--', process.execPath, low.server], { cwd: low.root, encoding: 'utf8' });
+  assert.equal(full.status, 1);
+  assert.match(full.stderr, /no free port in serve\.ports 1-2 \(2 of them refused with EACCES/);
+});
+
+test('a server whose record cannot be written is stopped, and serve fails', { skip: POSIX }, async (t) => {
+  const r = repo(t);
+  fs.mkdirSync(path.join(r.root, '.coding-flow', 'worktree-processes.json')); // a directory: the write fails
+  const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    cwd: r.root,
+    detached: true,
+    stdio: 'ignore',
+  });
+  const gone = new Promise((resolve) => child.once('exit', (code, signal) => resolve(signal)));
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  });
+
+  const status = await superviseChild(child, { checkout: r.root, cwd: r.root, argv: ['fixture'], port: 1, env: process.env });
+  assert.equal(status, 1);
+  assert.equal(await gone, 'SIGTERM', 'the unrecorded server is not left running');
 });

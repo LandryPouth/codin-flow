@@ -39,6 +39,12 @@
   zombie groups count as gone; `ps` under `LC_ALL=C TZ=UTC`; Windows, daemons
   and 127.0.0.1-only checks documented as limits; `gitCommonDir` quiet.
   Tests: `test/serve.test.js` 13 (+1), `test/worktree.test.js` +1.
+- Review round 2 fixes: the stop clears only what it read and skips a
+  checkout with no record; signal handlers before the reservation; an
+  unrecordable server is stopped (exit 1); dead records dropped on write;
+  `reserved` in `--list`; `EACCES` named; untracked `.coding-flow/` holding
+  only the record is not dirty; test ports below 32768, guarded `killGroup`.
+  Tests: `test/serve.test.js` 16 (+3), `test/worktree.test.js` 49 (+3).
 - Not done here: `ai-flow verify --story` and the STRICT review (the run's
   orchestrator).
 

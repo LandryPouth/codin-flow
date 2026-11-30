@@ -395,14 +395,27 @@ function worktreeList({ cwd }) {
 
 // `git status --porcelain` lines excluding our managed links and the serve
 // record (runtime state, normally excluded through info/exclude): what remains
-// is real work (modified tracked files, or unmanaged files).
+// is real work (modified tracked files, or unmanaged files). Where the exclude
+// line could not be written and `.coding-flow/` is untracked, git shows the
+// directory itself (`?? .coding-flow/`): skipped too when the record is all
+// it holds.
 const SERVE_RECORD = RECORD_FILE.split(path.sep).join("/");
+const SERVE_RECORD_DIR = path.dirname(SERVE_RECORD);
+function holdsOnlyServeRecord(wtPath) {
+  try {
+    const names = fs.readdirSync(path.join(wtPath, SERVE_RECORD_DIR));
+    return names.length === 1 && names[0] === path.basename(SERVE_RECORD);
+  } catch {
+    return false;
+  }
+}
 function realDirtyLines(wtPath) {
   return git(wtPath, ["status", "--porcelain"], { allowFail: true })
     .stdout.split("\n")
     .filter(Boolean)
     .filter((line) => {
       const p = line.slice(3).replace(/\/$/, "").replace(/^"|"$/g, "");
+      if (p === SERVE_RECORD_DIR && line.startsWith("??")) return !holdsOnlyServeRecord(wtPath);
       return !MANAGED_LINKS.includes(p) && p !== SERVE_RECORD;
     });
 }
@@ -462,7 +475,8 @@ function worktreeRemove(name, { force, dryRun, cwd }) {
 
   if (dryRun) {
     log("Dry run — nothing is removed.");
-    log(`  recorded servers stopped: ${liveServerCount(match.path)}`);
+    const servers = liveServerCount(match.path);
+    if (servers) log(`  recorded servers stopped: ${servers}`);
     log(`  managed links removed: ${MANAGED_LINKS.join(", ")}`);
     log(`  git worktree remove ${force ? "--force " : ""}${match.path}`);
     log("  git worktree prune");
