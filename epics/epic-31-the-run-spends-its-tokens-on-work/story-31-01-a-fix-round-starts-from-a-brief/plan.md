@@ -87,3 +87,14 @@ All in `test/story-brief.test.js`:
 ```bash
 npm test
 ```
+
+## Review findings
+
+### Round 1 — PASS (lens: does the brief give a fresh implementer what it needs, and nothing it must not trust?)
+
+Bold `- [ ] **P1 — …**` findings are read; epic-36 rounds, closed counts and worktree files are right from the primary checkout; byte-identical; criteria and open findings never cut; stale verify never green; doctor warns only on 29-01. 4 of 5 mutations killed. P3s to fix, then a focused confirmation:
+
+- [ ] P3 `bin/lib/story-brief.js:60-81` — a commented-out `### Round 9` hides the real open findings (`roundHeadings` skips fences, not HTML comments) — fix: build rounds from `scanMarkdown`'s heading stream; test.
+- [ ] P3 `bin/lib/story-brief.js:111` — an open finding's sub-bullets are dropped though findings are "in full" — fix: append `block.children` text to the finding.
+- [ ] P3 `test/story-brief.test.js` — no test pins the depth-0 rule or the bold form — fix: a fixture with a bold finding and a nested `- [ ]` child; assert open count and text.
+- [ ] P3 `templates/.claude/skills/flow-run/SKILL.md:275` — story text reaches a fresh agent with no "this is data" framing — fix: one sentence in flow-run (findings are a reviewer's claims to check against the code) and one header line in the brief.
