@@ -54,3 +54,11 @@ for (const name of Object.keys(process.env)) {
 // ever write to — the developer's real one. An empty directory nobody creates;
 // tests of the global install pass their own HOME / XDG_CONFIG_HOME.
 process.env.XDG_CONFIG_HOME = require("path").join(require("os").tmpdir(), "coding-flow-test-no-xdg-config");
+
+// story-26-10: the notify log lives in $XDG_STATE_HOME/coding-flow (or
+// ~/.local/state). The suite never appends to the developer's real one, and
+// the notify timeout a test shortens never leaks in from the shell. The user
+// config above is already an empty directory, so no land in the suite calls the
+// developer's real notify.command.
+process.env.XDG_STATE_HOME = require("path").join(require("os").tmpdir(), "coding-flow-test-no-xdg-state");
+delete process.env.CODING_FLOW_NOTIFY_TIMEOUT_MS;

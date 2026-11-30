@@ -12,6 +12,7 @@ const USAGE = `  ai-flow init [--target claude|codex|gemini|opencode|antigravity
   ai-flow todo [--all] [--json]   (read-only: counts first, before-deploy items, the rest summarised)
   ai-flow todo done <id> [--dry-run]  (ticks that one checkbox, nothing else)
   ai-flow todo drop <id> --reason "why" [--dry-run]  (sets it aside: ticked, dated, the reason kept)
+  ai-flow notify <event> --summary "text" [--story path] [--next command] [--report path]   (sends one event to the notify.command of your user config)
   ai-flow ideas [--json]   (what the repo names as next, with each ledger line's status)
   ai-flow ideas scan [--dry-run]   (appends it to docs/ideas.md)
   ai-flow idea plan|park <id>; ai-flow idea kill <id> "why"  [--dry-run] [--force: replace a status you wrote]
@@ -92,6 +93,7 @@ const FLAGS = {
   // Read-only, but its one flag is easy to mistype into an empty-looking answer.
   todo: ["--json", "--all", "--dry-run", "--reason", "--help", "-h"],
   ideas: ["--json", "--dry-run", "--help", "-h"],
+  notify: ["--summary", "--story", "--next", "--report", "--help", "-h"],
   idea: ["--dry-run", "--force", "--help", "-h"],
 };
 

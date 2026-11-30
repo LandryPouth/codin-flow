@@ -309,6 +309,34 @@ function gitQuiet(args) {
 // "main", which is wrong on a repository whose trunk is called anything else (or
 // whose clone predates the ref). Only a remote named `origin` makes the ref
 // expected at all: `set-head origin` is what creates it.
+// story-26-10: `notify.*` is read from the user's global config only. A project
+// config declaring it is ignored — say so, naming the file — and a user config
+// that does not parse is reported (it is treated as empty, never a crash).
+function checkNotifyConfig(warnings) {
+  const { projectNotifyKeys } = require("./notify");
+  const { readMachineConfigReport } = require("./machine-config");
+  const projectFile = path.join(cwd, ".coding-flow", "config.json");
+  const keys = projectNotifyKeys(readJson(projectFile, null));
+  if (keys.length) {
+    const file = toPortable(path.relative(cwd, projectFile));
+    warnings.push({
+      code: "notify_in_project_config",
+      file,
+      message:
+        `${file} declares ${keys.join(", ")}, which is never read: a repository cannot make anyone run a command. ` +
+        "Move it to your user config ($XDG_CONFIG_HOME/coding-flow/config.json, else ~/.config/coding-flow/config.json).",
+    });
+  }
+  const user = readMachineConfigReport();
+  if (user.unreadable) {
+    warnings.push({
+      code: "machine_config_unreadable",
+      file: user.file,
+      message: `${user.file} cannot be read (${user.error}); it is treated as empty until you fix it.`,
+    });
+  }
+}
+
 function checkOriginHead(warnings) {
   const remotes = gitQuiet(["remote"]);
 
@@ -889,6 +917,7 @@ function collectMinimalReport({ strict = false } = {}) {
   }
 
   checkEvidenceAndRecovery(warnings, notes);
+  checkNotifyConfig(warnings);
   checkGuardWiring(errors, warnings);
   checkGuardUnchecked(warnings);
   const codexProbe = checkCodexSandbox(errors, warnings);
@@ -1125,6 +1154,7 @@ function collectDoctorReport({ strict = false } = {}) {
   checkOriginHead(warnings);
   checkReleaseTag(warnings);
   checkEvidenceAndRecovery(warnings, notes);
+  checkNotifyConfig(warnings);
   checkGuardWiring(errors, warnings);
   checkGuardUnchecked(warnings);
   const codexProbe = checkCodexSandbox(errors, warnings);

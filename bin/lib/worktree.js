@@ -995,6 +995,10 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
   }
   const { waitTimeoutMs, staleMs } = landLockTimeouts(landCommandCount, landWorstCaseMs);
 
+  // Set by a merge that landed; the notification is sent once the lock is
+  // released, so a slow notifier never holds the next land back.
+  let landed = null;
+
   try {
     withFileLock(
       path.join(gitCommonDir(root), "coding-flow", "land.lock"),
@@ -1116,11 +1120,18 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
 
         landCleanup(root, match, branch, found);
         announceLanded(root, branch, found);
+        landed = { story: found.story.path, report: evidencePath };
       },
       { waitTimeoutMs, staleMs },
     );
   } catch (err) {
     fail(err.message);
+  }
+
+  // story-26-10: `story.landed` to the user's notify.command, if they declared
+  // one. Silent and bounded (10 s); never changes this command's output or exit.
+  if (landed) {
+    require("./notify").notifyStoryLanded({ root, branch, story: landed.story, report: landed.report });
   }
 }
 
