@@ -88,6 +88,13 @@ function readyToLand(t, m, projectConfig = {}) {
   sh(repo, 'git', ['-c', 'init.defaultBranch=main', 'init']);
   sh(repo, 'git', ['config', 'user.email', 'test@example.com']);
   sh(repo, 'git', ['config', 'user.name', 'Test']);
+  // The CLI runs under this machine's HOME and XDG_CONFIG_HOME, which hide the
+  // CI's global `core.autocrlf false`: Git for Windows then falls back to its
+  // system `autocrlf=true`, the land's fast-forward checks the committed run
+  // files out with CRLF, their content ids change, and the story's own proof
+  // reads as another run of the tree (re-verify). Repo-local, so every platform
+  // lands the bytes the story verified.
+  sh(repo, 'git', ['config', 'core.autocrlf', 'false']);
   fs.mkdirSync(path.join(repo, 'epics', 'epic-01', 'story-01'), { recursive: true });
   fs.writeFileSync(path.join(repo, 'epics', 'epic-01', 'story-01', 'story.md'), '# Story\n\nFILE-CONTENT-MARKER\n');
   fs.mkdirSync(path.join(repo, '.coding-flow'), { recursive: true });
