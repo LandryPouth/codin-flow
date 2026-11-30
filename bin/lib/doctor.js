@@ -492,6 +492,13 @@ function hookCommandsOf() {
   return [...new Set(aliases)];
 }
 
+// The release tag and the git hooks are both read from git itself; one call keeps
+// both doctor paths in step.
+function checkGitSetup(warnings) {
+  checkReleaseTag(warnings);
+  checkHookReruns(warnings);
+}
+
 function checkHookReruns(warnings) {
   const hooksDir = gitQuiet(["rev-parse", "--git-path", "hooks"]);
   const commands = hooksDir ? hookCommandsOf() : [];
@@ -1091,8 +1098,7 @@ function collectMinimalReport({ strict = false } = {}) {
   checkGuard(errors, warnings);
   const codexProbe = checkCodexSandbox(errors, warnings);
   checkOpenCodeWiring(errors, warnings, notes);
-  checkReleaseTag(warnings);
-  checkHookReruns(warnings);
+  checkGitSetup(warnings);
   checkStoryLinks(warnings);
   checkEpicIndex(warnings);
   checkHumanTodos(errors, warnings);
@@ -1323,8 +1329,7 @@ function collectDoctorReport({ strict = false } = {}) {
   checkEpicFiles(warnings, errors);
   checkGeneratedDirectories(warnings);
   checkOriginHead(warnings);
-  checkReleaseTag(warnings);
-  checkHookReruns(warnings);
+  checkGitSetup(warnings);
   checkEvidenceAndRecovery(warnings, notes);
   checkNotifyConfig(warnings);
   checkGuard(errors, warnings);
