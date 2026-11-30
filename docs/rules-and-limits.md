@@ -73,7 +73,9 @@ Story references point at the story's `spec.md` unless another file is named.
 | `destructiveCommands` | `deny` | `deny`, `warn` (allowed, said on stderr and kept in `guard-warnings.jsonl`) or `off`. Any other value, or an unreadable file, reads as `deny` | key — the human's edit: the guard refuses an agent write that loosens it | `bin/lib/guard.js` (`destructivePolicy`) |
 | `allowDestructive` | `[]` | Exact commands, word by word (`git clean -fdX` does not allow `git clean -fdx`, and `rm -rf node_modules` does not allow `rm -rf node_modules ~`); a last word `*` allows any later words after an operand, `~` included — `rm -rf node_modules *` allows `rm -rf node_modules ~`: the human's choice (`git clean -fdX -- build *`); an entry whose words before `*` are only the verb (with git, its subcommand) and flags — `*`, `rm *`, `rm -rf *`, `git clean *`, `git clean -fdX *` — is ignored, and the refusal names it. Read on the command without its wrappers (`sudo`, `env`) or git's global options | key — the human's edit | `bin/lib/guard.js` (`allowedByPolicy`) |
 | `worktrees.primaryLocked` | `false` | `true`: a branch change (`checkout`, `switch`, `rebase`, `merge`) in the primary checkout is refused; in a linked worktree it is not. The primary checkout's own policy counts too | key — the human's edit | `bin/lib/guard.js` (`settle`) |
-| User global config `~/.config/coding-flow/config.json` | **does not exist yet** (planned, Part 2) | — | — | 19-03, 21-02, 24-02 |
+| User global config (story 26-10) | `$XDG_CONFIG_HOME/coding-flow/config.json`, else `~/.config/coding-flow/config.json` (an empty or relative `XDG_CONFIG_HOME` is ignored). Never created by the tool. A missing file is an empty config; a file that does not parse, or is not a JSON object, is an empty config too and `doctor` warns `machine_config_unreadable` naming it | Holds machine settings only: `notify.*` today; `vault.path` (21-02), `run.maxAgents` (24-02) and `verify.*` (19-03) planned. A repository's `config.json` never sets them | edit the file | `bin/lib/machine-config.js` |
+| `notify.command` (story 26-10) | not set (nothing runs, nothing is printed) | A string runs through `/bin/sh -c`; an array runs as argv, without a shell. Run from your home directory, the event as one JSON line on stdin, stdout and stderr discarded. **10 s**, then its whole process group is killed. A failure, a timeout or a non-zero exit is one `notify.failed` line in `$XDG_STATE_HOME/coding-flow/notify.log` (else `~/.local/state/coding-flow/notify.log`) and never changes the calling command's output or exit code | user global config only: a `notify` key in `.coding-flow/config.json` is never read, and `doctor` warns `notify_in_project_config` naming the file | `bin/lib/notify.js`; `bin/lib/notify-runner.js` |
+| `notify.events` (story 26-10) | `needs-you`, `blocked`, `paused`, `run.end`, `epic.landed`, `story.landed` | An event outside the list is not sent. Sent today: `story.landed` by `worktree land` after a successful merge (not on `--dry-run`, not when the branch had already landed); any of the six by `ai-flow notify <event> --summary "…" [--story <dir>] [--next <command>] [--report <path>]` (an unknown event exits 1 and lists them) | user global config only | `bin/lib/notify.js` (`KNOWN_EVENTS`) |
 
 ### Proof and verify
 
@@ -185,8 +187,36 @@ Story references point at the story's `spec.md` unless another file is named.
 | `CODING_FLOW_DEBUG` | prints stack traces | `bin/ai-flow.js:23` |
 | `CLAUDE_CONFIG_DIR`, `CLAUDE_PLUGIN_ROOT` | where the Claude plugin is looked for | `bin/lib/claude-plugin.js:28`, `:94` |
 | `CLAUDECODE`, `OPENCODE`, `CLAUDE_PID`, `OPENCODE_PID` | host detection at `init` | `bin/lib/detect.js:63`, `:94-109` |
-| `XDG_CONFIG_HOME` | OpenCode global config directory | `bin/lib/opencode-config.js:91` |
+| `XDG_CONFIG_HOME` | OpenCode global config directory; the user global config (`coding-flow/config.json`) | `bin/lib/opencode-config.js:91`; `bin/lib/machine-config.js` |
+| `XDG_STATE_HOME` | where `notify.log` is written (`coding-flow/notify.log`, else `~/.local/state/coding-flow/`) | `bin/lib/machine-config.js` |
+| `CODING_FLOW_NOTIFY_TIMEOUT_MS` | shortens the notify timeout (tests); never above 10 s | `bin/lib/notify.js` |
 | `SPECIFY_FEATURE_DIRECTORY` | pins the Spec Kit feature directory | `bin/lib/speckit.js:114` |
+
+### Notifications (story 26-10)
+
+The event your `notify.command` reads on stdin is one JSON object: `event`,
+`project` (the repository folder name), `epic` and `story` (when known),
+`summary` (one line, at most 200 characters, cut with `…`), `report` (a path,
+when known), `next` (one command), `time` (ISO 8601). Never an environment
+value, a file's content, a diff or a finding's body. Three examples for
+`~/.config/coding-flow/config.json`:
+
+```json
+{ "notify": { "command": "notify-send 'Coding Flow' \"$(jq -r .summary)\"" } }
+```
+
+```json
+{ "notify": { "command": "curl -s -H 'Title: Coding Flow' --data-binary @- https://ntfy.sh/<your-topic>" } }
+```
+
+```json
+{ "notify": { "command": "herdr notification show \"$(jq -r .summary)\"", "events": ["needs-you", "run.end", "story.landed"] } }
+```
+
+The first is a Linux desktop toast, the second a phone push (ntfy posts the
+JSON as the message), the third a Herdr notification for the three events
+that need you most (check `herdr notification` for its arguments on your
+version).
 
 ---
 
@@ -202,7 +232,7 @@ are recorded in `docs/plans/autonomous-factory.md` (*Maintainer to-do*),
 
 | Rule | Default | Max / threshold | Change with | Delivered by / source |
 |---|---|---|---|---|
-| User global config `~/.config/coding-flow/config.json` | holds machine settings (`run.maxAgents`, `verify.maxConcurrent`) and the vault path. A machine setting written in the project's `config.json` is ignored, with a doctor warning | — | edit the file | 19-03 (`spec.md:20-26`), 21-02 (`spec.md:19-20`), 24-02 (`spec.md:25-35`, `:80-82`) |
+| User global config `~/.config/coding-flow/config.json` (the file and its reader ship with 26-10, Part 1; these keys are planned) | holds machine settings (`run.maxAgents`, `verify.maxConcurrent`) and the vault path. A machine setting written in the project's `config.json` is ignored, with a doctor warning | — | edit the file | 19-03 (`spec.md:20-26`), 21-02 (`spec.md:19-20`), 24-02 (`spec.md:25-35`, `:80-82`) |
 | `.coding-flow/autonomy.md` | absent topic → built-in levels: `ask` for product or business rules, money, production and push, destructive migrations, permissions, external services or cost, personal data; `decide-and-note` for deviations from the plan; `decide` for process | levels `decide`, `decide-and-note`, `ask` | edit the table | 22-01 (`spec.md:12-22`) |
 | `vault.alias` | the project directory name | — | `config.json` | 21-02 (`spec.md:49`) |
 
@@ -292,15 +322,12 @@ walker, critic and report on a lighter model.
 
 | Rule | Default | Max / threshold | Change with | Delivered by / source |
 |---|---|---|---|---|
-| `notify.command` | not set (nothing runs) | 10 s timeout; failure never stops the run | user global config only; a project value is ignored | 26-02 |
-| `notify.events` | `needs-you`, `blocked`, `paused`, `run.end`, `epic.landed` | — | user global config | 26-02 |
 | `/flow-plan --ideas` | opt-in, never automatic | ≤ 3 new ideas per pass, ~8 searches / ~12 files; each with `repo-observed:<existing path>` or `user-stated:<date>` | skill section | 28-02 |
 | Closer allowed paths | `epics/<epic>/`, `docs/`, `CHANGELOG.md` | anything else is reverted and listed | — | 26-04 |
 | `run --watch` refresh | 2 s | — | `--once`, `--json` | 26-05 |
 
-Notify examples: `notify-send "Coding Flow" "$(jq -r .summary)"` on Linux;
-from WSL, a PowerShell toast through `powershell.exe -c`; a phone push with
-`curl -d @- ntfy.sh/<topic>`.
+Notify (`notify.command`, `notify.events`) shipped with 26-10: see Part 1. The run
+engine emitting `needs-you`, `blocked`, `paused` and `run.end` itself is epic 20.
 
 ### Holds, failures and notifications (planned)
 

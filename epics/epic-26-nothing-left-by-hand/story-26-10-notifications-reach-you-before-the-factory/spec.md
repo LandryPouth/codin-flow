@@ -42,23 +42,23 @@ for 24-02: it creates the user global config that 24-02 extends later.
 
 ## Acceptance Criteria
 
-- [ ] Given `notify.command` set in the user config and a successful
+- [x] Given `notify.command` set in the user config and a successful
       `worktree land`, when the land ends, then the command runs once with a
       `story.landed` event JSON on stdin naming the story.
-- [ ] Given a notify command that hangs, when an event is sent, then it is
+- [x] Given a notify command that hangs, when an event is sent, then it is
       killed at 10 s, a `notify.failed` line is logged, and the calling
       command's exit code is unchanged.
-- [ ] Given a project `config.json` declaring `notify.command`, when an event
+- [x] Given a project `config.json` declaring `notify.command`, when an event
       is sent, then that command does not run, and `ai-flow doctor` warns
       naming the file.
-- [ ] Given `ai-flow notify needs-you --summary "Pick a cache" --story <dir>`,
+- [x] Given `ai-flow notify needs-you --summary "Pick a cache" --story <dir>`,
       when it runs, then the command receives `event: needs-you`, the story
       and the summary.
-- [ ] Given `ai-flow notify not-an-event`, when it runs, then it exits
+- [x] Given `ai-flow notify not-an-event`, when it runs, then it exits
       non-zero and lists the known events.
-- [ ] Given `notify.events` without `story.landed`, when a land succeeds,
+- [x] Given `notify.events` without `story.landed`, when a land succeeds,
       then no command runs.
-- [ ] Given no user config file, when a land succeeds, then nothing runs and
+- [x] Given no user config file, when a land succeeds, then nothing runs and
       nothing is printed about notifications.
 
 ## Edge Cases
