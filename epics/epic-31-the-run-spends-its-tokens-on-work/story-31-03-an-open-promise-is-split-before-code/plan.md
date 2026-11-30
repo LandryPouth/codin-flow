@@ -125,3 +125,23 @@ added, no function exceeds 80 lines and no test was weakened.
   the limits. Tested.
 - 6. `init --minimal` doctor test added.
 - No existing test was changed or weakened.
+
+### Round 2 — PASS (independent review of cceac58)
+
+Checked: the six round-1 findings are fixed, and five of them have a test that
+fails on the old code (mode read from the plan in both directions, bare `no`
+results, closest pair, `## Decisions` silence including a reason-less line and a
+line outside the section, Avoid/Out of Scope, index entry line). The sixth, the
+`--minimal` test, adds coverage for behaviour that already worked. The named
+tests pass (open-promise, layering, rules-registry, complexity: 74/74). The
+calibration reproduces: 4/5 long (26-06 quiet) and 0/6 short. `doctor` on this
+repo gives 13 `open_promise` warnings, and the four real ones named in round 1
+(19-03, 24-05, 29-04, 33-02) still fire. `plugin check` is in sync.
+D8 is sound and keeps criterion 1 ("no command built to evade the guard is
+allowed" fires on `allowed`). On the five long stories' first commits, the old
+and new code report the same promises: D8 drops nothing real there, because all
+of them fire on `never`/`every`/`any`, not on a bare `no`. A multi-line
+`open-promise:` decision still silences the story. No new defect was found in
+the story diff.
+
+- [ ] 1. nit bin/lib/open-promise.js:40 — `PERMISSION` has no verb for "is run/executed" or "escapes", so close paraphrases of the spec's own promise are quiet: "No command built to evade the guard runs." and "No write to a protected file escapes the guard." both give no promise (probed). None of the real cases is affected — fix: add `runs?|escapes?|bypass\p{L}*` to the list, or name the shape in the Limits cell of `docs/rules-and-limits.md` next to the permission words.
