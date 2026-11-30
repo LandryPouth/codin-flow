@@ -606,9 +606,37 @@ function checkReviewFindings(warnings) {
   }
 }
 
+// Story 31-03: a STRICT story whose requirements or criteria promise over an
+// open input space ("any command", "every test file") and name no corpus or
+// base. A heuristic over words, and the warning says so: it never fails
+// doctor. A finished story is past planning, so it is left alone.
+function checkOpenPromises(warnings) {
+  const { FINISHED_STATUSES, storyPartPath } = require("./story");
+  const { storyOpenPromises, openPromiseSettings, openPromiseAdvice } = require("./open-promise");
+  const { readHarnessConfig } = require("./harness-config");
+  const settings = openPromiseSettings(readConfig(cwd));
+  const harness = readHarnessConfig(cwd).config;
+  const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
+
+  for (const epic of listEpicsQuietly()) {
+    const index = read(path.join(cwd, epic.path, "index.md"));
+    for (const story of epic.stories.filter((entry) => !FINISHED_STATUSES.has(entry.status))) {
+      const dir = path.join(cwd, story.path);
+      const paths = [...new Set([storyPartPath(dir, "spec"), storyPartPath(dir, "plan")])].filter((file) => fs.existsSync(file));
+      const indexLine = index.split(/\r?\n/).find((line) => line.includes(path.basename(story.path))) || "";
+      const { strict, promises } = storyOpenPromises({ files: paths.map(read), indexLine, harness, settings });
+      const [first] = promises;
+      if (!first) continue;
+      const rel = path.relative(cwd, paths[first.file]).split(path.sep).join("/");
+      const more = promises.length > 1 ? ` (+${promises.length - 1} more in this story)` : "";
+      warnings.push({ code: "open_promise", file: rel, line: first.line, message: `${rel}:${first.line}: ${openPromiseAdvice(first, strict)}${more}` });
+    }
+  }
+}
+
 // What `doctor` reads from the epics on disk: size, numbering, story links, the
-// index, the human to-dos, the review findings, and the docs' stale references
-// (story 26-03).
+// index, the human to-dos, the review findings, the open promises (story
+// 31-03), and the docs' stale references (story 26-03).
 function checkEpicFiles(warnings, errors = []) {
   checkOversizedEpics(warnings);
   checkDuplicateNumbering(warnings);
@@ -617,6 +645,7 @@ function checkEpicFiles(warnings, errors = []) {
   checkEpicIndex(warnings);
   checkHumanTodos(errors, warnings);
   checkReviewFindings(warnings);
+  checkOpenPromises(warnings);
   checkStaleDocs(warnings);
 }
 
@@ -960,6 +989,7 @@ function collectMinimalReport({ strict = false } = {}) {
   checkEpicIndex(warnings);
   checkHumanTodos(errors, warnings);
   checkReviewFindings(warnings);
+  checkOpenPromises(warnings);
   checkStaleDocs(warnings);
 
   return {

@@ -45,6 +45,8 @@ const LAYER = [
   'ship-story',
   // story 31-01: the brief a fresh implementer starts a fix round from
   'story-brief',
+  // story 31-03: the open-promise heuristic doctor runs over STRICT stories
+  'open-promise',
   'platforms/*', 'storage/*',
 ];
 

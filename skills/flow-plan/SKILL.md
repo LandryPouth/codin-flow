@@ -54,6 +54,14 @@ with minimal ambiguity. Dense artifacts, no ceremony, no document no agent will 
   corpus runs, red where unhandled" — and later stories turn rows green. Written
   last, the spec is discovered one missing case per review pass (epic 05: 10–12
   passes per story).
+- **A STRICT promise over an open input space names its corpus and its base, or is
+  split.** "Any shell command", "every test file", "a reformat never…" cannot be
+  proven: each review finds one more input. Write it as a monotonic claim, "never
+  weaker than <base> on <corpus>" (a commit, and a fixture file or a list of real
+  inputs), or split it into a bounded first story and a follow-up. The five stories
+  of the 2026-11 run that took 6–8 review rounds all made such a promise and passed
+  only once re-scoped this way. `doctor` warns `open_promise` (a heuristic) on the
+  ones it can read.
 
 ## Intent (in `index.md`)
 
@@ -378,8 +386,9 @@ Before reporting the plan as done:
 - [ ] Story 01 is a walking skeleton: end-to-end value on its own, not one layer.
 - [ ] Every acceptance criterion is a `- [ ]` item in Given/When/Then form — prose
       criteria are invisible to `verify`.
-- [ ] `ai-flow doctor` ran and reports no duplicate story numbering and no
-      oversized epic.
+- [ ] `ai-flow doctor` ran and reports no duplicate story numbering, no
+      oversized epic, and no `open_promise` left unanswered: each one is bounded,
+      split, or a false positive you can name.
 - [ ] Every `## Stories` entry is `N. [story-…](story-…/spec.md)` (`story.md` for a
       single-file story) and the target exists — `doctor` reports no
       `story_entry_not_linked`.

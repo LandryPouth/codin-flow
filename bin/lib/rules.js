@@ -42,6 +42,7 @@ const policyDrift = lazy("./policy-drift");
 const claim = lazy("./claim");
 const validationRun = lazy("./validation-run");
 const docsCheck = lazy("./docs-check");
+const openPromise = lazy("./open-promise");
 
 const RESOLVERS = {
   mode: (read) => harnessMode(read.harness),
@@ -60,6 +61,9 @@ const RESOLVERS = {
   "docs.check.exclude": (read) => docsCheck().docsCheckSettings(read.config).exclude,
   "docs.check.ignorePaths": (read) => docsCheck().docsCheckSettings(read.config).ignorePaths,
   ship: (read) => shipMode(read.config),
+  "plan.openPromisePatterns.quantifiers": (read) => openPromise().openPromiseSettings(read.config).quantifiers,
+  "plan.openPromisePatterns.classes": (read) => openPromise().openPromiseSettings(read.config).classes,
+  "plan.openPromisePatterns.bounds": (read) => openPromise().openPromiseSettings(read.config).bounds,
 };
 
 // Story 29-09: a key read through an older one when the project does not set
