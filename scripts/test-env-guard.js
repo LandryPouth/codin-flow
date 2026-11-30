@@ -44,7 +44,9 @@ process.env.CLAUDECODE = "1";
 
 // Run from a Herdr pane, `worktree add` would open every fixture worktree in the
 // developer's real Herdr sidebar (herdr.js). The suite never talks to a real
-// Herdr; herdr.test.js hands its fake one an explicit env.
+// Herdr; herdr.test.js hands its fake one an explicit env. herdr.js also stays
+// off under `node --test` (NODE_TEST_CONTEXT), so a test file run without this
+// guard cannot reach it either.
 for (const name of Object.keys(process.env)) {
   if (name.startsWith("HERDR_")) delete process.env[name];
 }
