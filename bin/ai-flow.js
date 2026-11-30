@@ -111,6 +111,7 @@ const { archiveCommand } = require("./lib/archive");
 const { ciCommand } = require("./lib/ci");
 const { pluginCommand } = require("./lib/plugin");
 const { worktreeCommand, storyWorkElsewhere, sayDeployTodos } = require("./lib/worktree");
+const { vaultCommand } = require("./lib/vault-command");
 
 // `verify --story` run from a checkout that is not where the story's work is
 // would prove this checkout's copy — green on the wrong tree, recorded as
@@ -1093,6 +1094,8 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
     reverify: flags.has("--reverify"),
     cwd,
   });
+} else if (command === "vault") {
+  vaultCommand({ commandArgs, flags, cwd });
 } else if (command === "ship") {
   shipCommand({ getFlagValue, flags, cwd });
 } else if (command === "protect") {
