@@ -284,6 +284,21 @@ function readRecords(checkout) {
 // (the worktree was removed while serve ran) is never recreated.
 // A record whose pid is dead is dropped on every write, so records of a serve
 // that was killed (no exit handler ran) never pile up.
+// Temp copies (`<record>.<pid>.tmp`) a write that died before its rename left
+// beside the record: dropped with it, or they would keep the worktree dirty.
+function removeStaleTemps(file) {
+  const prefix = `${path.basename(file)}.`;
+  let names = [];
+  try {
+    names = fs.readdirSync(path.dirname(file));
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (name.startsWith(prefix) && /^\d+\.tmp$/.test(name.slice(prefix.length))) fs.rmSync(path.join(path.dirname(file), name), { force: true });
+  }
+}
+
 function writeRecords(checkout, records) {
   const list = records.filter((record) => isAlive(record.pid));
   const file = recordPath(checkout);
@@ -291,6 +306,7 @@ function writeRecords(checkout, records) {
   if (list.length === 0) {
     const { createdDir } = readRecordFile(checkout);
     fs.rmSync(file, { force: true });
+    removeStaleTemps(file);
     if (createdDir === true) {
       try {
         fs.rmdirSync(dir); // only when empty: anything else in it stays
@@ -305,8 +321,8 @@ function writeRecords(checkout, records) {
   fs.mkdirSync(dir, { recursive: true });
   // A temp file renamed over the record: a reader never sees it half written.
   const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, `${JSON.stringify({ version: 1, createdDir, processes: list }, null, 2)}\n`);
   try {
+    fs.writeFileSync(temp, `${JSON.stringify({ version: 1, createdDir, processes: list }, null, 2)}\n`);
     fs.renameSync(temp, file);
   } catch (err) {
     fs.rmSync(temp, { force: true });
@@ -363,7 +379,12 @@ function successorsIn(checkout, read) {
   return (stubborn) => {
     const reservations = stubborn.filter((record) => record.reserved);
     if (reservations.length === 0) return [];
-    const now = withRecordsLock(checkout, () => readRecords(checkout)) || [];
+    let now = [];
+    try {
+      now = withRecordsLock(checkout, () => readRecords(checkout)) || [];
+    } catch {
+      // The lock could not be taken: the stubborn records still get SIGKILL.
+    }
     return now.filter(
       (r) => !r.reserved && !read.some((x) => sameRecord(x, r)) && reservations.some((x) => x.port === r.port) && isRecordedProcess(r),
     );

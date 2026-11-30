@@ -241,3 +241,8 @@ after.
 - P3-5 → D13; `test/worktree.test.js::a stubborn reservation whose server was recorded meanwhile: the server is killed too, never orphaned`.
 - P3-6 → `test/worktree.test.js::stopping a serve that is still reserving its port leaves nothing running` (Linux: serve is held at the records lock, seen through `/proc/<pid>/wchan`; it passes on the round-2 code too — coverage, no fix).
 - P3-7 → D11/D13; rules-and-limits and CHANGELOG Windows limits; the `lstart` comment in `processStartTime`.
+
+### Confirmation of e64ecfb — CONFIRMED, two P3s fixed after
+
+- A records-lock timeout inside `successorsOf` no longer skips the SIGKILL of the stubborn records (the read is caught, `[]`).
+- A temp copy of the record left by a write that died before its rename is serve's, not work: the write is inside the try, a cleared record drops its stale temps, and `realDirtyLines` skips `worktree-processes.json.<pid>.tmp`. Test: "a temp copy of the record left by a crashed write is not uncommitted work".

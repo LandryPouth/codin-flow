@@ -401,10 +401,13 @@ function worktreeList({ cwd }) {
 // it holds.
 const SERVE_RECORD = RECORD_FILE.split(path.sep).join("/");
 const SERVE_RECORD_DIR = path.dirname(SERVE_RECORD);
+const isServeRecordTemp = (name) => new RegExp(`^${path.basename(SERVE_RECORD).replace(/\./g, "\\.")}\\.\\d+\\.tmp$`).test(name);
 function holdsOnlyServeRecord(wtPath) {
   try {
     const names = fs.readdirSync(path.join(wtPath, SERVE_RECORD_DIR));
-    return names.length === 1 && names[0] === path.basename(SERVE_RECORD);
+    // The record, and any temp copy a crashed write left beside it.
+    const serveFiles = names.filter((name) => name === path.basename(SERVE_RECORD) || isServeRecordTemp(name));
+    return names.length > 0 && serveFiles.length === names.length;
   } catch {
     return false;
   }
@@ -416,7 +419,8 @@ function realDirtyLines(wtPath) {
     .filter((line) => {
       const p = line.slice(3).replace(/\/$/, "").replace(/^"|"$/g, "");
       if (p === SERVE_RECORD_DIR && line.startsWith("??")) return !holdsOnlyServeRecord(wtPath);
-      return !MANAGED_LINKS.includes(p) && p !== SERVE_RECORD;
+      const tempOfRecord = path.dirname(p) === SERVE_RECORD_DIR && isServeRecordTemp(path.basename(p));
+      return !MANAGED_LINKS.includes(p) && p !== SERVE_RECORD && !tempOfRecord;
     });
 }
 

@@ -1157,6 +1157,21 @@ test('an untracked .coding-flow/ that holds only the record is not uncommitted w
   assert.ok(!fs.existsSync(wt));
 });
 
+// Confirmation of round 3: a write that died between the temp file and the
+// rename leaves `worktree-processes.json.<pid>.tmp`; that is serve's, not work.
+test('a temp copy of the record left by a crashed write is not uncommitted work', (t) => {
+  const { base, repo } = freshRepo(t);
+  const wt = addStoryWorktree(base, repo, 'story-08');
+  const dir = path.join(wt, '.coding-flow');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'worktree-processes.json'), JSON.stringify({ createdDir: true, processes: [] }));
+  fs.writeFileSync(path.join(dir, 'worktree-processes.json.4242.tmp'), '{"version":1,');
+  assert.match(execFileSync('git', ['status', '--porcelain'], { cwd: wt, encoding: 'utf8' }), /\?\? \.coding-flow\//);
+  const remove = cli(repo, ['remove', 'story-08']);
+  assert.equal(remove.code, 0, remove.output);
+  assert.ok(!fs.existsSync(wt));
+});
+
 // A git checkout of its own with a `.coding-flow/` and the paths the serve
 // tests below read and write.
 function servedDir(t, prefix) {
