@@ -259,7 +259,9 @@ function bodyStart(text, from) {
       return index;
     }
 
-    if (afterArrow && parens === 0) {
+    // Anything but `{` after `=>` is an expression body, at any paren depth:
+    // an arrow inside a call (`xs.map((x) => x)`) must not run on to a later `{`.
+    if (afterArrow) {
       return null;
     }
 

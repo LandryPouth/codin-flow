@@ -147,3 +147,11 @@ The reviewer ran the documented flows in a sandbox: init `--adopt`, a real `work
 - [x] P3 — A hung hook's children outlive the timeout (fixed: one sentence in the `vault.gitTimeoutSec` row of `docs/rules-and-limits.md`).
 - [x] P3 — Files written but not committed are never retried by export (fixed: the error now says to commit them in the vault by hand).
 - [x] P3 — Two spec sentences were stale: "never runs git" and "that file alone is committed" (fixed: `spec.md`).
+
+### Verify — complexity gate
+
+Every test passed; the enforced function-size gate failed on two items in `bin/lib/worktree.js` (`.coding-flow/runs/2026-11-29T23-51-59-356Z-verify.json`).
+
+- [x] `:973` `anonymous_59` 52 → 167: a misreading, not growth. `bodyStart` (`bin/lib/complexity.js`) only gave up on an expression arrow at paren depth 0, so `dirty.map((line) => …)` inside `fail(` scanned on to the land-lock callback's `{`. Anything but `{` after `=>` is now an expression body at any depth, and the caller's indentation rule measures it (1 line). Test: `test/complexity.test.js` "an expression arrow inside a call is one line, whatever braces follow it" (failed before the fix: end 7, not 3).
+- [x] `:1020` the land-lock callback 119 → 120: real growth. The fresh path's cleanup-and-announce moved into `landAndAnnounce`; same calls, same order. Now 118.
+- Measured with the gate's own `evaluateComplexity` and `measureFile` on a fresh lcov of `test/worktree*.test.js`, `functionSize: { max: 80, enforce: true }`: no item; `:973` 1 line, `:1020` 118.

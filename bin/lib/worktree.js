@@ -1133,9 +1133,7 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
           );
         }
 
-        const fresh = landCleanupAndRead(root, match, branch, found, "fresh");
-        announceLanded(root, branch, found);
-        return fresh;
+        return landAndAnnounce(root, match, branch, found);
       },
       { waitTimeoutMs, staleMs },
     );
@@ -1143,6 +1141,13 @@ function worktreeLand(name, { cwd, story, dryRun = false }) {
     fail(err.message);
   }
   recordLand(landed, { root });
+}
+
+// The normal path's end: cleanup (reading the vault's row first), then the announce.
+function landAndAnnounce(root, match, branch, found) {
+  const fresh = landCleanupAndRead(root, match, branch, found, "fresh");
+  announceLanded(root, branch, found);
+  return fresh;
 }
 
 function announceLanded(root, branch, found) {
