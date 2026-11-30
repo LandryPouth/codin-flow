@@ -191,6 +191,33 @@ test('a successful land sends story.landed once', (t) => {
   assert.ok(!fs.existsSync(m.logFile), 'a notifier that succeeded logs nothing');
 });
 
+// Story 19-11 meets 26-10: a fast-forward land on the story's own fresh verify
+// skips the re-verify, and still sends story.landed once, its report the reused
+// proof as recorded in the target.
+test('a land that reuses the story proof (no re-verify) sends story.landed once, naming that proof', (t) => {
+  const m = machine(t);
+  const rec = recorder(m);
+  m.writeUserConfig({ notify: { command: rec.command } });
+  const { repo, storyWt } = readyToLand(t, m);
+  const verified = cli(storyWt, ['verify', '--story', 'epics/epic-01/story-01'], m.env);
+  assert.equal(verified.code, 0, verified.output);
+  commitAll(storyWt, 'chore: capture the real story verify');
+
+  const landed = cli(repo, ['worktree', 'land', 'story-01'], m.env);
+  assert.equal(landed.code, 0, landed.output);
+  assert.match(landed.stdout, /re-verify skipped/);
+
+  const events = received(rec.out);
+  assert.equal(events.length, 1, 'the command runs once');
+  assert.equal(events[0].event, 'story.landed');
+  assert.equal(events[0].story, 'epics/epic-01/story-01');
+  const runsDir = path.join(repo, '.coding-flow', 'runs');
+  const [record] = fs.readdirSync(runsDir).filter((name) => name.endsWith('-land.json'))
+    .map((name) => JSON.parse(fs.readFileSync(path.join(runsDir, name), 'utf8')));
+  assert.equal(record.provedBy.reused, true);
+  assert.equal(events[0].report, record.provedBy.evidence, 'the report is the reused proof');
+});
+
 test('a hanging command is killed and logged, exit code unchanged', POSIX_SHELL, (t) => {
   const m = machine(t);
   const pidFile = path.join(m.base, 'child.pid');
