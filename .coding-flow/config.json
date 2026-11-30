@@ -3,6 +3,7 @@
   "storage": "local",
   "branchPerEpic": true,
   "autoMergeEpic": false,
+  "ship": "story",
   "skills": "plugin",
   "install": "minimal",
   "target": "claude",
