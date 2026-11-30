@@ -63,3 +63,14 @@ Decisions:
 - [x] **P2 — SIGPIPE and SIGUSR1 lose their `signal`** (`group-run.js:53-58`: Node ignores SIGPIPE, SIGUSR1 starts the inspector). Fix: pass the signal name over fd 3 and set `result.signal`; or say it in the claim.
 - [x] **P3 — the command is in a background process group**: `/dev/tty` prompts get SIGTTIN; Ctrl-Z and Ctrl-\ not forwarded. Fix: forward SIGQUIT; document the `/dev/tty` limit.
 - [x] **P3 — an inherited `CODING_FLOW_GROUP_NODE_OPTIONS` becomes `NODE_OPTIONS`** (`validation-run.js:455-459`). Fix: always delete it from the env before copying.
+
+### Round 2 — PASS (lens: the fd-3 channel and the new verdict)
+
+No P0/P1: fd 3 not inherited, a normal finish leaves a daemon alone (as documented), overflow stops left children, both key mutations killed, every verdict caller reads a timeout as a fail. Fix before round 3:
+
+- [ ] **P2 — the docs give the wrong `/dev/tty` mechanism**: `detached: true` is `setsid()`, so the command has no controlling terminal and opening `/dev/tty` fails (ENXIO) at once — not SIGTTIN. A tty prompt (ssh/gpg passphrase, `npm login`) now fails instead of asking. Fix: reword the five places (group-run.js header, comment above `killTree`, rules-and-limits row, CHANGELOG, Result) and say it is a change to a normally finishing command.
+- [ ] **P2 — red-at-base still reads `exitCode`, not the verdict** (`red-at-base.js:957, 974`): a timed-out HEAD or base whose shell exited 0 is read as finished. Fix: a `timedOut` check before both `exitCode` checks ("did not finish …, an unfinished run is not a red"); tests with `sleeper & exit 0` on each side.
+- [ ] **P3 — a forged `pgid` line wins** (`readGroupChannel`, via `/proc/$PPID/fd/3`): keep only the first `pgid` and the first `signal`.
+- [ ] **P3 — a SIGTERM before the handlers are installed** (`group-run.js main`): install them before `spawn`, guarded on `pgid`.
+- [ ] **P3 — pgid reuse comment**: say "in practice" for the overflow case.
+- [ ] **P3 — test cleanup**: read `pidsIn(dir)` inside `finally`.
