@@ -1075,3 +1075,108 @@ test("watch and merge re-reads an UNKNOWN merge state once, and holds on a persi
     assert.match(res.out, /The PR is left open/, label);
   }
 });
+
+// Story 36-04: the fake gh answers like GitHub. Raw rollup entries (with a
+// `__typename`) reach the watch as GitHub sends them.
+const watchShip = (t, extra) => {
+  const sb = sandbox(t, baseState({ planLimit: true, ...extra }), { config: { ship: "story" } });
+  storyBranch(sb, "story-01-01-a");
+  Object.assign(sb.env, { CODING_FLOW_WATCH_TIMEOUT_MS: MERGE_TIMEOUT_MS, CODING_FLOW_WATCH_MAX_POLLS: "3" });
+  return { sb, res: cli(sb, ["ship"]) };
+};
+const RUN_OK = { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" };
+
+test("watch and merge reads a StatusContext in ERROR, FAILURE or PENDING as red or pending, never green", { skip }, (t) => {
+  for (const [state, pattern] of [
+    ["ERROR", /not every check is green — ci\/legacy \(fail\)/],
+    ["FAILURE", /not every check is green — ci\/legacy \(fail\)/],
+    ["PENDING", /the checks were still running at the time limit/],
+  ]) {
+    const { sb, res } = watchShip(t, { prChecks: [RUN_OK, { __typename: "StatusContext", context: "ci/legacy", state }] });
+    assert.equal(res.code, 0, res.out);
+    assert.equal(sb.prCalls("merge").length, 0, `${state}: not merged`);
+    assert.match(res.out, pattern, state);
+    assert.match(res.out, /The PR is left open/, state);
+  }
+
+  // The control: the same shapes, all green, do merge.
+  const { sb, res } = watchShip(t, { prChecks: [RUN_OK, { __typename: "StatusContext", context: "ci/legacy", state: "SUCCESS" }] });
+  assert.equal(sb.prCalls("merge").length, 1, res.out);
+  assert.match(res.out, /Watch and merge: all 2 check\(s\) green — merged into "main"/);
+});
+
+test("watch and merge merges nothing on a check run TIMED_OUT, ACTION_REQUIRED, STARTUP_FAILURE, CANCELLED, QUEUED or WAITING", { skip }, (t) => {
+  for (const [run, pattern] of [
+    [{ status: "COMPLETED", conclusion: "TIMED_OUT" }, /windows \(fail\)/],
+    [{ status: "COMPLETED", conclusion: "ACTION_REQUIRED" }, /windows \(fail\)/],
+    [{ status: "COMPLETED", conclusion: "STARTUP_FAILURE" }, /windows \(fail\)/],
+    [{ status: "COMPLETED", conclusion: "CANCELLED" }, /windows \(cancel\)/],
+    [{ status: "QUEUED", conclusion: "" }, /the checks were still running at the time limit/],
+    [{ status: "WAITING", conclusion: "" }, /the checks were still running at the time limit/],
+  ]) {
+    const { sb, res } = watchShip(t, { prChecks: [RUN_OK, { __typename: "CheckRun", name: "windows", ...run }] });
+    const label = JSON.stringify(run);
+    assert.equal(res.code, 0, res.out);
+    assert.equal(sb.prCalls("merge").length, 0, `${label}: not merged`);
+    assert.match(res.out, pattern, label);
+    assert.match(res.out, /The PR is left open/, label);
+  }
+});
+
+test("watch and merge restarts the two-green streak at a pending poll: merged at the fourth poll, not the third", { skip }, (t) => {
+  const PASS = { name: "test", bucket: "pass" };
+  const sb = sandbox(t, baseState({ planLimit: true, prChecksSeq: [[PASS], [{ name: "test", bucket: "pending" }], [PASS]] }), { config: { ship: "story" } });
+  storyBranch(sb, "story-01-01-a");
+  sb.env.CODING_FLOW_WATCH_TIMEOUT_MS = MERGE_TIMEOUT_MS;
+
+  const res = cli(sb, ["ship"]);
+
+  assert.equal(res.code, 0, res.out);
+  assert.equal(sb.prCalls("merge").length, 1, res.out);
+  // Green, pending (streak reset), green (1), green (2): a streak carried
+  // across the pending poll would have merged at the third.
+  assert.equal(pollsBeforeMerge(sb), 4, "the streak restarted at the pending poll");
+});
+
+// The fake itself, called as `gh pr merge` would be.
+function fakeMerge(t, state, extraArgs = []) {
+  const sb = sandbox(t, state);
+  const res = spawnSync(path.join(sb.dir, "bin", "gh"), ["pr", "merge", "story-01-01-a", "--merge", ...extraArgs], { cwd: sb.repo, env: sb.env, encoding: "utf8" });
+  const saved = JSON.parse(fs.readFileSync(path.join(sb.dir, "gh-state.json"), "utf8"));
+  return { code: res.status, stderr: res.stderr, saved };
+}
+
+test("the fake gh pr merge fails as GitHub does on a MERGED, CLOSED, DIRTY or BLOCKED PR, and merges a clean open one", { skip }, (t) => {
+  for (const [extra, pattern] of [
+    [{ mergedPrs: { "story-01-01-a": { base: "main", number: 7, head: "c".repeat(40) } } }, /was already merged/],
+    [{ closedPrs: ["story-01-01-a"] }, /can't be merged because it is closed/],
+    [{ mergeState: "DIRTY" }, /is not mergeable: the merge commit cannot be cleanly created/],
+    [{ mergeState: "BLOCKED" }, /is not mergeable: the base branch policy prohibits the merge/],
+    [{ mergeStateSeq: ["BLOCKED", "CLEAN"] }, /the base branch policy prohibits the merge/],
+  ]) {
+    const label = JSON.stringify(extra);
+    const { code, stderr, saved } = fakeMerge(t, baseState({ openPrs: ["story-01-01-a"], ...extra }));
+    assert.notEqual(code, 0, `${label}: refused`);
+    assert.match(stderr, pattern, label);
+    if (!extra.mergedPrs) assert.equal((saved.mergedPrs || {})["story-01-01-a"], undefined, `${label}: nothing recorded as merged`);
+    if (extra.mergeStateSeq) assert.deepEqual(saved.mergeStateSeq, ["BLOCKED", "CLEAN"], "the merge peeks the merge state, never consumes it");
+  }
+  for (const extra of [{ mergedPrs: { "story-01-01-a": { base: "main", number: 7, head: "c".repeat(40) } } }, { closedPrs: ["story-01-01-a"] }]) {
+    assert.notEqual(fakeMerge(t, baseState(extra), ["--auto"]).code, 0, `${JSON.stringify(extra)}: --auto refused too`);
+  }
+
+  const clean = fakeMerge(t, baseState({ openPrs: ["story-01-01-a"] }));
+  assert.equal(clean.code, 0, clean.stderr);
+  assert.ok(clean.saved.mergedPrs["story-01-01-a"], "a clean open PR merges");
+  const second = fakeMerge(t, clean.saved);
+  assert.notEqual(second.code, 0, "a second merge of the same PR is refused");
+});
+
+test("watch and merge reports GitHub refusing a PR that turned DIRTY between its read and the merge", { skip }, (t) => {
+  const { sb, res } = watchShip(t, { prChecks: [{ name: "test", bucket: "pass" }], mergeStateSeq: ["CLEAN", "DIRTY"] });
+  assert.equal(res.code, 0, res.out);
+  assert.equal(sb.prCalls("merge").length, 1, "the merge was tried once");
+  assert.match(res.out, /merge failed — X Pull request acme\/app#7 is not mergeable: the merge commit cannot be cleanly created/);
+  assert.match(res.out, /The PR is left open/);
+  assert.doesNotMatch(res.out, /merged into "main"/);
+});

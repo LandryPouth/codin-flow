@@ -33,6 +33,13 @@
 // <branch> --json mergeStateStatus` before it merges: `state.mergeStateSeq`
 // one answer per read (the last one repeats), else `state.mergeState`
 // (default CLEAN), or `state.mergeStateError` fails that read.
+// Story 36-04: a check in `state.prChecks`/`prChecksSeq` that already has a
+// `__typename` is a raw rollup entry, answered as is: a `StatusContext`
+// ({ context, state }) or a `CheckRun` with any status and conclusion GitHub
+// sends (TIMED_OUT, ACTION_REQUIRED, QUEUED, WAITING…). `pr merge` refuses as
+// GitHub does a PR already MERGED or CLOSED, and, outside `--auto`, one whose
+// merge state (the next `mergeStateSeq` answer, not consumed, else
+// `state.mergeState`) is DIRTY or BLOCKED.
 
 const fs = require("fs");
 const os = require("os");
@@ -94,7 +101,9 @@ function pushedTip(branch) {
 }
 
 // A `{ name, bucket }` check as GitHub's statusCheckRollup reports a check run.
-function asRollup({ name, bucket }) {
+function asRollup(check) {
+  if (check.__typename) return check;
+  const { name, bucket } = check;
   const conclusion = { pass: "SUCCESS", fail: "FAILURE", skipping: "SKIPPED", cancel: "CANCELLED" }[bucket] || "";
   return { __typename: "CheckRun", name, status: bucket === "pending" ? "IN_PROGRESS" : "COMPLETED", conclusion };
 }
@@ -112,6 +121,20 @@ function recordMerge(branch, head) {
   }
   state.mergedPrs = { ...(state.mergedPrs || {}), [branch]: { base: "main", number: 7, head } };
   save();
+}
+
+// Why GitHub refuses to merge (or arm) the PR of `branch`, or null — the
+// messages `gh pr merge` prints. The merge state is peeked, never consumed: the
+// watch's own read of `mergeStateStatus` is what moves `mergeStateSeq` on.
+function mergeRefusal(branch, auto) {
+  if ((state.mergedPrs || {})[branch]) return `! Pull request acme/app#7 (${branch}) was already merged`;
+  if ((state.closedPrs || []).includes(branch)) return `X Pull request acme/app#8 (${branch}) can't be merged because it is closed`;
+  if (auto) return null;
+  const seq = state.mergeStateSeq;
+  const mergeState = Array.isArray(seq) && seq.length > 0 ? seq[0] : state.mergeState || "CLEAN";
+  if (mergeState === "DIRTY") return "X Pull request acme/app#7 is not mergeable: the merge commit cannot be cleanly created.";
+  if (mergeState === "BLOCKED") return "X Pull request acme/app#7 is not mergeable: the base branch policy prohibits the merge.";
+  return null;
 }
 
 if (args[0] === "--version") out("gh version 2.99.0 (fake)");
@@ -227,6 +250,8 @@ if (args[0] === "pr") {
   }
   if (args[1] === "merge") {
     if (state.mergeError) fail(state.mergeError);
+    const refusal = mergeRefusal(args[2], args.includes("--auto"));
+    if (refusal) fail(refusal);
     const pinned = args.includes("--match-head-commit") ? args[args.indexOf("--match-head-commit") + 1] : null;
     if (pinned && pinned !== (state.mergeHead || pushedTip(args[2]))) {
       fail("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)");
