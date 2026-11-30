@@ -109,7 +109,8 @@ test("init: a project's own repository is refused, even with --adopt: .coding-fl
   assert.equal(configOf(dir), null);
 });
 
-test('init: a Windows path is refused with the /mnt equivalent', (t) => {
+// Off Windows only: on win32 a C:\ path is a native path, and pathProblem lets it through.
+test('init: a Windows path is refused with the /mnt equivalent', { skip: process.platform === 'win32' }, (t) => {
   const dir = scratch(t);
   const res = vault(dir, ['init', 'C:\\Users\\me\\vault']);
   assert.equal(res.code, 1);
