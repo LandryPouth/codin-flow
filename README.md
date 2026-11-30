@@ -314,6 +314,16 @@ Worktrees are placed as **siblings** (`../<repo>-worktrees/<name>`), not inside 
 
 **A story's app has an address** — `ai-flow serve -- pnpm dev` (or `-- next dev -p {port} -H {host}`) runs the dev server on a port that belongs to the checkout (`serve.ports`, default `3100-3199`; the same worktree keeps the same port), asks it to listen on `127.0.0.1` only (`PORT`, `HOST`, `HOSTNAME`), prints `serve: http://127.0.0.1:<port>` once it answers, and warns when it listens on every interface. `worktree remove` and `land` stop what it started — only that, checked by start time (and, on Linux, cwd); where the start time cannot be read, as on Windows, nothing is signalled — and `ai-flow serve --list` shows what runs where.
 
+**A vault that keeps what every project learned** (optional, off by default) — one Markdown folder you own, readable in Obsidian, outside every repository:
+
+```bash
+ai-flow vault init ~/notes/vault --adopt   # records the path in ~/.config/coding-flow/config.json
+ai-flow vault status                       # on or off, and which source decided
+ai-flow vault export                       # one row per done story not in the vault yet
+```
+
+Once a vault is provided, every `worktree land` (and `autoland`) appends a row to `coding-flow/projects/<alias>/landed/<yyyy-mm>.md` — rounds, verdicts, P0–P3 counts, PR, proof, duration — and a sanitized event to `events/<yyyy-mm>.jsonl`. Only `coding-flow/` is written; when the vault is its own git repository, those files alone are committed, never pushed. What leaves the project is an allowlist (slugs, counts, titles, repo-relative paths) checked by the secret detector; a vault failure never fails the land. `AI_FLOW_VAULT=<path>` names an initialized vault for one shell, `AI_FLOW_VAULT=0` turns it off; a project's own repository is never a vault, and a vault's git hooks never hold a land (every call is bounded). Limits: [`docs/rules-and-limits.md`](docs/rules-and-limits.md#vault-story-21-02-opt-in).
+
 **One PR per feature** — from a worktree or any feature branch, `ship` commits any
 dirty tree (behind the same secret scan as `harness check --quick`), pushes, and
 opens **one** idempotent PR against the base (via `gh` if available):

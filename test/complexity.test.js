@@ -105,6 +105,24 @@ test('an inline callback that starts mid-line is measured whole', (t) => {
   assert.equal(fn.length, 4);
 });
 
+test('an expression arrow inside a call is one line, whatever braces follow it', (t) => {
+  const source = [
+    'function f(dirty) {',
+    '  report(',
+    '    dirty.map((line) => `  ${line}`).join("\\n"),',
+    '  );',
+    '  return wrap(() => {',
+    '    return 1;',
+    '  });',
+    '}',
+    '',
+  ].join('\n');
+  const [, arrow] = measure(t, 'src/arrow.js', source, 'SF:src/arrow.js\nFN:1,f\nFN:3,(anonymous_1)\nend_of_record\n');
+
+  assert.equal(arrow.end, 3);
+  assert.equal(arrow.length, 1);
+});
+
 test('braces inside strings, templates, comments and regexes do not end a function', (t) => {
   const source = [
     'function tricky() {',

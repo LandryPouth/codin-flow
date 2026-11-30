@@ -15,7 +15,7 @@ const LIB = path.join(__dirname, '..', 'bin', 'lib');
 
 const CORE = [
   'archive-members', 'audit', 'claim', 'complexity', 'config', 'context', 'coverage', 'coverage-gate', 'destructive', 'destructive-29-03', 'destructive-judge-29-03', 'detect', 'diff-base',
-  'diff-scope', 'epic-index', 'evidence', 'guard', 'harness', 'harness-config', 'harness-report',
+  'diff-scope', 'epic-index', 'evidence', 'group-run', 'guard', 'harness', 'harness-config', 'harness-report',
   'identity', 'mutation', 'policy', 'policy-drift', 'policy-fingerprint', 'read-memo', 'red-at-base', 'report', 'risk', 'rules-registry', 'scan', 'scan-imports',
   'security-policy', 'shell-writes', 'shell-writes-29-03', 'spec-drift', 'story', 'test-tokens', 'util', 'validation-run',
 ];
@@ -34,6 +34,8 @@ const LAYER = [
   'worktree-plan', 'herdr',
   // story 35-02: ai-flow serve; worktree remove and land stop what it recorded
   'serve',
+  // story 21-02: the opt-in vault; worktree land calls it
+  'vault', 'vault-command', 'vault-land', 'vault-sanitize',
   // install, platform wiring and CLI plumbing: not needed to guard or prove
   'bootstrap', 'ci', 'codex-probe', 'codex-settings', 'commands', 'hook',
   'opencode', 'opencode-config', 'rules', 'settings', 'trace', 'uninstall', 'unwire', 'usage',
