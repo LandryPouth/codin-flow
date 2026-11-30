@@ -95,6 +95,34 @@ shrinks to 36-01's own commit.
    the throw starts with the fast-forward; skipped on win32), plus
    "tree-proved main: a proof check that throws is not proved, and says why".
 
+### Review round 1 fixes
+
+- **P1 — the story worktree's run files are read too.** `targetRanTree` is back to
+  the ledger + runs collection only; a new `unreadableRunBlocks(root, storyRoot,
+  tree, policy)` in `reusableStoryProof` runs `unreadableRunsOf` on the target
+  and on the story worktree (once when they are the same path). With
+  `.coding-flow/runs/` gitignored, a later unparseable verify of the proved tree
+  in the story worktree now forces the re-verify. Test: `test/worktree-land-proof-reuse.test.js`
+  "an unparseable run file in the story worktree naming the landed tree means a
+  re-verify (runs gitignored)" (red before: land printed `re-verify skipped`).
+- **P3 — duplicate tree tokens.** `test/proof-reuse-in-process.test.js`
+  "judgeTree: an unparseable run file naming two different trees cannot tell its
+  tree: not proved" (the first names another tree); it kills the `values.size >= 1`
+  mutation (checked on a copy).
+- **P3 — a ledger entry no longer vouches for a corrupt file.** `unreadableRunsOf`
+  reads the ledger when a file is unreadable; an unreadable file the ledger has an
+  entry for gets `treeToken`/`policyFingerprint` null (cannot tell). Test
+  "judgeTree and reusableStoryProof: a corrupt run file with a ledger entry cannot
+  tell its tree, even naming another" (controls without the ledger line in the same test).
+- **P3 — land says which file forced the re-verify:** `re-verify needed: run file
+  <file> in the target|the story worktree cannot be read and may be a verify of
+  tree <12>`. Asserted in the target test and the story-worktree test. (The
+  best-effort "already landed" retry path prints it too when it applies.)
+
+The three red-before tests (P1, ledger, the target log assertion) failed on a copy
+of the round-0 HEAD with the new test files and pass after; the duplicate-token
+test passes on both (the code was right) and fails under the mutation.
+
 All ten new criterion tests were red on the pre-change tree (a copy of HEAD with
 the new test files) and are green after; the controls pass on both.
 
@@ -103,7 +131,7 @@ the new test files) and are green after; the controls pass on both.
 
 ### Round 1 — FAIL (lens: can a proof still be reused when it should not be?)
 
-- [ ] **P1 — an unreadable verify in the story worktree does not block reuse.** `reusableStoryProof` / `targetRanTree` call `unreadableRunsOf` only on the target. With `.coding-flow/runs/` gitignored (this repo's default), a later red-but-unparseable verify of tree T in the story worktree is skipped and the earlier green one reused (reproduced: land printed `re-verify skipped`). Fix: `reusableStoryProof` returns null when `unreadableRunsOf(storyRoot, tree, policy)` is non-empty; land test with `ignoreRuns: true` planting the file in the story worktree; docs/CHANGELOG mention the story worktree's runs.
-- [ ] **P3 — the duplicate-token rule has no test** (mutation `values.size >= 1` survives). Add a judgeTree case with two different `treeToken` values, the first another tree.
-- [ ] **P3 — a ledger entry can vouch for a file now corrupt and naming another tree.** Treat an unreadable file that has a ledger entry as "cannot tell".
-- [ ] **P3 — land says nothing when an unreadable file forces a re-verify.** Log the file, as pre-push does.
+- [x] **P1 — an unreadable verify in the story worktree does not block reuse.** `reusableStoryProof` / `targetRanTree` call `unreadableRunsOf` only on the target. With `.coding-flow/runs/` gitignored (this repo's default), a later red-but-unparseable verify of tree T in the story worktree is skipped and the earlier green one reused (reproduced: land printed `re-verify skipped`). Fix: `reusableStoryProof` returns null when `unreadableRunsOf(storyRoot, tree, policy)` is non-empty; land test with `ignoreRuns: true` planting the file in the story worktree; docs/CHANGELOG mention the story worktree's runs.
+- [x] **P3 — the duplicate-token rule has no test** (mutation `values.size >= 1` survives). Add a judgeTree case with two different `treeToken` values, the first another tree.
+- [x] **P3 — a ledger entry can vouch for a file now corrupt and naming another tree.** Treat an unreadable file that has a ledger entry as "cannot tell".
+- [x] **P3 — land says nothing when an unreadable file forces a re-verify.** Log the file, as pre-push does.

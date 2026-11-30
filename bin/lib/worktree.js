@@ -1211,6 +1211,9 @@ function reusableStoryProof(root, storyRoot, verifyEntry) {
   if (tree !== verifyEntry.treeToken || policy !== verifyEntry.policyFingerprint || targetRanTree(root, tree, policy, verifyEntry)) {
     return null;
   }
+  if (unreadableRunBlocks(root, storyRoot, tree, policy)) {
+    return null;
+  }
 
   try {
     const source = path.join(storyRoot, verifyEntry.file);
@@ -1229,14 +1232,28 @@ function reusableStoryProof(root, storyRoot, verifyEntry) {
 
 // True when the target holds a verify of this tree and policy that is not the
 // story's own run (same file and, when known, the same content id).
-// Story 36-01: a verify run file there that cannot be read counts as such a run
-// when it names this tree, or its tree cannot be told — it did not pass.
 function targetRanTree(root, tree, policy, verifyEntry) {
   const own = (entry) => entry.file === verifyEntry.file && (!verifyEntry.id || entry.id === verifyEntry.id);
-  const ran = collectAll(root).some(
+  return collectAll(root).some(
     (entry) => entry.type === "verify" && entry.treeToken === tree && entry.policyFingerprint === policy && !own(entry),
   );
-  return ran || unreadableRunsOf(root, tree, policy).length > 0;
+}
+
+// Story 36-01: a verify run file that cannot be read, in the target or in the
+// story worktree (its runs are often gitignored, so a later red run there is
+// never in the target), counts as a run of this tree that did not pass when it
+// names this tree or its tree cannot be told. The first one is said.
+function unreadableRunBlocks(root, storyRoot, tree, policy) {
+  const checkouts = samePath(root, storyRoot) ? [root] : [root, storyRoot];
+  for (const checkout of checkouts) {
+    const [run] = unreadableRunsOf(checkout, tree, policy);
+    if (run) {
+      const where = checkout === root ? "the target" : "the story worktree";
+      log(`re-verify needed: run file ${run.file} in ${where} cannot be read and may be a verify of tree ${tree.slice(0, 12)}`);
+      return true;
+    }
+  }
+  return false;
 }
 
 // Story 19-11: what proved the landed tree, written next to the target's other

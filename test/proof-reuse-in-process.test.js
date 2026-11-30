@@ -361,6 +361,37 @@ test('judgeTree: an unparseable run file of another tree, or of another policy, 
   assert.equal(judgeTree(repo, '').proved, true);
 });
 
+// Review round 1: raw text naming two different trees cannot tell which one it
+// was a run of — the first naming another tree does not clear this one.
+test('judgeTree: an unparseable run file naming two different trees cannot tell its tree: not proved', (t) => {
+  const { repo } = repoFixture(t);
+  assert.equal(verify(repo).status, 0);
+  const file = '.coding-flow/runs/2026-06-01T00-00-00-000Z-verify.json';
+  fs.writeFileSync(path.join(repo, file), `{ "provenance": { "git": { "treeToken": "${'f'.repeat(40)}" } }, "x": { "treeToken": "${currentTreeToken(repo)}"`);
+  assert.match(judgeTree(repo, '').reason, /cannot be read/);
+});
+
+// Review round 1: a run file the ledger recorded, now corrupt: what its raw text
+// still names is not trusted (the ledger saw another run there), its tree cannot be told.
+test('judgeTree and reusableStoryProof: a corrupt run file with a ledger entry cannot tell its tree, even naming another', (t) => {
+  const { repo } = repoFixture(t);
+  assert.equal(verify(repo).status, 0);
+  const file = unreadableRun(repo, { treeToken: 'f'.repeat(40) });
+  assert.equal(judgeTree(repo, '').proved, true, 'no ledger entry: a run of another tree');
+  const recorded = { id: 'bbbbbbbbbbbb', file, type: 'verify', generatedAt: '2026-06-01T00:00:00.000Z', ok: false, treeToken: 'f'.repeat(40) };
+  ledgerLine(repo, recorded);
+  commitAll(repo, 'chore: ledger');
+  assert.equal(judgeTree(repo, '').reason, `run file ${file} cannot be read and may be a verify of tree ${currentTreeToken(repo).slice(0, 12)}`);
+
+  const { repo: target } = repoFixture(t);
+  const entry = provedEntry(target, greenProof(target));
+  unreadableRun(target, { treeToken: 'f'.repeat(40) });
+  assert.ok(reusableStoryProof(target, target, entry), 'no ledger entry: a run of another tree');
+  ledgerLine(target, recorded);
+  commitAll(target, 'chore: ledger');
+  assert.equal(reusableStoryProof(target, target, provedEntry(target, greenProof(target))), null);
+});
+
 test('judgeTree: a run file that is not even readable (a directory) is not proved', (t) => {
   const { repo } = repoFixture(t);
   assert.equal(verify(repo).status, 0);

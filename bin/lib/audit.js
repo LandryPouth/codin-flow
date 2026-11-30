@@ -270,11 +270,19 @@ function unreadableRun(file, root) {
 
 // Story 36-01: the verify run files in `.coding-flow/runs/` that cannot be read
 // and may be a run of this tree under this policy — each names it, or cannot
-// tell. A proof check counts each one as a run that did not pass.
+// tell. A proof check counts each one as a run that did not pass. A file the
+// ledger has an entry for was once readable and is now corrupt: what its raw
+// text still names is not trusted, its tree cannot be told.
 function unreadableRunsOf(root, tree, policy) {
-  return scanRunFiles(root).unreadable.filter(
-    (run) => (!run.treeToken || run.treeToken === tree) && (!run.policyFingerprint || run.policyFingerprint === policy),
-  );
+  const { unreadable } = scanRunFiles(root);
+  if (unreadable.length === 0) {
+    return [];
+  }
+  const ledgered = new Set(readLedger(root).map((entry) => entry.file).filter(Boolean));
+  const maybe = (value, wanted) => !value || value === wanted;
+  return unreadable
+    .map((run) => (ledgered.has(run.file) ? { ...run, treeToken: null, policyFingerprint: null } : run))
+    .filter((run) => maybe(run.treeToken, tree) && maybe(run.policyFingerprint, policy));
 }
 
 // A run entry the ledger already holds: by id, or (story 19-05) by file when the

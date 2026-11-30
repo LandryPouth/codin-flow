@@ -327,6 +327,24 @@ test('an unparseable run file in the target naming the landed tree means a re-ve
   assert.equal(code, 0, output);
   assert.equal(runs(counter), 2, 'the re-verify ran');
   assert.doesNotMatch(output, /re-verify skipped/);
+  assert.match(output, /re-verify needed: run file \.coding-flow\/runs\/2026-06-01T00-00-00-000Z-verify\.json in the target cannot be read/);
+});
+
+// Review round 1: run files gitignored, so a later verify in the story worktree
+// never reaches the target. One there that does not parse and names the proved
+// tree may be a red run after the green proof: land re-verifies, and says why.
+test('an unparseable run file in the story worktree naming the landed tree means a re-verify (runs gitignored)', (t) => {
+  const { repo, storyWt, counter } = setup(t, { ignoreRuns: true });
+  const verified = cli(storyWt, ['verify', '--story', STORY]);
+  assert.equal(verified.code, 0, verified.output);
+  plantUnreadableRun(storyWt, provedTree(storyWt));
+  assert.equal(sh(storyWt, 'git', ['status', '--porcelain']), '', 'the ignored run files leave the worktree clean');
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.equal(runs(counter), 2, 'the re-verify ran');
+  assert.doesNotMatch(output, /re-verify skipped/);
+  assert.match(output, /re-verify needed: run file \S+-verify\.json in the story worktree cannot be read and may be a verify of tree [0-9a-f]{12}/);
 });
 
 test('an unparseable run file in the target whose tree cannot be told means a re-verify', (t) => {
