@@ -21,17 +21,19 @@ const { resolveDiffBase } = require("./diff-base");
 const { isScopedOut } = require("./diff-scope");
 const { getSecretPatterns, findSecretsInContent } = require("./security-policy");
 const { matchesPattern, normalizePortable, canonicalPath } = require("./util");
-const { maskSource, importsOnLine, createResolver } = require("./scan-imports");
+const { maskSource, importsOnLine, statementStart, createResolver } = require("./scan-imports");
 
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const CODE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 const TEST = /\.(?:test|spec|e2e-spec|integration-spec|e2e|cy)\.[cm]?[jt]sx?$|(?:^|\/)__tests__\//;
-const SKIPPED = /(?:^|\/)(?:node_modules|dist|build|coverage|\.next|generated|__generated__|fixtures?|__fixtures__)\/|\.d\.[cm]?ts$|\.min\.js$/;
+const SKIPPED = /(?:^|\/)(?:node_modules|dist|build|coverage|\.next|generated|__generated__|fixtures?|__fixtures__)\/|\.d\.[cm]?ts$|\.min\.[cm]?js$|\.generated\.[cm]?[jt]sx?$/;
+// A generated file says so on its first line: `// @generated`, `/* @generated */`.
+const GENERATED_HEADER = /^\s*(?:\/\/+|\/\*+|\*)\s*@generated\b/;
 
 // What each rule matches and why it can be wrong (`scan --explain <rule>`).
 const RULES = {
   "placeholder.not_implemented": {
-    matches: 'an added `throw new …Error("…not implemented / unimplemented / stub…")` (with or without `new`), or a `throw` of a `NotImplemented…` class, outside a test file',
+    matches: 'an added `throw new …Error("…not implemented…")` or `("…unimplemented…")` (with or without `new`), a message that is only `"stub"`, `"stubbed"` or `"stub: …"`, or a `throw` of a `NotImplemented…` class, outside a test file (by name, or a harness `testGlobs` match such as `test/**`)',
     wrong: "an abstract method meant to be overridden, a deliberate refusal worded the same way, or a real HTTP 501 error class (`NotImplementedException(\"x\")`, `HttpNotImplementedError()`). Suppress it with a reason.",
     fix: "implement it, or remove the branch if the story does not need it",
   },
@@ -46,7 +48,7 @@ const RULES = {
     fix: "fix the path or add the file",
   },
   "test.only": {
-    matches: "an added `.only(`, `.only.each(` or `` .only.each`table` `` (`it`, `test`, `describe`, `context`, `suite`, Playwright's `test.describe.only(`, `test.describe.parallel.only(`, `test.describe.serial.only(`), `fit(` or `fdescribe(` in a test file (`.test.`, `.spec.`, `.cy.`, `__tests__/`…)",
+    matches: "an added `.only(`, `.only.each(` or `` .only.each`table` `` (`it`, `test`, `describe`, `context`, `suite`, Playwright's `test.describe.only(`, `test.describe.parallel.only(`, `test.describe.serial.only(`), `fit(` or `fdescribe(` in a test file (`.test.`, `.spec.`, `.cy.`, `__tests__/`…, or a harness `testGlobs` match such as a Mocha `test/pay.js`)",
     wrong: "a helper that happens to be named `fit` in a test file",
     fix: "remove it: the rest of the file silently stops running",
   },
@@ -58,7 +60,10 @@ class ScanUsageError extends Error {}
 const PLACEHOLDER_THROW = /\bthrow\s+(?:new\s+)?\w*Error\s*\(/g;
 // A class named for the placeholder needs no message: `throw new NotImplementedError()`.
 const PLACEHOLDER_CLASS = /\bthrow\s+(?:new\s+)?\w*NotImplemented\w*\b/;
-const PLACEHOLDER_TEXT = /^\s*\(\s*(["'`])[^"'`]*\b(?:not\s+(?:yet\s+)?implemented|unimplemented|stub(?:bed)?)\b/i;
+// "not implemented" anywhere in the message; "stub" only as the whole message
+// or its label ("stub", "stubbed", "stub: pay"), never inside a sentence
+// ("Cannot restore a stub that was never wrapped").
+const PLACEHOLDER_TEXT = /^\s*\(\s*(["'`])(?:[^"'`]*\b(?:not\s+(?:yet\s+)?implemented|unimplemented)\b|\s*stub(?:bed)?\s*(?:[.!]?\s*\1|:))/i;
 // `test.describe.only(` and `test.describe.parallel|serial.only(` (Playwright),
 // `.only.each(` and `` .only.each`table` `` count; `foo.it.only(` does not.
 const ONLY = /(?<![\w.$])(?:(?:(?:test|it)\.)?(?:it|test|describe|context|suite)\.(?:(?:parallel|serial)\.)?only(?:\.each\s*[(`]|\s*\()|(?:fit|fdescribe)\s*\()/;
@@ -262,17 +267,32 @@ function collectRange(root, range) {
 
 // --- the rules ----------------------------------------------------------------------
 
-const IGNORE = /ai-flow-scan-ignore\s+([\w.]+)(?:\s+--\s*(.*?))?\s*(?:\*\/\s*)?$/;
+// `// ai-flow-scan-ignore <rule> -- <reason>`, also as a block comment and as a
+// JSX one (`{/* … -- reason */}`): the closing `*/` and `}` are not the reason.
+const IGNORE = /ai-flow-scan-ignore\s+([\w.-]+)(?:\s+--\s*(.*?))?\s*(?:\*\/\s*\}?\s*)?$/;
 
-// The suppression for `rule` on the line or the line above: `{ reason, text }`
-// when it gives a reason, `{ reason: null }` when it gives none.
-function suppressionFor(lines, lineNumber, rule) {
-  for (const index of [lineNumber - 1, lineNumber - 2]) {
-    const text = lines[index];
-    const match = text ? IGNORE.exec(text) : null;
-    if (match && match[1] === rule) return { reason: match[2] && match[2].trim() ? match[2].trim() : null, text: text.trim() };
+// The ignore comments on each of `lineNumbers` (1-based) or the line above it:
+// `[{ rule, reason, text }]`, `reason` null when it gives none.
+function ignoresNear(lines, lineNumbers) {
+  const found = [];
+  const seen = new Set();
+  for (const lineNumber of lineNumbers) {
+    for (const index of [lineNumber - 1, lineNumber - 2]) {
+      const text = lines[index];
+      const match = text && !seen.has(index) ? IGNORE.exec(text) : null;
+      seen.add(index);
+      if (match) found.push({ rule: match[1], reason: match[2] && match[2].trim() ? match[2].trim() : null, text: text.trim() });
+    }
   }
-  return null;
+  return found;
+}
+
+// What an unsuppressed finding says about the ignore comments next to it.
+function ignoreHint(ignore, near) {
+  if (ignore) return " (the ai-flow-scan-ignore here gives no `-- reason`, so it does not suppress)";
+  const unknown = near.filter((i) => !RULE_IDS.includes(i.rule)).map((i) => `"${i.rule}"`);
+  if (unknown.length === 0) return "";
+  return ` (the ai-flow-scan-ignore here names an unknown rule ${unknown.join(", ")}, so it does not suppress; rules: ${RULE_IDS.join(", ")})`;
 }
 
 function lineFindings({ file, line, original, masked, isTest, judge, abs }) {
@@ -298,10 +318,11 @@ function lineFindings({ file, line, original, masked, isTest, judge, abs }) {
 
   for (const entry of importsOnLine(original, masked)) {
     const verdict = judge(abs, entry);
+    const closing = entry.closing === true;
     if (verdict && verdict.rule === "import.phantom_dependency") {
-      found.push({ rule: verdict.rule, message: `package \`${verdict.name}\` is neither declared nor installed` });
+      found.push({ rule: verdict.rule, message: `package \`${verdict.name}\` is neither declared nor installed`, closing });
     } else if (verdict) {
-      found.push({ rule: verdict.rule, message: `\`${entry.spec}\` resolves to no file` });
+      found.push({ rule: verdict.rule, message: `\`${entry.spec}\` resolves to no file`, closing });
     }
   }
 
@@ -312,14 +333,16 @@ function scannedFile(file, { exclude }, harness) {
   return CODE.test(file) && !SKIPPED.test(file) && !isScopedOut(file, harness) && !exclude.some((glob) => matchesPattern(file, glob));
 }
 
-function scanFile({ root, file, added, diff, judge, scanConfig, mask }) {
+// `null` when the file says it is generated (`// @generated` on its first line).
+function scanFile({ root, file, added, diff, judge, scanConfig, mask, isTest }) {
   let source;
   try { source = diff.read(file); } catch { source = null; }
   const lines = source === null ? [] : source.split("\n").map((l) => l.replace(/\r$/, ""));
+  const firstLine = lines.length ? lines[0] : (added.find((a) => a.line === 1) || { text: "" }).text;
+  if (GENERATED_HEADER.test(firstLine)) return null;
   const masked = source === null ? [] : maskSource(source);
   const findings = [];
   const suppressed = [];
-  const isTest = TEST.test(file);
 
   for (const { line, text } of added) {
     const original = lines[line - 1] !== undefined ? lines[line - 1] : text;
@@ -328,16 +351,17 @@ function scanFile({ root, file, added, diff, judge, scanConfig, mask }) {
 
     for (const finding of raw) {
       if (scanConfig.rules[finding.rule] === "off") continue;
-      const ignore = suppressionFor(lines.length ? lines : added.map((a) => a.text), line, finding.rule);
+      // A multi-line import's finding sits on its closing `from` line; a
+      // suppression above the statement's first line holds for it too.
+      const start = finding.closing ? statementStart(masked, line) : null;
+      const near = ignoresNear(lines.length ? lines : added.map((a) => a.text), start ? [line, start] : [line]);
+      const ignore = near.find((i) => i.rule === finding.rule);
       if (ignore && ignore.reason) {
         suppressed.push({ rule: finding.rule, file, line, reason: mask(ignore.reason), text: mask(ignore.text) });
         continue;
       }
-      findings.push({
-        ...finding,
-        message: mask(finding.message) + (ignore ? " (the ai-flow-scan-ignore here gives no `-- reason`, so it does not suppress)" : ""),
-        fix: RULES[finding.rule].fix,
-      });
+      const { closing, ...shown } = finding;
+      findings.push({ ...shown, message: mask(finding.message) + ignoreHint(ignore, near), fix: RULES[finding.rule].fix });
     }
   }
 
@@ -392,9 +416,14 @@ function scanDiff(projectRoot, options = {}) {
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   if (diff.read.prefetch) diff.read.prefetch(files.map(([file]) => file));
 
+  // A test file by its name, or by the harness `testGlobs` (from the project).
+  const testGlobs = (harness.testGlobs || []).filter((glob) => typeof glob === "string");
+  const isTestFile = (file) => TEST.test(file) || testGlobs.some((glob) => matchesPattern(fromProject(file), glob));
+
   for (const [file, added] of files) {
+    const result = scanFile({ root, file, added, diff, judge, scanConfig, mask, isTest: isTestFile(file) });
+    if (!result) continue;
     scanned += 1;
-    const result = scanFile({ root, file, added, diff, judge, scanConfig, mask });
     findings.push(...result.findings);
     suppressed.push(...result.suppressed);
   }
@@ -457,7 +486,7 @@ function parseScanArgs(commandArgs) {
 function explain(rule) {
   if (!RULES[rule]) throw new ScanUsageError(`unknown rule "${rule}" (rules: ${RULE_IDS.join(", ")})`);
   const r = RULES[rule];
-  return `${rule}\n  Matches: ${r.matches}.\n  Can be wrong: ${r.wrong}\n  Fix: ${r.fix}.\n  Suppress: \`// ai-flow-scan-ignore ${rule} -- <reason>\` on the line or the line above.`;
+  return `${rule}\n  Matches: ${r.matches}.\n  Can be wrong: ${r.wrong}\n  Fix: ${r.fix}.\n  Suppress: \`// ai-flow-scan-ignore ${rule} -- <reason>\` on the line or the line above (for a multi-line import, also above its first line).`;
 }
 
 function printReport(result, json) {
