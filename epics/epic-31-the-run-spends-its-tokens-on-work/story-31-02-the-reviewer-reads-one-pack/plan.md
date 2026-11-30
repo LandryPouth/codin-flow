@@ -45,6 +45,9 @@
   from the changed lines themselves, with a handful of declaration patterns;
   a new function's own line is a changed line, which a header alone misses.
   A JavaScript file with no name found lists its hunk headers instead.
+  Round 1: a `-U0` header is the nearest top-level line *before* the hunk, so
+  it names a function only when the hunk's first changed line is indented and
+  declares nothing (an edit inside that body).
 - D8 (implementer): after the largest-first cut, a smaller cut file that now
   fits whole is given back (as 31-01's D7). If the hunk headers of the cut
   files still do not fit, the largest cut files shrink to one line with their
@@ -96,3 +99,25 @@ and the eval case all hold; `test/review-pack.test.js` and
 - [ ] P2 (should-fix) bin/lib/review-pack.js:191-200 — `changedNames` takes the name from every `-U0` hunk header, but that header is the nearest *preceding* top-level line, not the function the hunk edits: a function inserted after an untouched one, or a change to `module.exports`, lists the untouched function as changed. Reproduced: base `function untouched(){…}` + `module.exports`, story adds `function added(){…}` after it → `src/a.js: untouched, added`. On this very story the pack lists `readIfExists, humanTodosOf, storyBrief, storyCommand` for `bin/lib/story-brief.js`, none of which changed (4 of 8 names wrong). The test at test/review-pack.test.js:259 only passes because `untouched` is the file's first function, so no hunk falls after it. — fix: take a header's name only for changed lines that sit inside a body (indented) before the hunk's first declaration line; a hunk whose changed lines are top-level or start with a declaration does not take the header. Add a test where the story inserts a function after an untouched one and edits `module.exports`, asserting the untouched name is absent.
 - [ ] P3 (nit) bin/lib/review-pack.js:52 — `\bfunction\s*\*?\s*IDENT\s*\(` matches inside a call such as `functionLines(pack)` (`\s*` allows zero spaces), yielding the bogus name `Lines` in this story's own pack (and `Call` for `functionCall(1)`). — fix: `\bfunction\b\s*\*?\s*` (or `\s+`/`\s*\*\s*`).
 - [ ] P3 (nit) bin/lib/review-pack.js:207-209 — `startOf` reads `branch.<name>.codingFlowBase` from git config but the result only matters ANDed with `base.source === "fork-point"`, which already implies it. — fix: drop the git call and use `base.source === "fork-point"`.
+
+#### Fixes
+
+- P2: `changedNames` now reads names per hunk (`hunksOf`, `hunkNames`): a
+  changed declaration line gives its own name; the header's name is taken
+  only when the hunk's first non-blank changed line is indented and declares
+  nothing. Not "any indented line before the first declaration": a top-level
+  `module.exports = {` rewritten over indented lines would still take the
+  preceding function. New test in `test/review-pack.test.js`: a function
+  inserted after an untouched, non-first one, and a single-line
+  `module.exports` rewritten over several lines; it lists `added` and not
+  `untouched`, `first` or `Lines` (old code: `untouched, added, Lines`).
+  This story's pack now lists `resolveStory, changedFilesOf, storyDiffBase,
+  parseBudget` for `bin/lib/story-brief.js` — each edited (`changedFilesOf`'s
+  body was split into `storyDiffBase`).
+- P3: `\bfunction\b\s*…` — `functionLines(` no longer yields `Lines`
+  (asserted in the same test).
+- P3: `startOf(base)` uses `base.source === "fork-point"` alone; the git
+  config read and the unused `branch` are gone.
+
+Tests: `test/review-pack.test.js` 13/13, `test/story-brief.test.js`,
+`test/layering.test.js`, `test/complexity.test.js` green (47/47).

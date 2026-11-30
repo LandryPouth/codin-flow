@@ -49,7 +49,7 @@ const IDENT = "([A-Za-z_$][\\w$]*)";
 // What declares a function in a JavaScript line: a hunk header (the enclosing
 // top-level line git found) or a changed line.
 const JS_NAMES = [
-  new RegExp(`\\bfunction\\s*\\*?\\s*${IDENT}\\s*\\(`),
+  new RegExp(`\\bfunction\\b\\s*\\*?\\s*${IDENT}\\s*\\(`),
   new RegExp(`\\b(?:const|let|var)\\s+${IDENT}\\s*=\\s*(?:async\\s+)?(?:function\\b|\\([^)]*\\)\\s*=>|${IDENT.replace("(", "(?:")}\\s*=>)`),
   new RegExp(`\\bclass\\s+${IDENT}`),
   new RegExp(`\\bexports\\.${IDENT}\\s*=\\s*(?:async\\s+)?(?:function\\b|\\()`),
@@ -188,15 +188,34 @@ function jsNamesIn(line) {
   return names;
 }
 
+// A `-U0` diff's hunks: each header (the nearest top-level line git finds
+// *before* the hunk) and the hunk's changed lines, without their `+`/`-`.
+function hunksOf(tightChunk) {
+  const hunks = [];
+  for (const line of tightChunk.split("\n")) {
+    const header = line.match(/^@@ [^@]* @@ ?(.*)$/);
+    if (header) hunks.push({ header: header[1].trim(), changed: [] });
+    else if (hunks.length && /^[+-]/.test(line)) hunks[hunks.length - 1].changed.push(line.slice(1));
+  }
+  return hunks;
+}
+
+// The names a hunk changes. A changed declaration line gives its own name. The
+// header names the function only when the hunk's first changed line sits in a
+// body (indented) and declares nothing: a hunk after an untouched function, or
+// on `module.exports`, has that function as its header too, and starts at the
+// top level.
+function hunkNames(hunk) {
+  const names = hunk.changed.flatMap(jsNamesIn);
+  const first = hunk.changed.find((line) => line.trim());
+  const inBody = first !== undefined && /^\s/.test(first) && !jsNamesIn(first).length;
+  return inBody ? [...jsNamesIn(hunk.header), ...names] : names;
+}
+
 function changedNames(file, tightChunk) {
-  const headers = hunkHeaders(tightChunk);
-  const unique = [...new Set(headers.filter(Boolean))];
+  const unique = [...new Set(hunkHeaders(tightChunk).filter(Boolean))];
   if (!JS_FILE.test(file)) return { js: false, names: [], headers: unique };
-  const changed = tightChunk
-    .split("\n")
-    .filter((line) => /^[+-]/.test(line) && !/^(?:\+\+\+|---) /.test(line))
-    .map((line) => line.slice(1));
-  const names = [...headers, ...changed].flatMap(jsNamesIn);
+  const names = hunksOf(tightChunk).flatMap(hunkNames);
   return { js: true, names: [...new Set(names)], headers: unique };
 }
 
@@ -204,9 +223,8 @@ function changedNames(file, tightChunk) {
 // Reading the story.
 // ---------------------------------------------------------------------------
 
-function startOf(workRoot, base, branch) {
-  const recorded = (git(workRoot, ["config", "--get", `branch.${branch}.codingFlowBase`]) || "").trim();
-  return { commit: base.mergeBase.slice(0, 12), ref: base.ref, recorded: Boolean(recorded) && base.source === "fork-point" };
+function startOf(base) {
+  return { commit: base.mergeBase.slice(0, 12), ref: base.ref, recorded: base.source === "fork-point" };
 }
 
 function findingsOf(plan) {
@@ -226,7 +244,7 @@ function collectPack(root, storyArg) {
   const planFile = storyPartPath(storyDir, "plan");
   const plan = readIfExists(planFile);
   const spec = readIfExists(storyPartPath(storyDir, "spec"));
-  const { branch, base, note } = storyDiffBase(workRoot, storyRel);
+  const { base, note } = storyDiffBase(workRoot, storyRel);
 
   return {
     story: storyRel,
@@ -237,7 +255,7 @@ function collectPack(root, storyArg) {
     requirements: extractSection(spec, "Requirements").trim(),
     decisions: decisionsOf(plan),
     rounds: findingsOf(plan),
-    start: base ? startOf(workRoot, base, branch) : null,
+    start: base ? startOf(base) : null,
     diffNote: note || (base ? null : "no base to compare against"),
     files: base ? readStoryDiff(workRoot, base.mergeBase, storyRel) : [],
   };

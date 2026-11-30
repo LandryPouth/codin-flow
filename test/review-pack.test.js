@@ -289,6 +289,30 @@ test('a JavaScript file lists its changed functions; another language lists hunk
   assert.match(pyLine, /def render\(rows\):/);
 });
 
+test('a function inserted after an untouched one, and an edit to module.exports, do not list the untouched function', (t) => {
+  const repo = project(t, { branch: null });
+  const first = ['function first() {', '  return 0;', '}', ''];
+  const untouched = ['function untouched() {', '  return 1;', '}', ''];
+  write(repo, 'src/api.js', [...first, ...untouched, 'module.exports = { first, untouched };', ''].join('\n'));
+  commitAll(repo, 'the file exists on the base');
+  git(repo, 'checkout', '-q', '-b', BRANCH);
+  writeStory(repo);
+  write(repo, 'src/api.js', [
+    ...first, ...untouched,
+    'function added() {', '  return functionLines(2);', '}', '',
+    // The single-line exports become an object over several indented lines.
+    'module.exports = {', '  first,', '  untouched,', '  added,', '};', '',
+  ].join('\n'));
+  commitAll(repo, 'story');
+
+  const out = pack(repo);
+  const jsLine = out.split('\n').find((line) => line.startsWith('  src/api.js:'));
+
+  assert.ok(jsLine, out);
+  assert.match(jsLine, /\badded\b/);
+  assert.doesNotMatch(jsLine, /\buntouched\b|\bfirst\b|\bLines\b/);
+});
+
 test('a binary file is named with its size and never printed; a rename is printed as a rename with its edits', (t) => {
   const repo = project(t);
   writeStory(repo);

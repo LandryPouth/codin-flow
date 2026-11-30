@@ -32,7 +32,9 @@ Not done here: the `epic-run` skill itself lives outside this repository
 (`~/.claude/skills/epic-run/SKILL.md`); its reviewer brief was not edited —
 the repository's description of the loop (`autonomous-run.md`) was.
 
-Tests: `test/review-pack.test.js` 12/12. Also green: `test/story-brief.test.js`
+Round 1 fixes (plan.md `#### Fixes`): changed-function names come from the hunk's own body, not a preceding header; `function\b` regex; `startOf` without the git call.
+
+Tests: `test/review-pack.test.js` 13/13. Also green: `test/story-brief.test.js`
 (18/18, after the `storyDiffBase` extraction), `test/complexity.test.js`,
 `test/layering.test.js` (`review-pack` classified as a layer),
 `test/plugin.test.js`, `test/plugin-detect.test.js`, `test/skill-evals.test.js`,
