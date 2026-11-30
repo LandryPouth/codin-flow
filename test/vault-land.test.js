@@ -160,6 +160,27 @@ test('a configured vault gets one row per landed story, and that commit holds on
   assert.match(sh(vault, 'git', ['status', '--porcelain']), /\?\? Home\.md/, "the vault's own files are never staged");
 });
 
+// Story 19-11's reuse path: the story's own verify proves the fast-forwarded
+// tree, land runs nothing again — the vault still gets its row, proof "reused".
+test('a land that reuses the story verify (no re-verify) still records the vault row, proof reused', (t) => {
+  const { base, repo, wt } = landable(t);
+  const vault = initVault(base);
+  const verify = cli(wt, ['verify', '--story', STORY], envOf(base));
+  assert.equal(verify.code, 0, verify.stdout + verify.stderr);
+  commitAll(wt, 'chore: capture verify evidence');
+
+  const res = cli(repo, ['worktree', 'land', 'story-01'], envOf(base));
+  assert.equal(res.code, 0, res.stderr);
+  assert.match(res.stdout, /re-verify skipped/);
+  assert.match(res.stdout, /vault: story-01 recorded in coding-flow\/projects\/app\/landed\//);
+
+  const rows = landedRows(vault);
+  assert.equal(rows.length, 1);
+  const cells = rows[0].split('|').map((c) => c.trim()).slice(1, -1);
+  assert.equal(cells[1], 'story-01');
+  assert.equal(cells[11], 'reused');
+});
+
 test('AI_FLOW_VAULT names a vault for one shell; a land after a merged PR records the PR, proof reused', (t) => {
   const { base, repo } = landable(t, { reviews: false });
   const vault = path.join(base, 'shell-vault');
