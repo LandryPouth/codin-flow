@@ -1091,16 +1091,16 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
   // reclaim below still recovers it, just not immediately).
   const { waitTimeoutMs, staleMs } = landLockTimeoutsForProject();
 
-  let landed = null;
+  let result = { landed: null, notice: null }; // see `notifyLanded`
   try {
-    landed = withFileLock(
+    result = withFileLock(
       path.join(gitCommonDir(root), "coding-flow", "land.lock"),
       () => {
         // Already landed here, or merged through its PR on GitHub: cleanup
         // only (after a fast-forward to the remote), never a second merge.
         const elsewhere = landedElsewhere(root, match, branch, found);
         if (elsewhere) {
-          return elsewhere.landed;
+          return { landed: elsewhere.landed, notice: null };
         }
 
         if (!found) {
@@ -1139,8 +1139,7 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
         // code — see that script's own header for why).
         const preMergeSha = git(root, ["rev-parse", "HEAD"]).stdout.trim();
 
-        // Cheapest option first: ff-only either succeeds cleanly or fails fast with
-        // no side effects.
+        // Cheapest option first: ff-only either succeeds cleanly or fails fast with no side effects.
         const ffOnly = git(root, ["merge", "--ff-only", branch], { allowFail: true });
 
         if (ffOnly.code !== 0) {
@@ -1188,7 +1187,7 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
         // whether its commands pass, not on a heuristic scoped to the wrong diff, is
         // what this re-verify is for; coverage stays a per-story concern.
         const onProof = !reverify && ffOnly.code === 0 && landOnStoryProof(root, match, branch, found, verifyEntry, preMergeSha);
-        if (onProof) return onProof.landed;
+        if (onProof) return onProof;
         const evidence = verifyStoryOnce({ story: null, skipCoverage: true, unattended: true, runFix: false });
         const evidencePath = writeVerifyEvidence(evidence);
         printVerify(evidence, evidencePath);
@@ -1216,20 +1215,33 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
   } catch (err) {
     fail(err.message);
   }
-  recordVaultLand(landed, { root });
+  notifyLanded(root, branch, result.notice);
+  recordVaultLand(result.landed, { root });
+}
+
+// worktreeLand's lock body returns `{ landed, notice }`: `landed` is the
+// vault's row (story 21-02), `notice` story-26-10's `{ story, report }` for a
+// merge that landed here, null on the cleanup-only paths. Both are acted on
+// once the lock is released. This sends `notice` as `story.landed` to the
+// user's notify.command, if they declared one — after the lock, so a slow
+// notifier never holds the next land back. Silent and bounded (10 s); never
+// changes land's output or exit.
+function notifyLanded(root, branch, landed) {
+  if (!landed) return;
+  require("./notify").notifyStoryLanded({ root, branch, story: landed.story, report: landed.report });
 }
 
 // Story 19-11: on a fast-forward the landed tree is the tree the story's verify
 // proved — the re-verify is skipped then, only on an exact match (see
-// `reusableStoryProof`); `--reverify` always runs it. `{ landed }` (the vault
-// row, story 21-02) when the land is done, false otherwise.
+// `reusableStoryProof`); `--reverify` always runs it. `finishLand`'s
+// `{ landed, notice }` when the land is done, false when land must re-verify.
 function landOnStoryProof(root, match, branch, found, verifyEntry, preMergeSha) {
   const reused = reusableOrRollBack(root, match, verifyEntry, preMergeSha);
   if (!reused) {
     return false;
   }
   log(`re-verify skipped: tree ${reused.tree.slice(0, 12)} was proved by ${reused.file}`);
-  return { landed: finishLand(root, match, branch, found, { reused, storyEntry: verifyEntry }) };
+  return finishLand(root, match, branch, found, { reused, storyEntry: verifyEntry });
 }
 
 // Story 36-01: a reuse check that throws (a run file or ledger it cannot read)
@@ -1276,12 +1288,16 @@ function recordThenCleanUp(root, match, branch, found) {
 }
 
 // The landed merge stays: say what proved it, clean the story worktree up
-// (reading the vault's row first — story 21-02), say so. Returns that row.
+// (reading the vault's row first — story 21-02), say so. Returns
+// `{ landed, notice }`: `landed` is that row; `notice` is story-26-10's
+// `{ story, report }` for `notifyLanded`, where `report` is the evidence that
+// proved the tree: the re-verify's file, or the reused proof's copy in this
+// checkout (its story-side name when recording it failed).
 function finishLand(root, match, branch, found, proof) {
-  recordLand(root, found, branch, proof);
+  const recorded = recordLand(root, found, branch, proof);
   const landed = landCleanupAndRead(root, match, branch, found, proof.reused ? "reused" : "fresh");
-  announceLanded(root, branch, found);
-  return landed;
+  const notice = announceLanded(root, branch, found, proof.evidencePath || recorded || (proof.reused && proof.reused.file));
+  return { landed, notice };
 }
 
 // Story 19-11: the story's proof, when it proves the tree this checkout now
@@ -1372,6 +1388,7 @@ function unreadableRunBlock(root, storyRoot, tree, policy, scan) {
 // run files are often gitignored): the story worktree is about to be removed,
 // and a record naming a file that no longer exists is no proof chain.
 // The merge has landed by then: a failure to record it is said, never a failed land.
+// Returns the recorded evidence path (relative to `root`), null when not recorded.
 function recordLand(root, found, branch, { reused = null, evidencePath = null, storyEntry }) {
   try {
     const evidence = reused ? copyProof(root, reused) : relativePath(root, evidencePath);
@@ -1384,8 +1401,10 @@ function recordLand(root, found, branch, { reused = null, evidencePath = null, s
       provedBy: { evidence, reused: Boolean(reused) },
       storyEvidence: storyEntry.file || null,
     });
+    return evidence;
   } catch (err) {
     log(`Landed, but recording which evidence proved it failed: ${err.message}`);
+    return null;
   }
 }
 
@@ -1494,9 +1513,12 @@ function fastForwardToMergedPr(root, branch, pr) {
   }
 }
 
-function announceLanded(root, branch, found) {
+// Says the land and returns what landed, for the notification sent once the
+// land lock is released (story 26-10).
+function announceLanded(root, branch, found, report) {
   log(`Landed: "${branch}" merged. Worktree removed and branch deleted.`);
   sayDeployTodos(root, found);
+  return { story: found.story.path, report };
 }
 
 // story-26-07: the landed stories' open `before: deploy` items, said out loud

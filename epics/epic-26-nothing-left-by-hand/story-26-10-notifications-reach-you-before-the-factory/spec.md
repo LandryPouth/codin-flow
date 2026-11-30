@@ -15,9 +15,10 @@ for 24-02: it creates the user global config that 24-02 extends later.
   `~/.config/coding-flow/config.json`). Missing file = empty config; an
   unreadable or invalid file is reported by `doctor` and treated as empty
   (never a crash). 24-02 adds `run.maxAgents` to this same module.
-- **`notify.command`** (user config only): a string run through `/bin/sh -c`,
-  or an array run as argv without a shell. The event is one JSON object on
-  stdin. Timeout 10 s, then the process group is killed. A failure, a timeout
+- **`notify.command`** (user config only): a string run through `/bin/sh -c`
+  (`cmd.exe` on Windows), or an array run as argv without a shell. The event
+  is one JSON object on stdin. Timeout 10 s, then the process group is killed
+  (on Windows, the process tree). A failure, a timeout
   or a non-zero exit is appended to `$XDG_STATE_HOME/coding-flow/notify.log`
   (fallback `~/.local/state/coding-flow/notify.log`) as a `notify.failed`
   line and never changes the calling command's output or exit code.
@@ -42,23 +43,23 @@ for 24-02: it creates the user global config that 24-02 extends later.
 
 ## Acceptance Criteria
 
-- [ ] Given `notify.command` set in the user config and a successful
+- [x] Given `notify.command` set in the user config and a successful
       `worktree land`, when the land ends, then the command runs once with a
       `story.landed` event JSON on stdin naming the story.
-- [ ] Given a notify command that hangs, when an event is sent, then it is
+- [x] Given a notify command that hangs, when an event is sent, then it is
       killed at 10 s, a `notify.failed` line is logged, and the calling
       command's exit code is unchanged.
-- [ ] Given a project `config.json` declaring `notify.command`, when an event
+- [x] Given a project `config.json` declaring `notify.command`, when an event
       is sent, then that command does not run, and `ai-flow doctor` warns
       naming the file.
-- [ ] Given `ai-flow notify needs-you --summary "Pick a cache" --story <dir>`,
+- [x] Given `ai-flow notify needs-you --summary "Pick a cache" --story <dir>`,
       when it runs, then the command receives `event: needs-you`, the story
       and the summary.
-- [ ] Given `ai-flow notify not-an-event`, when it runs, then it exits
+- [x] Given `ai-flow notify not-an-event`, when it runs, then it exits
       non-zero and lists the known events.
-- [ ] Given `notify.events` without `story.landed`, when a land succeeds,
+- [x] Given `notify.events` without `story.landed`, when a land succeeds,
       then no command runs.
-- [ ] Given no user config file, when a land succeeds, then nothing runs and
+- [x] Given no user config file, when a land succeeds, then nothing runs and
       nothing is printed about notifications.
 
 ## Edge Cases
@@ -82,3 +83,9 @@ for 24-02: it creates the user global config that 24-02 extends later.
   never makes anyone run a command (epic 26 decision).
 - Event fields are built from story metadata and one summary line; tests
   assert no env value and no file content can reach the payload.
+- `XDG_CONFIG_HOME` chooses which user config file is read, so whoever sets
+  the environment of an `ai-flow` call chooses the command it runs — the
+  same trust as `PATH`; a repository cannot set it.
+- On Windows a string command runs through `cmd.exe` and the timeout kills its
+  process tree with `taskkill /T /F`; that path is written but only the POSIX
+  group kill is verified (Linux).
