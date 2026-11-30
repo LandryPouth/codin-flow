@@ -158,3 +158,16 @@ npm test
 - P3 daemonizing survivors, P3 127.0.0.1-only checks and pick→bind steal → one line each in rules-and-limits (and the CHANGELOG limits).
 - P3 cwd overclaim → README and CHANGELOG say "on Linux, cwd".
 - P3 `gitCommonDir` stderr → ignored (`placement-store.js`).
+
+### Round 2 — PASS (lens: the user's contract and the records lock)
+
+No P0/P1/P2. Lock order land.lock → records lock only; contract matches spec and docs. P3s to fix before land:
+
+- **P3-1 — the stop clears records written after it read them** (`serve.js:356`). Fix: clear only the pids read.
+- **P3-2 — a failed record write leaves the server orphaned** (`serve.js:557`, throw in the Promise executor). Fix: catch, SIGTERM `-child.pid`, resolve 1.
+- **P3-3 — a signal before the forward handlers exist orphans the child.** Fix: install handlers before `spawn`, buffer the signal until `child.pid`.
+- **P3-4 — every remove/land touches serve's lock and dir even with no record; dry run always prints "recorded servers stopped: 0".** Fix: return early when no record file; print the line only when > 0.
+- **P3-5 — dead records pile up; reservations look like servers in `--list`.** Fix: drop dead records on write; `reserved` in `--list` text and JSON.
+- **P3-6 — EACCES reported as "port is taken"; privileged ports skipped silently.** Fix: name EACCES.
+- **P3-7 — dirty-check fallback misses `?? .coding-flow/` when `info/exclude` could not be written.** Fix: skip `.coding-flow/` holding only the record.
+- **P3-8 — test port ranges inside Linux's ephemeral range; `killGroup` may hit a reused group.** Fix: ranges below 32768; guard `killGroup`.
