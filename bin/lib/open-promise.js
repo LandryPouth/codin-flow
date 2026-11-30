@@ -27,7 +27,17 @@ const AFTER = 3;
 const BEFORE = 1;
 const STOPWORDS = new Set(["a", "an", "the", "of", "to", "in", "on", "by", "for", "that", "its", "their", "de", "du", "des", "la", "le", "les", "l", "d", "un", "une", "à", "en"]);
 const WORD = /[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu;
-const MODES = /\b(?:Execution\s+)?mode\**\s*:\s*\**\s*(QUICK|FAST|STANDARD|STRICT)\b/i;
+// The plan's written mode, read as `story-brief.js` reads it: `Execution mode`
+// only, so prose such as "under harness mode: strict" is not a mode.
+const MODES = /Execution mode\**\s*:\s*\**\s*(QUICK|FAST|STANDARD|STRICT)\b/i;
+// A bare `no` (and its French `aucun`) is mostly a result, not a promise:
+// "then no other file changed", "holds no command output". It opens a promise
+// only in a clause that says what gets through: "no command … is allowed",
+// "aucune commande ne passe" (the spec's `no … can`). Measured on this
+// repository's backlog: 7 of the 18 warnings came from a bare `no`, all 7
+// results (story 31-03, round 1).
+const GUARDED = new Set(["no", "aucun", "aucune"]);
+const PERMISSION = /(?<![\p{L}\p{N}])(?:allowed|allows?|accepted|accepts?|can(?:not)?|may|pass(?:es)?|gets?\s+through|slips?\s+through|reach(?:es)?|autoris\p{L}*|accept\p{L}*|peu(?:t|vent)|pass(?:e|ent)|franchi\p{L}*)(?![\p{L}\p{N}])/iu;
 const PATH_LIKE = /^[\w.@-]+(?:\/[\w.@*-]+)+$|^[\w-]+\.[a-z]{1,5}$/i;
 const SHA = "[0-9a-f]{7,40}";
 
@@ -87,18 +97,24 @@ function isClassNoun(word, classes) {
   });
 }
 
-// The first quantifier next to a class noun in one clause, or null.
+// The closest quantifier–class noun pair in one clause, or null: "prints no
+// output for any input" is "any" … "input". On a tie, the earlier pair.
 function promiseIn(clause, settings) {
   const quantifiers = new Set(settings.quantifiers.map(lower));
   const words = (clause.match(WORD) || []).filter((word) => quantifiers.has(lower(word)) || !STOPWORDS.has(lower(word)));
+  const permits = PERMISSION.test(clause);
+  let best = null;
 
   for (let i = 0; i < words.length; i += 1) {
-    if (!quantifiers.has(lower(words[i]))) continue;
+    const quantifier = lower(words[i]);
+    if (!quantifiers.has(quantifier) || (GUARDED.has(quantifier) && !permits)) continue;
     for (let j = Math.max(0, i - BEFORE); j <= Math.min(words.length - 1, i + AFTER); j += 1) {
-      if (j !== i && isClassNoun(words[j], settings.classes)) return { quantifier: lower(words[i]), noun: lower(words[j]) };
+      const distance = Math.abs(j - i);
+      if (j === i || (best && distance >= best.distance) || !isClassNoun(words[j], settings.classes)) continue;
+      best = { quantifier, noun: lower(words[j]), distance };
     }
   }
-  return null;
+  return best && { quantifier: best.quantifier, noun: best.noun };
 }
 
 // Every requirement or criterion of a story file that quantifies over an open
@@ -115,9 +131,24 @@ function openPromises(markdown, settings) {
   return out;
 }
 
+// The story text a planned file is read in: without the `## Out of Scope`
+// section and without what follows an `Avoid:` — a file the story says it
+// will not touch does not make its diff high risk.
+function plannedText(text) {
+  const kept = [];
+  let skipLevel = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const heading = line.match(/^(#{1,6})\s+(.*)$/);
+    if (heading && skipLevel && heading[1].length <= skipLevel) skipLevel = 0;
+    if (heading && !skipLevel && /^out of scope\b|^hors (?:du )?(?:périmètre|champ)\b/i.test(heading[2].trim())) skipLevel = heading[1].length;
+    if (!skipLevel) kept.push(line.replace(/(?<![\p{L}\p{N}])(?:Avoid|À éviter)\**\s*:[\s\S]*$/iu, ""));
+  }
+  return kept.join("\n");
+}
+
 // The backticked paths a story names that would make its diff high risk.
 function highRiskFilesNamed(text, harness) {
-  const named = [...text.matchAll(/`([^`\s]+)`/g)].map((match) => match[1].replace(/[:#].*$/, "")).filter((span) => PATH_LIKE.test(span));
+  const named = [...plannedText(text).matchAll(/`([^`\s]+)`/g)].map((match) => match[1].replace(/[:#].*$/, "")).filter((span) => PATH_LIKE.test(span));
   const behaviour = named.filter((file) => !(harness.nonBehaviorGlobs || []).some((glob) => matchesPattern(file, glob)));
   return [...new Set(behaviour.filter((file) => (harness.highRiskPaths || []).some((glob) => matchesPattern(file, glob))))];
 }
@@ -125,8 +156,10 @@ function highRiskFilesNamed(text, harness) {
 // Whether the story is STRICT for this signal, and why: the plan or the epic
 // index says so, or the files it plans to change are high-risk paths (risk
 // comes from the diff, and verify will score that diff high).
-function strictReason({ text, indexLine, harness }) {
-  const written = text.match(MODES);
+// The mode is read in `plan` only (plan.md, or story.md); `text` is the
+// whole story, read for the files it plans to change.
+function strictReason({ text, plan = text, indexLine, harness }) {
+  const written = plan.match(MODES);
   if (written && written[1].toUpperCase() === "STRICT") return "its plan says STRICT";
   if (indexLine && /\bSTRICT\b/.test(indexLine)) return "the epic index says STRICT";
   const risky = highRiskFilesNamed(text, harness);
@@ -134,16 +167,39 @@ function strictReason({ text, indexLine, harness }) {
   return null;
 }
 
-// The open promises of one story: `{ strict, bound, promises }`. `files` are
-// the story's Markdown files (spec, plan, or the single story.md); a story
-// that is not STRICT, or that names a corpus or a base, has none.
-function storyOpenPromises({ files, indexLine = "", harness = {}, settings }) {
+// A false positive the planner named: a `## Decisions` line that starts with
+// `open-promise:` and gives a reason ("open-promise: \"no file changed\" is a
+// result, not an input class"). The reason, or null.
+function namedFalsePositive(markdown) {
+  for (const block of scanMarkdown(markdown).blocks) {
+    if (!block.headings.some((heading) => headingMatches(heading.text, "Decisions"))) continue;
+    const match = block.text.match(/^\**open-promise\**\s*:\**\s*(.*\p{L}.*)$/iu);
+    if (match) return match[1].trim();
+  }
+  return null;
+}
+
+// The story's line in its epic index: the `## Stories` entry that links it,
+// `[<slug>](`, not the first line that mentions the slug in prose.
+function indexEntryLine(index, slug) {
+  return index.split(/\r?\n/).find((line) => line.includes(`[${slug}](`)) || "";
+}
+
+// The open promises of one story: `{ strict, bound, silenced, promises }`.
+// `files` are the story's Markdown files (spec then plan, or the single
+// story.md); `plan` is where the mode is written (by default the last file).
+// A story that is not STRICT, names a corpus or a base, or names its false
+// positive in `## Decisions` has none.
+function storyOpenPromises({ files, plan = files[files.length - 1] || "", indexLine = "", harness = {}, settings }) {
   const text = files.join("\n\n");
-  const strict = strictReason({ text, indexLine, harness });
-  if (!strict) return { strict: null, bound: null, promises: [] };
+  const none = { strict: null, bound: null, silenced: null, promises: [] };
+  const strict = strictReason({ text, plan, indexLine, harness });
+  if (!strict) return none;
   const bound = namedBound(text, settings);
-  if (bound) return { strict, bound, promises: [] };
-  return { strict, bound: null, promises: files.flatMap((content, index) => openPromises(content, settings).map((promise) => ({ ...promise, file: index }))) };
+  if (bound) return { ...none, strict, bound };
+  const silenced = files.map(namedFalsePositive).find(Boolean) || null;
+  if (silenced) return { ...none, strict, silenced };
+  return { ...none, strict, promises: files.flatMap((content, index) => openPromises(content, settings).map((promise) => ({ ...promise, file: index }))) };
 }
 
 const QUOTE_LIMIT = 160;
@@ -159,4 +215,4 @@ function openPromiseAdvice(promise, strict) {
   );
 }
 
-module.exports = { openPromiseSettings, openPromises, namedBound, strictReason, storyOpenPromises, openPromiseAdvice };
+module.exports = { openPromiseSettings, openPromises, namedBound, strictReason, storyOpenPromises, openPromiseAdvice, indexEntryLine, namedFalsePositive };

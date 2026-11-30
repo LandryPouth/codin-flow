@@ -61,7 +61,8 @@ with minimal ambiguity. Dense artifacts, no ceremony, no document no agent will 
   inputs), or split it into a bounded first story and a follow-up. The five stories
   of the 2026-11 run that took 6–8 review rounds all made such a promise and passed
   only once re-scoped this way. `doctor` warns `open_promise` (a heuristic) on the
-  ones it can read.
+  ones it can read; a false positive is named in `## Decisions` (`open-promise:
+  <reason>`), which silences it.
 
 ## Intent (in `index.md`)
 
@@ -388,7 +389,10 @@ Before reporting the plan as done:
       criteria are invisible to `verify`.
 - [ ] `ai-flow doctor` ran and reports no duplicate story numbering, no
       oversized epic, and no `open_promise` left unanswered: each one is bounded,
-      split, or a false positive you can name.
+      split, or a false positive named in the plan's `## Decisions` (`story.md`'s
+      for a one-file story) as a line starting `open-promise:` with the reason
+      (`- open-promise: "no file changed" is a result, not an input class`) —
+      `doctor` then stays quiet for that story.
 - [ ] Every `## Stories` entry is `N. [story-…](story-…/spec.md)` (`story.md` for a
       single-file story) and the target exists — `doctor` reports no
       `story_entry_not_linked`.

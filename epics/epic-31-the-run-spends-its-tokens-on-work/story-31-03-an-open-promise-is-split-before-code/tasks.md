@@ -40,11 +40,11 @@ default patterns):
 | 17-03 | 2 | a7a5a70 | no | not STRICT |
 | 17-04 | 2 | a7a5a70 | no | not STRICT |
 | 19-09 | 1 | 9170482 | no | STRICT, no open promise |
-| 19-10 | 2 | 99bf4da | yes | "No test was weakened: …" (a false positive) |
+| 19-10 | 2 | 99bf4da | no (was yes before round 1) | "No test was weakened: …": a bare `no` with no permission word, now quiet |
 | 26-08 | 2 | 2fdd9f5 | no | not STRICT at its first commit |
 
-Counts: **4 of 5** long stories, **1 of 6** stories that needed only 1 or 2
-rounds. Limits: the short set is the six stories whose round count
+Counts: **4 of 5** long stories, **0 of 6** stories that needed only 1 or 2
+rounds (before round 1: 4 of 5 and 1 of 6). Limits: the short set is the six stories whose round count
 `docs/plans/autonomous-run.md` records as 1 or 2; 26-06 is STRICT here through
 `bin/lib/rules-registry.js`, a high-risk path added to `harness.json` after it
 was planned (it still does not fire).
@@ -58,6 +58,26 @@ open-promise), `test/cli.test.js`, `test/rules-registry.test.js`,
 `test/skill-evals.test.js`, `test/plugin.test.js`,
 `test/clarify-rounds.test.js`, `test/epic-index.test.js`,
 `test/epic-numbers.test.js` (67). The full suite was not run here.
+
+### Round 1 fixes
+
+- The mode is the plan's `Execution mode` only (prose `mode: strict` in a
+  spec no longer counts); the epic index line is the `## Stories` entry; a
+  path after `Avoid:` or under `## Out of Scope` does not make a story STRICT;
+  the closest quantifier–noun pair is reported.
+- A false positive is named in `## Decisions` as `- open-promise: <reason>`,
+  which silences the story (doctor, `/flow-plan` checkbox, docs).
+- A bare `no` (`aucun`/`aucune`) opens a promise only in a clause that says
+  what gets through (`allowed`, `can`, `pass`…), plan D8.
+- This repository's unfinished backlog (`node bin/ai-flow.js doctor`,
+  2026-11-30): **13** `open_promise` warnings, was **18**. The 7 caused by a
+  bare `no` were all results ("then no other file changed", "holds no command
+  output", "no process … is alive") and are gone; 20-03 and 24-02 still warn
+  on another promise. Of the 13, about 4 are real open-input promises
+  (19-03, 24-05, 29-04, 33-02, the four the review named, all still caught):
+  precision about 1 in 3, was about 1 in 4.
+- Tests: `test/open-promise.test.js` 20 (12 unchanged + 8 new, including an
+  `init --minimal` doctor case).
 
 ### Rollback Notes
 

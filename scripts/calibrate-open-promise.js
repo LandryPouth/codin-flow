@@ -13,7 +13,7 @@
 const path = require("path");
 const { execFileSync } = require("child_process");
 
-const { storyOpenPromises, openPromiseSettings } = require("../bin/lib/open-promise");
+const { storyOpenPromises, openPromiseSettings, indexEntryLine } = require("../bin/lib/open-promise");
 const { readHarnessConfig } = require("../bin/lib/harness-config");
 
 const ROOT = path.join(__dirname, "..");
@@ -53,12 +53,13 @@ function firstCommit(dir) {
 function measure(story, harness, settings) {
   const commit = firstCommit(story.dir);
   if (!commit) return { ...story, commit: null, fires: false, note: "not found in history" };
-  const files = ["spec.md", "plan.md", "story.md"].map((name) => git(["show", `${commit}:${story.dir}/${name}`])).filter((text) => text !== null);
+  const [spec, plan, single] = ["spec.md", "plan.md", "story.md"].map((name) => git(["show", `${commit}:${story.dir}/${name}`]));
+  const files = [spec, plan, single].filter((text) => text !== null);
   const index = git(["show", `${commit}:${path.posix.dirname(story.dir)}/index.md`]) || "";
-  const indexLine = index.split("\n").find((line) => line.includes(path.posix.basename(story.dir))) || "";
-  const result = storyOpenPromises({ files, indexLine, harness, settings });
+  const indexLine = indexEntryLine(index, path.posix.basename(story.dir));
+  const result = storyOpenPromises({ files, plan: plan ?? single ?? "", indexLine, harness, settings });
   const first = result.promises[0];
-  const note = !result.strict ? "not STRICT" : result.bound ? `bounded: "${result.bound}"` : first ? `"${first.quantifier}" … "${first.noun}": ${first.text.slice(0, 90)}` : "STRICT, no open promise";
+  const note = !result.strict ? "not STRICT" : result.silenced ? `silenced: ${result.silenced}` : result.bound ? `bounded: "${result.bound}"` : first ? `"${first.quantifier}" … "${first.noun}": ${first.text.slice(0, 90)}` : "STRICT, no open promise";
   return { ...story, commit: commit.slice(0, 7), strict: result.strict, fires: result.promises.length > 0, note };
 }
 

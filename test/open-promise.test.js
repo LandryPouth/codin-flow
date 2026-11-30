@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { openPromises, storyOpenPromises, openPromiseSettings, strictReason, namedBound } = require('../bin/lib/open-promise');
+const { openPromises, storyOpenPromises, openPromiseSettings, strictReason, namedBound, indexEntryLine } = require('../bin/lib/open-promise');
 
 const CLI = path.join(__dirname, '..', 'bin', 'ai-flow.js');
 const SETTINGS = openPromiseSettings({});
@@ -187,4 +187,84 @@ test('a finished story is past planning: doctor leaves it alone', (t) => {
   fs.writeFileSync(path.join(dir, 'epics', 'epic-01-guard', 'story-01-01-done', 'tasks.md'), '# Tasks\n\n## Status: done\n');
 
   assert.deepEqual(openPromiseWarnings(dir), []);
+});
+
+// --- round 1 of the review ------------------------------------------------
+
+test("the mode is the plan's `Execution mode`, never a `mode:` in the spec's prose", () => {
+  const harness = {};
+  const standardPlan = { files: [spec([EVADE], ['Runs under harness mode: strict.']), plan('STANDARD')], settings: SETTINGS, harness };
+  assert.equal(storyOpenPromises(standardPlan).strict, null);
+  assert.equal(storyOpenPromises(standardPlan).promises.length, 0);
+
+  const strictPlan = { files: [spec([EVADE], ['Read in mode: standard.']), plan('STRICT')], settings: SETTINGS, harness };
+  assert.match(storyOpenPromises(strictPlan).strict, /plan says STRICT/);
+  assert.equal(storyOpenPromises(strictPlan).promises.length, 1);
+
+  // An explicit plan wins over the files' order, and prose there is not a mode either.
+  assert.equal(strictReason({ text: 'mode: strict', plan: 'The harness mode: strict is read.', harness }), null);
+});
+
+test('a bare "no" is a promise only when its clause says what gets through', () => {
+  const results = [
+    'Given `ladder propose --retire`, then the proposal file exists and no other file changed.',
+    'Given a failing verify, then the journal holds no command output.',
+    'Given a source file changed and no test, then the verdict is NOT PROVEN.',
+  ];
+  assert.deepEqual(openPromises(spec(results), SETTINGS), []);
+  for (const line of [EVADE, 'No destructive command can run unattended.', 'No path outside the repo gets through.']) {
+    assert.equal(openPromises(spec([line]), SETTINGS)[0].quantifier, 'no', line);
+  }
+});
+
+test('the reported pair is the closest quantifier and class noun', () => {
+  const [found] = openPromises(spec(['It prints no output for any input.']), SETTINGS);
+  assert.deepEqual([found.quantifier, found.noun], ['any', 'input']);
+});
+
+test('a false positive named in `## Decisions` silences the story, with its reason', () => {
+  const reason = '"no file changed" is a result, not an input class';
+  const decided = plan('STRICT', `\n## Decisions\n\n- open-promise: ${reason}\n`);
+  const result = storyOpenPromises({ files: [spec([EVADE]), decided], settings: SETTINGS });
+  assert.equal(result.promises.length, 0);
+  assert.equal(result.silenced, reason);
+
+  // No reason, or the line outside `## Decisions`: not silenced.
+  for (const extra of ['\n## Decisions\n\n- open-promise:\n', '\n## Notes\n\n- open-promise: it is fine\n']) {
+    assert.equal(storyOpenPromises({ files: [spec([EVADE]), plan('STRICT', extra)], settings: SETTINGS }).promises.length, 1, extra);
+  }
+});
+
+test('a file under "Avoid:" or `## Out of Scope` does not make the story STRICT', () => {
+  const harness = { highRiskPaths: ['bin/lib/guard.js'], nonBehaviorGlobs: [] };
+  assert.equal(strictReason({ text: plan('STANDARD', '- Likely files: `src/ui.js`. Avoid: `bin/lib/guard.js`'), harness }), null);
+  assert.equal(strictReason({ text: plan('STANDARD', '- **Avoid**: `bin/lib/guard.js`'), harness }), null);
+  assert.equal(strictReason({ text: `${plan('STANDARD')}\n## Out of Scope\n\n- \`bin/lib/guard.js\`\n\n## Risks\n\n- none\n`, harness }), null);
+  assert.match(strictReason({ text: `${plan('STANDARD')}\n## Out of Scope\n\n- x\n\n## Likely files\n\n- \`bin/lib/guard.js\`\n`, harness }), /guard\.js/);
+});
+
+test("the epic index line is the story's `## Stories` entry, not a prose mention", () => {
+  const index = '# Epic\n\nstory-01-02-x builds on 01-01.\n\n## Stories\n\n2. [story-01-02-x](story-01-02-x/spec.md) *(STRICT)*\n';
+  assert.match(indexEntryLine(index, 'story-01-02-x'), /\*\(STRICT\)\*/);
+  assert.equal(indexEntryLine('# Epic\n\nstory-01-02-x is next.\n', 'story-01-02-x'), '');
+});
+
+test('doctor stays quiet on a story that names its false positive', (t) => {
+  const dir = project(t);
+  writeStory(dir, 'story-01-01-named', EVADE, 'STRICT');
+  const planFile = path.join(dir, 'epics', 'epic-01-guard', 'story-01-01-named', 'plan.md');
+  fs.appendFileSync(planFile, '\n## Decisions\n\n- open-promise: the guard reads a recorded list of forms, not any command\n');
+
+  assert.deepEqual(openPromiseWarnings(dir), []);
+});
+
+test('doctor warns on a `--minimal` install too', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-open-promise-min-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.equal(run(dir, ['init', '--minimal']).code, 0);
+  writeStory(dir, 'story-01-01-evade', EVADE, 'STRICT');
+
+  const [warning, ...rest] = openPromiseWarnings(dir);
+  assert.equal(rest.length, 0);
+  assert.equal(warning.file, 'epics/epic-01-guard/story-01-01-evade/spec.md');
 });

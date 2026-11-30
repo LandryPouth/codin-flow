@@ -612,7 +612,7 @@ function checkReviewFindings(warnings) {
 // doctor. A finished story is past planning, so it is left alone.
 function checkOpenPromises(warnings) {
   const { FINISHED_STATUSES, storyPartPath } = require("./story");
-  const { storyOpenPromises, openPromiseSettings, openPromiseAdvice } = require("./open-promise");
+  const { storyOpenPromises, openPromiseSettings, openPromiseAdvice, indexEntryLine } = require("./open-promise");
   const { readHarnessConfig } = require("./harness-config");
   const settings = openPromiseSettings(readConfig(cwd));
   const harness = readHarnessConfig(cwd).config;
@@ -622,9 +622,10 @@ function checkOpenPromises(warnings) {
     const index = read(path.join(cwd, epic.path, "index.md"));
     for (const story of epic.stories.filter((entry) => !FINISHED_STATUSES.has(entry.status))) {
       const dir = path.join(cwd, story.path);
-      const paths = [...new Set([storyPartPath(dir, "spec"), storyPartPath(dir, "plan")])].filter((file) => fs.existsSync(file));
-      const indexLine = index.split(/\r?\n/).find((line) => line.includes(path.basename(story.path))) || "";
-      const { strict, promises } = storyOpenPromises({ files: paths.map(read), indexLine, harness, settings });
+      const planPath = storyPartPath(dir, "plan");
+      const paths = [...new Set([storyPartPath(dir, "spec"), planPath])].filter((file) => fs.existsSync(file));
+      const indexLine = indexEntryLine(index, path.basename(story.path));
+      const { strict, promises } = storyOpenPromises({ files: paths.map(read), plan: read(planPath), indexLine, harness, settings });
       const [first] = promises;
       if (!first) continue;
       const rel = path.relative(cwd, paths[first.file]).split(path.sep).join("/");
