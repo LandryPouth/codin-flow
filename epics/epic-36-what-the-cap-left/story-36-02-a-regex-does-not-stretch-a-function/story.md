@@ -166,3 +166,10 @@ npm test
 - [x] **P1 — a sibling starting on the closing line of a correct callback counts as swallowed** (`complexity.js:422`, `each <= closeLine`): `.then((x) => {…}).catch((e) => {` and `on("x", (x) => {…}, (e) => {` become unsure and pass under `enforce`; develop failed them. Fix: `each < closeLine`. Test: a `.then().catch()` growth fails under enforce.
 - [x] **P2 — the backstop misses an unclosed misparse plus a column-0 comment** (`if (x) /{a/.test(x);` and `// note` inside): 2 lines, unsure, silent while 95 long (same as develop, but breaks "when unsure, list"). Fix: a comment-led line never cuts the span in `boundedEnd`, or when `braceEnd` is null apply the backstop to the length up to the next function's start. Test: that shape is listed unsure.
 - [x] **P3 — `starts.filter` / `starts.includes` are O(F²)**: build a `Set` once in `measureFile` (optional; 3000-function file 2.5 s vs 1.5 s).
+
+### Round 3 — PASS (lens: the whole change, gate and noise)
+
+No P0/P1; every grown shape caught; none of 2319 real functions measured worse; 3 fixed. Fix before land, then a focused confirmation:
+
+- [ ] **P2 — the wider "touched" check lists an untouched unclosed-body function as unsure** (`complexity.js:864, 882-883`): the head's `reachLength` is compared with the base's bounded span. Fix: keep the base's own reach in `baseSpan` (`reachEnd` from `functionSpan(baseSource, …)`, mapped through the hunks) and compare like for like (`reachLength > max && (beforeReach <= max || reachLength > beforeReach)`), also for the touched check. Test: same unclosed `f` in base and head, an edit to top-level code only lists nothing; the column-0 comment case (75→95) still listed.
+- [ ] **P3 — `postfix_regex` (develop: item, ok=false) is now unsure, ok=true** — by the documented rule; say it in the Result.
