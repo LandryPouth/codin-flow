@@ -1049,11 +1049,7 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
   // reclaim below still recovers it, just not immediately).
   const { waitTimeoutMs, staleMs } = landLockTimeoutsForProject();
 
-  // The lock body returns `{ landed, notice }`: `landed` is the vault's row
-  // (story 21-02), `notice` story-26-10's `{ story, report }` for a merge that
-  // landed here, null on the cleanup-only paths. Both are acted on once the
-  // lock is released.
-  let result = { landed: null, notice: null };
+  let result = { landed: null, notice: null }; // see `notifyLanded`
   try {
     result = withFileLock(
       path.join(gitCommonDir(root), "coding-flow", "land.lock"),
@@ -1181,10 +1177,13 @@ function worktreeLand(name, { cwd, story, dryRun = false, reverify = false }) {
   recordVaultLand(result.landed, { root });
 }
 
-// story-26-10: `story.landed` to the user's notify.command, if they declared one,
-// for a merge that landed (the lock body returns it as `notice`; the cleanup-only
-// paths return null). Called once the lock is released, so a slow notifier never holds the
-// next land back. Silent and bounded (10 s); never changes land's output or exit.
+// worktreeLand's lock body returns `{ landed, notice }`: `landed` is the
+// vault's row (story 21-02), `notice` story-26-10's `{ story, report }` for a
+// merge that landed here, null on the cleanup-only paths. Both are acted on
+// once the lock is released. This sends `notice` as `story.landed` to the
+// user's notify.command, if they declared one — after the lock, so a slow
+// notifier never holds the next land back. Silent and bounded (10 s); never
+// changes land's output or exit.
 function notifyLanded(root, branch, landed) {
   if (!landed) return;
   require("./notify").notifyStoryLanded({ root, branch, story: landed.story, report: landed.report });
