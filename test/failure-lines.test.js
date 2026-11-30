@@ -81,3 +81,63 @@ test('past the budget, the oldest test names give way only to newer test names',
   assert.ok(!lines.includes('not ok 1 - case 1'));
   assert.ok(lines.includes('not ok 15 - case 15'));
 });
+
+// Story 36-05: a red verify on a loaded machine named a `todo` test three times
+// (`not ok … # TODO`, its assertion under it). A todo or skipped test that fails
+// never sets the exit code, so naming it sent the reader after the wrong test.
+test('a failing todo test in TAP is not named, nor its assertion', () => {
+  const lines = selectFailureLines(
+    [
+      'not ok 12 - a "should" inside a title is neutral # TODO follow-up',
+      '  ---',
+      "  failureType: 'testCodeFailure'",
+      '  error: |-',
+      '    The input was expected to not match the regular expression /Tests weakened/.',
+      '  ...',
+      'not ok 13 - a skipped one # SKIP flaky elsewhere',
+      '  ---',
+      '  error: AssertionError: expected 1 got 2',
+      '  ...',
+      'not ok 14 - the cart totals VAT',
+      '  ---',
+      '  error: AssertionError: expected 3 got 0',
+      '  ...',
+      '# fail 1',
+    ].join('\n'),
+  );
+
+  assert.deepStrictEqual(lines, ['not ok 14 - the cart totals VAT', 'error: AssertionError: expected 3 got 0', '# fail 1']);
+});
+
+test('a failing todo test in the spec reporter is not named, nor its location or assertion', () => {
+  const lines = selectFailureLines(
+    [
+      '✖ a "should" inside a title is neutral (4873ms) # follow-up',
+      '✖ the cart totals VAT (4ms)',
+      'ℹ fail 1',
+      '✖ failing tests:',
+      '',
+      'test at test/weakened-tests.test.js:654:1',
+      '✖ a "should" inside a title is neutral (4873ms) # follow-up',
+      '  AssertionError [ERR_ASSERTION]: The input was expected to not match /Tests weakened/',
+      '',
+      'test at test/cart.test.js:3:1',
+      '✖ the cart totals VAT (4ms)',
+      '  AssertionError [ERR_ASSERTION]: 3 == 0',
+    ].join('\n'),
+  );
+
+  assert.deepStrictEqual(lines, [
+    '✖ the cart totals VAT (4ms)',
+    'ℹ fail 1',
+    '✖ failing tests:',
+    'test at test/cart.test.js:3:1',
+    'AssertionError [ERR_ASSERTION]: 3 == 0',
+  ]);
+});
+
+test('a test whose name holds " # " is still named when it fails', () => {
+  const lines = selectFailureLines(['not ok 3 - issue # 12 stays fixed', '✖ issue # 12 stays fixed (3ms)'].join('\n'));
+
+  assert.deepStrictEqual(lines, ['not ok 3 - issue # 12 stays fixed', '✖ issue # 12 stays fixed (3ms)']);
+});
