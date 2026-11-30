@@ -324,7 +324,9 @@ function isUnattended() {
 // itself is killed. A process that leaves the group itself (`setsid`) still
 // escapes. The group is a session of its own with no controlling terminal, so
 // opening `/dev/tty` fails at once (ENXIO) rather than prompting — a change even
-// for a command that finishes — and Ctrl-Z is not forwarded (story 36-06).
+// for a command that finishes (git's username prompt, ssh-keygen's passphrase;
+// a secret given through `GIT_ASKPASS` or `SSH_ASKPASS` was checked to still
+// work) — and Ctrl-Z is not forwarded (story 36-06).
 //
 // Windows never updates a process's parent id and reuses ids, so "names it as
 // parent" alone could kill an unrelated orphan whose dead parent once had that

@@ -21,8 +21,9 @@
 // `detached`) is out of reach. `detached` is `setsid()`: the command starts a
 // session of its own, with no controlling terminal, so opening `/dev/tty` fails
 // at once (ENXIO) instead of prompting — a change for a command that finished
-// normally before (an ssh or gpg passphrase, `npm login`); and Ctrl-Z is not
-// forwarded.
+// normally before (observed: git's username prompt, ssh-keygen's passphrase
+// prompt; the way out is a credential helper, `GIT_ASKPASS`, `ssh-agent` or
+// `SSH_ASKPASS`); and Ctrl-Z is not forwarded.
 //
 // `<channelFd>` is a pipe the command never sees (only fds 0-2 are passed on):
 // ai-flow opens fd 3; `-` means none, since an fd 3 nobody opened may be one of
