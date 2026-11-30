@@ -1146,30 +1146,43 @@ function fakeMerge(t, state, extraArgs = []) {
   return { code: res.status, stderr: res.stderr, saved };
 }
 
-test("the fake gh pr merge fails as GitHub does on a MERGED, CLOSED, DIRTY or BLOCKED PR, and merges a clean open one", { skip }, (t) => {
+test("the fake gh pr merge answers as GitHub does on a MERGED, CLOSED, DIRTY, BLOCKED or BEHIND PR, and merges a clean open one", { skip }, (t) => {
   for (const [extra, pattern] of [
-    [{ mergedPrs: { "story-01-01-a": { base: "main", number: 7, head: "c".repeat(40) } } }, /was already merged/],
-    [{ closedPrs: ["story-01-01-a"] }, /can't be merged because it is closed/],
+    [{ closedPrs: ["story-01-01-a"] }, /is closed and GitHub refuses to merge it/],
     [{ mergeState: "DIRTY" }, /is not mergeable: the merge commit cannot be cleanly created/],
     [{ mergeState: "BLOCKED" }, /is not mergeable: the base branch policy prohibits the merge/],
+    [{ mergeState: "BEHIND" }, /^X Pull request acme\/app#7 is not mergeable: the head branch is not up to date with the base branch\.$/m],
     [{ mergeStateSeq: ["BLOCKED", "CLEAN"] }, /the base branch policy prohibits the merge/],
   ]) {
     const label = JSON.stringify(extra);
     const { code, stderr, saved } = fakeMerge(t, baseState({ openPrs: ["story-01-01-a"], ...extra }));
     assert.notEqual(code, 0, `${label}: refused`);
     assert.match(stderr, pattern, label);
-    if (!extra.mergedPrs) assert.equal((saved.mergedPrs || {})["story-01-01-a"], undefined, `${label}: nothing recorded as merged`);
+    assert.equal((saved.mergedPrs || {})["story-01-01-a"], undefined, `${label}: nothing recorded as merged`);
     if (extra.mergeStateSeq) assert.deepEqual(saved.mergeStateSeq, ["BLOCKED", "CLEAN"], "the merge peeks the merge state, never consumes it");
   }
-  for (const extra of [{ mergedPrs: { "story-01-01-a": { base: "main", number: 7, head: "c".repeat(40) } } }, { closedPrs: ["story-01-01-a"] }]) {
-    assert.notEqual(fakeMerge(t, baseState(extra), ["--auto"]).code, 0, `${JSON.stringify(extra)}: --auto refused too`);
+  assert.notEqual(fakeMerge(t, baseState({ closedPrs: ["story-01-01-a"] }), ["--auto"]).code, 0, "a closed PR: --auto refused too");
+  // Arming is what --auto is for: a BEHIND PR is armed, not refused.
+  const armedBehind = fakeMerge(t, baseState({ openPrs: ["story-01-01-a"], mergeState: "BEHIND" }), ["--auto"]);
+  assert.equal(armedBehind.code, 0, armedBehind.stderr);
+  assert.equal((armedBehind.saved.mergedPrs || {})["story-01-01-a"], undefined, "armed, not merged");
+
+  // Already merged: gh warns and returns early, with or without --auto.
+  const merged = { "story-01-01-a": { base: "main", number: 3, head: "c".repeat(40) } };
+  for (const extraArgs of [[], ["--auto"]]) {
+    const again = fakeMerge(t, baseState({ mergedPrs: merged }), extraArgs);
+    assert.equal(again.code, 0, `${JSON.stringify(extraArgs)}: ${again.stderr}`);
+    assert.match(again.stderr, /^! Pull request acme\/app#7 was already merged$/m);
+    assert.deepEqual(again.saved.mergedPrs, merged, "no second merge recorded");
   }
 
   const clean = fakeMerge(t, baseState({ openPrs: ["story-01-01-a"] }));
   assert.equal(clean.code, 0, clean.stderr);
   assert.ok(clean.saved.mergedPrs["story-01-01-a"], "a clean open PR merges");
   const second = fakeMerge(t, clean.saved);
-  assert.notEqual(second.code, 0, "a second merge of the same PR is refused");
+  assert.equal(second.code, 0, second.stderr);
+  assert.match(second.stderr, /was already merged/, "a second merge of the same PR only warns");
+  assert.deepEqual(second.saved.mergedPrs, clean.saved.mergedPrs, "and records no second merge");
 });
 
 test("watch and merge reports GitHub refusing a PR that turned DIRTY between its read and the merge", { skip }, (t) => {

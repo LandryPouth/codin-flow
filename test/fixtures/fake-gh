@@ -126,15 +126,27 @@ function recordMerge(branch, head) {
 // Why GitHub refuses to merge (or arm) the PR of `branch`, or null — the
 // messages `gh pr merge` prints. The merge state is peeked, never consumed: the
 // watch's own read of `mergeStateStatus` is what moves `mergeStateSeq` on.
+// A MERGED PR is not refused: see `alreadyMerged`.
 function mergeRefusal(branch, auto) {
-  if ((state.mergedPrs || {})[branch]) return `! Pull request acme/app#7 (${branch}) was already merged`;
-  if ((state.closedPrs || []).includes(branch)) return `X Pull request acme/app#8 (${branch}) can't be merged because it is closed`;
+  // gh has no local check for a closed PR: GitHub's API refuses it, in words
+  // not observed here, so the fake says so rather than invent gh's.
+  if ((state.closedPrs || []).includes(branch)) return `fake gh: the PR of ${branch} is closed and GitHub refuses to merge it (GitHub's wording not observed)`;
   if (auto) return null;
   const seq = state.mergeStateSeq;
   const mergeState = Array.isArray(seq) && seq.length > 0 ? seq[0] : state.mergeState || "CLEAN";
   if (mergeState === "DIRTY") return "X Pull request acme/app#7 is not mergeable: the merge commit cannot be cleanly created.";
   if (mergeState === "BLOCKED") return "X Pull request acme/app#7 is not mergeable: the base branch policy prohibits the merge.";
+  if (mergeState === "BEHIND") return "X Pull request acme/app#7 is not mergeable: the head branch is not up to date with the base branch.";
   return null;
+}
+
+// gh on an already-merged PR, with or without `--auto`: a warning on stderr and
+// an early return, nothing merged again. Its exit code was not observed; gh
+// returns no error on that path, so the fake exits 0.
+function alreadyMerged(branch) {
+  if (!(state.mergedPrs || {})[branch]) return false;
+  process.stderr.write("! Pull request acme/app#7 was already merged\n");
+  return true;
 }
 
 if (args[0] === "--version") out("gh version 2.99.0 (fake)");
@@ -250,6 +262,7 @@ if (args[0] === "pr") {
   }
   if (args[1] === "merge") {
     if (state.mergeError) fail(state.mergeError);
+    if (alreadyMerged(args[2])) out("");
     const refusal = mergeRefusal(args[2], args.includes("--auto"));
     if (refusal) fail(refusal);
     const pinned = args.includes("--match-head-commit") ? args[args.indexOf("--match-head-commit") + 1] : null;
