@@ -172,6 +172,8 @@ Machinery (usually run FOR you by the skills, CI, or the git hook):
   guard        PreToolUse hook: deny writes to blocked paths or secret content (wired into settings.json by init).
   hook         Install/remove an opt-in pre-push gate that runs audit --check before each push.
   ci           Scaffold a clean-room GitHub Actions workflow that replays run (per-story verify) + audit on every PR.
+  serve        Run a dev server on the checkout's own port (serve.ports, stable per worktree), on 127.0.0.1,
+               print its URL, and stop it on worktree remove/land. --list shows every recorded server.
   worktree     Manage Git worktrees for parallel work (add/list/remove/lock/unlock/land/place) with shared env/deps wiring.
 
 Meta:

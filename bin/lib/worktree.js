@@ -42,6 +42,7 @@ const { commandTimeoutDefault } = require("./validation-run");
 const { parseBackbone, labelForDir } = require("./backbone");
 const { clearChainPlacement, gitCommonDir, withFileLock } = require("./placement-store");
 const { herdrReconcilePending, herdrOpenWorktree, herdrCloseWorktree, herdrCloseGone } = require("./herdr");
+const { stopRecordedServers, stopLine, liveServerCount, RECORD_FILE } = require("./serve");
 // Optional, like Herdr: off and silent unless a vault is provided (vault.js).
 const { recordLand: recordVaultLand } = require("./vault");
 const { landPayload } = require("./vault-land");
@@ -430,15 +431,34 @@ function worktreeList({ cwd }) {
   }
 }
 
-// `git status --porcelain` lines excluding our managed links: what remains is
-// real work (modified tracked files, or unmanaged files).
+// `git status --porcelain` lines excluding our managed links and the serve
+// record (runtime state, normally excluded through info/exclude): what remains
+// is real work (modified tracked files, or unmanaged files). Where the exclude
+// line could not be written and `.coding-flow/` is untracked, git shows the
+// directory itself (`?? .coding-flow/`): skipped too when the record is all
+// it holds.
+const SERVE_RECORD = RECORD_FILE.split(path.sep).join("/");
+const SERVE_RECORD_DIR = path.dirname(SERVE_RECORD);
+const isServeRecordTemp = (name) => new RegExp(`^${path.basename(SERVE_RECORD).replace(/\./g, "\\.")}\\.\\d+\\.tmp$`).test(name);
+function holdsOnlyServeRecord(wtPath) {
+  try {
+    const names = fs.readdirSync(path.join(wtPath, SERVE_RECORD_DIR));
+    // The record, and any temp copy a crashed write left beside it.
+    const serveFiles = names.filter((name) => name === path.basename(SERVE_RECORD) || isServeRecordTemp(name));
+    return names.length > 0 && serveFiles.length === names.length;
+  } catch {
+    return false;
+  }
+}
 function realDirtyLines(wtPath) {
   return git(wtPath, ["status", "--porcelain"], { allowFail: true })
     .stdout.split("\n")
     .filter(Boolean)
     .filter((line) => {
       const p = line.slice(3).replace(/\/$/, "").replace(/^"|"$/g, "");
-      return !MANAGED_LINKS.includes(p);
+      if (p === SERVE_RECORD_DIR && line.startsWith("??")) return !holdsOnlyServeRecord(wtPath);
+      const tempOfRecord = path.dirname(p) === SERVE_RECORD_DIR && isServeRecordTemp(path.basename(p));
+      return !MANAGED_LINKS.includes(p) && p !== SERVE_RECORD && !tempOfRecord;
     });
 }
 
@@ -453,10 +473,14 @@ function removeManagedLinks(wtPath) {
   }
 }
 
-// Before a worktree goes: our symlinks out, and its Herdr workspace closed
-// (optional, see herdr.js). The Herdr line is on stderr: `autoland --json`
+// Before a worktree goes: the servers `ai-flow serve` recorded in it stopped
+// (serve.js, story 35-02), our symlinks out, and its Herdr workspace closed
+// (optional, see herdr.js). These lines are on stderr: `autoland --json`
 // keeps stdout for its JSON.
 function releaseWorktree(root, wtPath) {
+  for (const outcome of stopRecordedServers(wtPath)) {
+    process.stderr.write(`  ${stopLine(outcome)}\n`);
+  }
   removeManagedLinks(wtPath);
   const outcome = herdrCloseWorktree({ root, dest: wtPath });
   if (outcome) process.stderr.write(`  ${herdrLine(outcome)}\n`);
@@ -489,6 +513,8 @@ function worktreeRemove(name, { force, dryRun, cwd }) {
 
   if (dryRun) {
     log("Dry run — nothing is removed.");
+    const servers = liveServerCount(match.path);
+    if (servers) log(`  recorded servers stopped: ${servers}`);
     log(`  managed links removed: ${MANAGED_LINKS.join(", ")}`);
     log(`  git worktree remove ${force ? "--force " : ""}${match.path}`);
     log("  git worktree prune");
@@ -854,6 +880,22 @@ function predictConflicts(root, branch) {
   return { known: false, files: [] };
 }
 
+// The dry run's re-verify step: the commands it would run, and when a
+// fast-forward skips it (story 19-11).
+function reverifyPreviewStep(fastForward) {
+  let commands = [];
+  try {
+    commands = resolveValidationCommands({ storyDir: null }).commands;
+  } catch {
+    // Reported as "the configured commands" below.
+  }
+  return (
+    `re-run the validation commands on the merged result (${commands.length ? commands.join(", ") : "the configured commands"}) ` +
+    "and reset this checkout if they fail" +
+    (fastForward ? " — skipped when the landed tree token and policy fingerprint equal the story verify's, it ran each of these commands green and the target never ran that tree under that policy (--reverify runs it)" : "")
+  );
+}
+
 // `land --dry-run`: the same checks as a real land, in the same order and with
 // the same failure messages, then the steps it would take. Takes no lock and
 // runs nothing that writes — a preview that rebases is not a preview
@@ -922,17 +964,9 @@ function previewLand(root, match, branch, found) {
     steps.push(`fast-forward this checkout to the rebased "${branch}"`);
   }
 
-  let commands = [];
-  try {
-    commands = resolveValidationCommands({ storyDir: null }).commands;
-  } catch {
-    // Reported as "the configured commands" below.
-  }
-  steps.push(
-    `re-run the validation commands on the merged result (${commands.length ? commands.join(", ") : "the configured commands"}) ` +
-      "and reset this checkout if they fail" +
-      (fastForward ? " — skipped when the landed tree token and policy fingerprint equal the story verify's, it ran each of these commands green and the target never ran that tree under that policy (--reverify runs it)" : ""),
-  );
+  steps.push(reverifyPreviewStep(fastForward));
+  const servers = liveServerCount(match.path);
+  if (servers) steps.push(`stop the ${servers} server(s) ai-flow serve recorded in the worktree`);
   steps.push(`remove the worktree at ${match.path} and delete the branch "${branch}"`);
 
   log("Dry run — nothing was changed. land would:");

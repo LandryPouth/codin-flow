@@ -32,6 +32,8 @@ const LAYER = [
   'archive', 'archive-restore', 'doctor', 'epic-numbers', 'backbone', 'claude-plugin', 'next', 'placement-store', 'plugin', 'recover',
   'fix-recipes', 'quality-recipes', 'review', 'run', 'security-recipes', 'ship', 'skills', 'speckit', 'status', 'story-links', 'templates', 'todo', 'worktree',
   'worktree-plan', 'herdr',
+  // story 35-02: ai-flow serve; worktree remove and land stop what it recorded
+  'serve',
   // story 21-02: the opt-in vault; worktree land calls it
   'vault', 'vault-command', 'vault-land', 'vault-sanitize',
   // install, platform wiring and CLI plumbing: not needed to guard or prove
