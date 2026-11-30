@@ -19,7 +19,7 @@ const CHECKER = path.join(ROOT, 'scripts', 'tree-proved.js');
 
 const { reusableStoryProof, recordLand } = require('../bin/lib/worktree');
 const { judgeTree } = require('../scripts/tree-proved');
-const { syncLedger, collectAll } = require('../bin/lib/audit');
+const { syncLedger, collectAll, unreadableRunReason } = require('../bin/lib/audit');
 const { resolveValidationCommands } = require('../bin/lib/harness');
 const { currentTreeToken } = require('../bin/lib/identity');
 const { policyFingerprint } = require('../bin/lib/policy-fingerprint');
@@ -345,7 +345,7 @@ test('judgeTree: an unparseable verify run file naming this tree, or naming no t
   const tree = currentTreeToken(repo);
 
   const file = unreadableRun(repo, { treeToken: tree });
-  assert.deepStrictEqual(judgeTree(repo, ''), { proved: false, reason: `run file ${file} cannot be read and may be a verify of tree ${tree.slice(0, 12)}` });
+  assert.deepStrictEqual(judgeTree(repo, ''), { proved: false, reason: unreadableRunReason(repo, { file, treeToken: tree }, tree) });
   unreadableRun(repo);
   assert.equal(judgeTree(repo, '').proved, false, 'its tree cannot be told');
   unreadableRun(repo, { treeToken: tree, policyFingerprint: policyFingerprint(repo) });
@@ -381,7 +381,7 @@ test('judgeTree and reusableStoryProof: a corrupt run file with a ledger entry c
   const recorded = { id: 'bbbbbbbbbbbb', file, type: 'verify', generatedAt: '2026-06-01T00:00:00.000Z', ok: false, treeToken: 'f'.repeat(40) };
   ledgerLine(repo, recorded);
   commitAll(repo, 'chore: ledger');
-  assert.equal(judgeTree(repo, '').reason, `run file ${file} cannot be read and may be a verify of tree ${currentTreeToken(repo).slice(0, 12)}`);
+  assert.match(judgeTree(repo, '').reason, /cannot be read and may be a verify of every tree;/);
 
   const { repo: target } = repoFixture(t);
   const entry = provedEntry(target, greenProof(target));
@@ -455,4 +455,62 @@ test('collectAll: the same run at X re-indented by a formatter is still one entr
 
   assert.equal(collectAll(base).filter((entry) => entry.file === file).length, 1);
   assert.equal(syncLedger(base).added.length, 0);
+});
+
+// Review round 2: what a proof check says about an unreadable run file is the
+// absolute path, the tree it may be a run of ("every tree" when it cannot tell),
+// and the remedy.
+test('judgeTree: an unreadable run file is named by its absolute path, with the remedy, and "every tree" when its tree cannot be told', (t) => {
+  const { repo } = repoFixture(t);
+  assert.equal(verify(repo).status, 0);
+  const tree = currentTreeToken(repo);
+  const absolute = path.join(repo, unreadableRun(repo, { treeToken: tree }));
+  assert.equal(
+    judgeTree(repo, '').reason,
+    `run file ${absolute} cannot be read and may be a verify of tree ${tree.slice(0, 12)}; ` +
+      `it counts as a run that did not pass until it is repaired or removed (\`trash ${absolute}\`)`,
+  );
+  unreadableRun(repo);
+  assert.match(judgeTree(repo, '').reason, /may be a verify of every tree; /);
+});
+
+// Review round 2: a story worktree whose run files cannot be listed blocks the
+// reuse (land re-verifies) instead of throwing, which aborted the land.
+test('reusableStoryProof: a story worktree whose run files cannot be listed is not reused, and says why', (t) => {
+  const { repo: target } = repoFixture(t);
+  const { repo: story } = repoFixture(t);
+  const entry = provedEntry(target, greenProof(target));
+  fs.writeFileSync(path.join(story, '.coding-flow', 'runs'), 'not a directory\n');
+
+  const said = [];
+  assert.equal(reusableStoryProof(target, story, entry, (reason) => said.push(reason)), null);
+  assert.equal(said.length, 1);
+  assert.match(said[0], /^the story worktree's run files cannot be listed and may hold a verify of tree [0-9a-f]{12} \(.*ENOTDIR/);
+});
+
+// How many times `fn` lists `dir`.
+function listingsOf(dir, fn) {
+  const original = fs.readdirSync;
+  let count = 0;
+  fs.readdirSync = function (listed, ...rest) {
+    if (path.resolve(String(listed)) === dir) count += 1;
+    return original.call(this, listed, ...rest);
+  };
+  try {
+    fn();
+  } finally {
+    fs.readdirSync = original;
+  }
+  return count;
+}
+
+// Review round 2: one proof check lists the run files once (it listed them twice).
+test('judgeTree and reusableStoryProof list the target run files once per check', (t) => {
+  const { repo } = repoFixture(t);
+  assert.equal(verify(repo).status, 0);
+  assert.equal(listingsOf(path.join(repo, '.coding-flow', 'runs'), () => assert.equal(judgeTree(repo, '').proved, true)), 1);
+
+  const { repo: target } = repoFixture(t);
+  const entry = provedEntry(target, greenProof(target));
+  assert.equal(listingsOf(path.join(target, '.coding-flow', 'runs'), () => assert.ok(reusableStoryProof(target, target, entry))), 1);
 });

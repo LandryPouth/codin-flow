@@ -123,6 +123,44 @@ The three red-before tests (P1, ledger, the target log assertion) failed on a co
 of the round-0 HEAD with the new test files and pass after; the duplicate-token
 test passes on both (the code was right) and fails under the mutation.
 
+### Review round 2 fixes
+
+- **P2 — the message names the remedy.** One wording, `audit.js`
+  `unreadableRunReason`, for land and pre-push: `run file <absolute path> [in the
+  target|the story worktree] cannot be read and may be a verify of tree <12>|every
+  tree; it counts as a run that did not pass until it is repaired or removed
+  (\`trash <absolute path>\`)`. "every tree" when the tree cannot be told (no
+  token, two tokens, or a ledger entry for a now-corrupt file). Docs' land
+  re-verify row and the CHANGELOG entry say it. Tests: `test/proof-reuse-in-process.test.js`
+  "judgeTree: an unreadable run file is named by its absolute path, with the
+  remedy, and \"every tree\" …"; the story-worktree and cannot-tell land tests and
+  the pre-push cannot-tell test assert the absolute path / remedy / "every tree".
+  Two existing judgeTree assertions moved to the new wording (same intent).
+- **P3 — the retry path says what it does.** `reusableStoryProof` takes an
+  `onBlocked(reason)` callback and no longer logs; land passes `re-verify needed:
+  …`, the "already landed" retry (`recordThenCleanUp`) passes `land not recorded:
+  …`. Test: `test/worktree-land-proof-reuse.test.js` "a retry through \"already
+  landed\" with an unparseable run file of the tree says the land is not
+  recorded, not \"re-verify needed\"".
+- **P3 — one listing per check.** `collectAll(root, scan)` and
+  `unreadableRunsOf(root, tree, policy, scan)` take an optional `scanRunFiles`
+  result (exported); `judgeTree` and `reusableStoryProof` scan the target once.
+  Test "judgeTree and reusableStoryProof list the target run files once per
+  check" counts `readdirSync` on `runs/` (it caught a missed edit: 2 → 1).
+- **P3 — an unlistable story worktree `runs/` blocks the reuse.** Chosen over
+  documenting: `unreadableRunBlock` catches a story-worktree read failure and
+  returns `the story worktree's run files cannot be listed and may hold a verify
+  of tree <12> (<error>)`, so land re-verifies instead of rolling back and
+  aborting. The target's own `runs/` failing still throws and rolls back
+  (criterion 3): its re-verify would have to write there. Test
+  "reusableStoryProof: a story worktree whose run files cannot be listed is not
+  reused, and says why" (`runs` is a file: ENOTDIR). A real land whose story
+  `runs/` cannot be listed from the start still stops earlier, before any merge,
+  at reading the story's verify — nothing to roll back.
+
+All ten new or reworded round-2 tests were red on a copy of the round-1 HEAD with
+the new test files, and pass after.
+
 All ten new criterion tests were red on the pre-change tree (a copy of HEAD with
 the new test files) and are green after; the controls pass on both.
 
@@ -140,7 +178,7 @@ the new test files) and are green after; the controls pass on both.
 
 No P0/P1; six mutations caught; healthy repos (479 run files) answer the same as 970f4b6. Fix before land:
 
-- [ ] **P2 — a corrupt file forces a re-verify on every land and pre-push, and the messages give no remedy** (`worktree.js:1252`, `scripts/tree-proved.js:55`). Fix: say "until it is repaired or removed (`trash <path>`)", print the path absolute (at least for the story worktree), say "every tree" when the tree cannot be told; one clause in the docs' land re-verify row.
-- [ ] **P3 — the "already landed" retry prints "re-verify needed" but runs none** (`recordThenCleanUp`). Fix: log in the caller; on the retry, "land not recorded: run file X cannot be read".
-- [ ] **P3 — run files are scanned twice per check** (~249 → 324 ms per `judgeTree`). Fix: share one `scanRunFiles` result.
-- [ ] **P3 — a story worktree whose `runs/` cannot be listed aborts the land** instead of re-verifying. Fix: treat it as "block reuse", or document it.
+- [x] **P2 — a corrupt file forces a re-verify on every land and pre-push, and the messages give no remedy** (`worktree.js:1252`, `scripts/tree-proved.js:55`). Fix: say "until it is repaired or removed (`trash <path>`)", print the path absolute (at least for the story worktree), say "every tree" when the tree cannot be told; one clause in the docs' land re-verify row.
+- [x] **P3 — the "already landed" retry prints "re-verify needed" but runs none** (`recordThenCleanUp`). Fix: log in the caller; on the retry, "land not recorded: run file X cannot be read".
+- [x] **P3 — run files are scanned twice per check** (~249 → 324 ms per `judgeTree`). Fix: share one `scanRunFiles` result.
+- [x] **P3 — a story worktree whose `runs/` cannot be listed aborts the land** instead of re-verifying. Fix: treat it as "block reuse", or document it.

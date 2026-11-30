@@ -327,7 +327,7 @@ test('an unparseable run file in the target naming the landed tree means a re-ve
   assert.equal(code, 0, output);
   assert.equal(runs(counter), 2, 'the re-verify ran');
   assert.doesNotMatch(output, /re-verify skipped/);
-  assert.match(output, /re-verify needed: run file \.coding-flow\/runs\/2026-06-01T00-00-00-000Z-verify\.json in the target cannot be read/);
+  assert.match(output, /re-verify needed: run file \S+\/\.coding-flow\/runs\/2026-06-01T00-00-00-000Z-verify\.json in the target cannot be read/);
 });
 
 // Review round 1: run files gitignored, so a later verify in the story worktree
@@ -345,6 +345,10 @@ test('an unparseable run file in the story worktree naming the landed tree means
   assert.equal(runs(counter), 2, 'the re-verify ran');
   assert.doesNotMatch(output, /re-verify skipped/);
   assert.match(output, /re-verify needed: run file \S+-verify\.json in the story worktree cannot be read and may be a verify of tree [0-9a-f]{12}/);
+  // Review round 2: the path is absolute (the story worktree is about to go) and the remedy is said.
+  const planted = path.join(storyWt, '.coding-flow', 'runs', '2026-06-01T00-00-00-000Z-verify.json');
+  assert.ok(output.includes(`run file ${planted} in the story worktree`), output);
+  assert.ok(output.includes(`until it is repaired or removed (\`trash ${planted}\`)`), output);
 });
 
 test('an unparseable run file in the target whose tree cannot be told means a re-verify', (t) => {
@@ -356,6 +360,25 @@ test('an unparseable run file in the target whose tree cannot be told means a re
   assert.equal(code, 0, output);
   assert.equal(runs(counter), 2, 'the re-verify ran');
   assert.doesNotMatch(output, /re-verify skipped/);
+  // Review round 2: a file whose tree cannot be told blocks every tree, and says so.
+  assert.match(output, /re-verify needed: run file \S+-verify\.json in the target cannot be read and may be a verify of every tree; it counts as a run that did not pass until it is repaired or removed \(`trash \S+-verify\.json`\)/);
+});
+
+// Review round 2: the "already landed" retry runs no re-verify, so an unreadable
+// run file that blocks the reuse is said as what it does there: no land is recorded.
+test('a retry through "already landed" with an unparseable run file of the tree says the land is not recorded, not "re-verify needed"', (t) => {
+  const { repo, storyWt, counter } = setup(t, { ignoreRuns: true });
+  assert.equal(cli(storyWt, ['verify', '--story', STORY]).code, 0);
+  sh(repo, 'git', ['merge', '--ff-only', 'story-01']);
+  plantUnreadableRun(storyWt, provedTree(storyWt));
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.match(output, /Already landed/);
+  assert.match(output, /land not recorded: run file \S+-verify\.json in the story worktree cannot be read and may be a verify of tree [0-9a-f]{12}/);
+  assert.doesNotMatch(output, /re-verify needed/);
+  assert.equal(runs(counter), 1, 'the retry runs nothing');
+  assert.equal(fs.existsSync(path.join(repo, '.coding-flow', 'runs')) ? landRecords(repo).length : 0, 0, 'no land is recorded');
 });
 
 test('an unparseable run file of another tree does not block the reuse', (t) => {

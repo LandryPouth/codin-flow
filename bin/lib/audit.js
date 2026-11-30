@@ -272,9 +272,10 @@ function unreadableRun(file, root) {
 // and may be a run of this tree under this policy — each names it, or cannot
 // tell. A proof check counts each one as a run that did not pass. A file the
 // ledger has an entry for was once readable and is now corrupt: what its raw
-// text still names is not trusted, its tree cannot be told.
-function unreadableRunsOf(root, tree, policy) {
-  const { unreadable } = scanRunFiles(root);
+// text still names is not trusted, its tree cannot be told. `scan` is a
+// `scanRunFiles(root)` the caller already made (review round 2: one listing per check).
+function unreadableRunsOf(root, tree, policy, scan = scanRunFiles(root)) {
+  const { unreadable } = scan;
   if (unreadable.length === 0) {
     return [];
   }
@@ -283,6 +284,18 @@ function unreadableRunsOf(root, tree, policy) {
   return unreadable
     .map((run) => (ledgered.has(run.file) ? { ...run, treeToken: null, policyFingerprint: null } : run))
     .filter((run) => maybe(run.treeToken, tree) && maybe(run.policyFingerprint, policy));
+}
+
+// Story 36-01 (review round 2): what a proof check says about such a file — its
+// absolute path, the tree it may be a run of ("every tree" when it cannot tell),
+// and the remedy: it keeps forcing the check until it is repaired or removed.
+function unreadableRunReason(root, run, tree, where = "") {
+  const file = path.resolve(root, run.file);
+  const which = run.treeToken ? `tree ${tree.slice(0, 12)}` : "every tree";
+  return (
+    `run file ${file}${where ? ` in ${where}` : ""} cannot be read and may be a verify of ${which}; ` +
+    `it counts as a run that did not pass until it is repaired or removed (\`trash ${file}\`)`
+  );
 }
 
 // A run entry the ledger already holds: by id, or (story 19-05) by file when the
@@ -326,7 +339,9 @@ function readLedger(root) {
 
 // Union of ledger + runs, deduplicated by id, sorted by date. Read view, mutates
 // nothing.
-function collectAll(root) {
+// `scan`: a `scanRunFiles(root)` the caller already made, so a proof check
+// lists the run files once (story 36-01, review round 2).
+function collectAll(root, scan = null) {
   const byId = new Map();
 
   for (const entry of readLedger(root)) {
@@ -335,7 +350,7 @@ function collectAll(root) {
     }
   }
   const recorded = recordedIn([...byId.values()]);
-  for (const entry of collectRunEntries(root)) {
+  for (const entry of (scan || scanRunFiles(root)).entries) {
     if (!recorded(entry)) {
       byId.set(entry.id, entry);
     }
@@ -870,7 +885,9 @@ function auditCommand({ getFlagValue, flags }) {
 module.exports = {
   auditCommand,
   collectAll,
+  scanRunFiles,
   unreadableRunsOf,
+  unreadableRunReason,
   syncLedger,
   gate,
   isStale,

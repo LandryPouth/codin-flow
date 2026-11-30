@@ -13,7 +13,7 @@ const { execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
-const { collectAll, unreadableRunsOf } = require("../bin/lib/audit");
+const { collectAll, scanRunFiles, unreadableRunsOf, unreadableRunReason } = require("../bin/lib/audit");
 const { currentTreeToken } = require("../bin/lib/identity");
 const { policyFingerprint } = require("../bin/lib/policy-fingerprint");
 
@@ -49,17 +49,19 @@ function judgeTree(root, input) {
   }
 
   // Story 36-01: a verify run file that cannot be read is a run that did not
-  // pass, when it names this tree or its tree cannot be told.
-  const unreadable = unreadableRunsOf(root, tree, policy)[0];
+  // pass, when it names this tree or its tree cannot be told. The run files are
+  // listed once for both reads below.
+  const scan = scanRunFiles(root);
+  const unreadable = unreadableRunsOf(root, tree, policy, scan)[0];
   if (unreadable) {
-    return { proved: false, reason: `run file ${unreadable.file} cannot be read and may be a verify of tree ${tree.slice(0, 12)}` };
+    return { proved: false, reason: unreadableRunReason(root, unreadable, tree) };
   }
 
   // The LAST verify of this tree under this policy decides, green or red: a red
   // run after a green one on the same tree (a flaky test, something outside the
   // tree) is what `audit --check` and `land` read too, so it is never skipped.
   // Its `ok` is trusted as is: `config.validation` is inside the policy fingerprint (policy-fingerprint.js).
-  const proof = collectAll(root)
+  const proof = collectAll(root, scan)
     .filter((entry) => entry.type === "verify" && entry.treeToken === tree && entry.policyFingerprint === policy)
     .pop();
 
