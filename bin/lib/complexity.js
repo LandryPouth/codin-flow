@@ -147,26 +147,21 @@ function skipQuoted(text, from) {
   return i + 1;
 }
 
+// A `${…}` holds an expression: it is read as code, so a regex literal, a comment
+// or a nested template inside it is skipped the same way as outside (story 36-02:
+// `${x.replace(/[*?[{\\]/g, "\\$&")}` once counted the `{` of its regex).
 function skipInterpolation(text, from) {
   let depth = 1;
-  let i = from;
 
-  while (i < text.length && depth > 0) {
-    if (text[i] === '"' || text[i] === "'") {
-      i = skipQuoted(text, i);
-      continue;
+  for (const [ch, index] of codeChars(text, from)) {
+    depth += ch === "{" ? 1 : ch === "}" ? -1 : 0;
+
+    if (depth === 0) {
+      return index + 1;
     }
-
-    if (text[i] === "`") {
-      i = skipTemplate(text, i);
-      continue;
-    }
-
-    depth += text[i] === "{" ? 1 : text[i] === "}" ? -1 : 0;
-    i += 1;
   }
 
-  return i;
+  return text.length;
 }
 
 function skipTemplate(text, from) {
@@ -342,18 +337,50 @@ const indentOf = (line) => line.length - line.trimStart().length;
 // next function's start bounds it, cut earlier at the first line indented no
 // deeper than the definition (Python's `class` between two methods), trailing
 // blank lines left out.
-function functionEnd(source, fn, nextStart) {
+function functionEnd(source, fn, nextStart, starts) {
+  return functionSpan(source, fn, nextStart, starts).end;
+}
+
+// `{ end, unsure }`: `unsure` when the brace counter could not tell where the
+// function ends (story 36-02) — its body never closes, or the brace it closes on
+// lies past another function starting no deeper than this one (a sibling it
+// swallowed). The next function then bounds it, as in a source with no braces.
+// `starts` are the lines other functions start at; without them (the base file),
+// a line declaring one counts (`function f`, `const f = (…) =>`).
+function functionSpan(source, fn, nextStart, starts = null) {
   if (fn.end) {
-    return fn.end;
+    return { end: fn.end, unsure: false };
   }
 
   const open = source.braces ? bodyStart(source.text, source.starts[fn.line - 1] || 0) : null;
   const close = open === null ? null : bodyEnd(source.text, open);
+  const closeLine = close === null ? null : lineOf(source.starts, close);
 
-  if (close !== null) {
-    return lineOf(source.starts, close);
+  if (closeLine !== null && !swallowsASibling(source, fn.line, closeLine, starts)) {
+    return { end: closeLine, unsure: false };
   }
 
+  return { end: boundedEnd(source, fn, nextStart), unsure: open !== null };
+}
+
+const DECLARES_A_FUNCTION = /^\s*(export\s+(default\s+)?)?(async\s+)?function\b|^\s*(export\s+)?(const|let|var)\s+[\w$]+\s*=\s*(async\s+)?(function\b|\([^)]*\)\s*=>|[\w$]+\s*=>)/;
+
+function swallowsASibling(source, line, closeLine, starts) {
+  const depth = indentOf(source.lines[line - 1] || "");
+  const startsAt = (each) => (starts ? starts.includes(each) : DECLARES_A_FUNCTION.test(source.lines[each - 1]));
+
+  for (let each = line + 1; each <= closeLine; each++) {
+    const text = source.lines[each - 1] || "";
+
+    if (text.trim() && indentOf(text) <= depth && startsAt(each)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function boundedEnd(source, fn, nextStart) {
   const depth = indentOf(source.lines[fn.line - 1] || "");
   let end = Math.min(nextStart - 1, source.lineCount);
 
@@ -361,7 +388,8 @@ function functionEnd(source, fn, nextStart) {
     const text = source.lines[line - 1];
 
     if (text.trim() && indentOf(text) <= depth) {
-      end = line - 1;
+      // In a brace source the line closing the body at the definition's depth is its last.
+      end = source.braces && /^[}\])]/.test(text.trim()) ? line : line - 1;
     }
   }
 
@@ -431,11 +459,15 @@ function measureFile(root, file, data) {
     next = functions[index].line < next ? functions[index].line : next;
   }
 
+  const starts = functions.map((fn) => fn.line);
+
   return functions.map((fn, index) => {
-    const end = Math.max(fn.line, functionEnd(source, fn, nextStarts[index]));
+    const span = functionSpan(source, fn, nextStarts[index], starts.filter((line) => line !== fn.line));
+    const end = Math.max(fn.line, span.end);
 
     return {
-      name: fn.name, line: fn.line, end, declaredEnd: fn.end, next: nextStarts[index], length: end - fn.line + 1, ...riskOver(data, fn.line, end),
+      name: fn.name, line: fn.line, end, declaredEnd: fn.end, next: nextStarts[index], length: end - fn.line + 1,
+      ...(span.unsure ? { unsure: true } : {}), ...riskOver(data, fn.line, end),
     };
   });
 }
@@ -682,11 +714,11 @@ function baseSpan(baseSource, fn, hunks, functions) {
 
   const mappedNext = fn.next > baseSource.lineCount ? null : toBaseLine(hunks, fn.next).line;
   const next = Math.max(mappedNext || baseSource.lineCount + 1, start + 1);
-  const end = fn.declaredEnd
-    ? toBaseLine(hunks, fn.declaredEnd).line || start
-    : functionEnd(baseSource, { line: start }, next);
+  const measured = fn.declaredEnd
+    ? { end: toBaseLine(hunks, fn.declaredEnd).line || start, unsure: false }
+    : functionSpan(baseSource, { line: start }, next);
 
-  return { start, end: Math.max(start, end) };
+  return { start, end: Math.max(start, measured.end), unsure: measured.unsure };
 }
 
 // A function that reads as new may have moved: a function of that name that the
@@ -698,10 +730,11 @@ function movedSpan(removed, fn) {
 
   for (const { baseSource, line, lines } of starts ? removed : []) {
     if (starts(baseSource.lines[line - 1] || "")) {
-      const end = Math.max(line, functionEnd(baseSource, { line }, baseSource.lineCount + 1));
+      const measured = functionSpan(baseSource, { line }, baseSource.lineCount + 1);
+      const end = Math.max(line, measured.end);
 
       if (Array.from({ length: end - line + 1 }, (_, index) => line + index).every((each) => lines.has(each))) {
-        return { start: line, end, moved: true };
+        return { start: line, end, moved: true, unsure: measured.unsure };
       }
     }
   }
@@ -775,6 +808,8 @@ function grewPastLine(change, fn, data, max) {
     return null;
   }
 
+  // Where the function ends decides both its length and the lines its CRAP is
+  // read over: a span the brace counter could not find is said so, never a growth.
   return {
     file: change.file,
     line: fn.line,
@@ -782,6 +817,7 @@ function grewPastLine(change, fn, data, max) {
     length: { before: before.length, after: fn.length },
     crap: { before: before.crap, after: fn.crap },
     reasons: [...(longer ? ["length"] : []), ...(riskier ? ["crap"] : [])],
+    ...(fn.unsure || (span && span.unsure) ? { unsure: true } : {}),
   };
 }
 
@@ -866,7 +902,7 @@ function evaluateComplexity({ root, config, since }) {
     return notRun(`git printed a path the diff reader could not read: ${diff.unreadable.join(", ")}`);
   }
 
-  const { items, unlisted } = measureChanges(root, base, diff.byFile, { report, config, max });
+  const { items, unlisted, unsure } = measureChanges(root, base, diff.byFile, { report, config, max });
 
   return {
     ...result,
@@ -874,6 +910,7 @@ function evaluateComplexity({ root, config, since }) {
     ...(mergeBase ? {} : { scope: "no merge base: only uncommitted changes were checked" }),
     items,
     unlisted: unlisted.sort(),
+    unsure,
     ok: !(enforced && (items.length > 0 || unlisted.length > 0)),
   };
 }
@@ -898,6 +935,7 @@ function onBaseBranch(root) {
 function measureChanges(root, base, byFile, { report, config, max }) {
   const items = [];
   const unlisted = [];
+  const unsure = [];
   const extensions = new Set([...report.files.keys()].map((listed) => path.extname(listed)).filter(Boolean));
   const changes = [...byFile].map(([file, { oldPath, hunks }]) => ({ file, hunks, baseSource: readBase(root, base, oldPath) }));
   const removed = removedLines(changes);
@@ -916,11 +954,11 @@ function measureChanges(root, base, byFile, { report, config, max }) {
 
     for (const fn of functions) {
       const item = grewPastLine({ ...change, removed, functions }, fn, report.files.get(change.file), max);
-      if (item) items.push(item);
+      if (item) (item.unsure ? unsure : items).push(item);
     }
   }
 
-  return { items, unlisted };
+  return { items, unlisted, unsure };
 }
 
 // `src/a.js:12 build 85→90 lines, CRAP 12→45` — the reasons it was listed.
@@ -931,6 +969,11 @@ function describeGrowth(item) {
   ];
 
   return `${item.file}:${item.line} ${item.name} ${parts.join(", ")}`;
+}
+
+// `src/a.js:12 build — where it ends could not be found (read as 452 lines)`.
+function describeUnsure(item) {
+  return `${item.file}:${item.line} ${item.name} — where it ends could not be found (read as ${item.length.after} lines)`;
 }
 
 module.exports = {
@@ -944,5 +987,6 @@ module.exports = {
   estimateUnloaded,
   evaluateComplexity,
   describeGrowth,
+  describeUnsure,
   functionSizeSettings: settings,
 };

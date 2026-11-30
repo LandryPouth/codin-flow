@@ -335,3 +335,55 @@ test('a touched file in a package no report speaks for is not unlisted (as in th
 
   assert.deepStrictEqual(result.unlisted, ['packages/a/src/new.js']);
 });
+
+// --- story 36-02: a function whose end the brace counter cannot find ------------
+
+// `build` at `lines` lines, its body misread (`if (x) /{/` counts a `{`), then `g`.
+function misread(lines) {
+  const inner = Array.from({ length: lines - 3 }, (_, i) => `  const v${i} = ${i};`);
+  return ['function build(x) {', '  if (x) /{/.test(x);', ...inner, '}', '', 'function g() {', '  return 1;', '}', ''].join('\n');
+}
+
+test('a function whose end cannot be found is unsure, not grown, even under enforce', (t) => {
+  const result = evaluate(t, { 'src/a.js': misread(85) }, (dir) => write(dir, 'src/a.js', misread(90)),
+    { 'src/a.js': { fns: [[1, 'build'], [92, 'g']] } });
+
+  assert.deepStrictEqual(grown(result), []);
+  assert.deepStrictEqual(result.unsure.map((item) => [item.name, item.unsure, item.length.after]), [['build', true, 90]]);
+  assert.equal(result.ok, true);
+});
+
+test('the same function written so the counter reads it is grown, as before', (t) => {
+  const plain = (lines) => misread(lines).replace('if (x) /{/.test(x);', 'if (x) x.trim();');
+  const result = evaluate(t, { 'src/a.js': plain(85) }, (dir) => write(dir, 'src/a.js', plain(90)),
+    { 'src/a.js': { fns: [[1, 'build'], [92, 'g']] } });
+
+  assert.deepStrictEqual(grown(result), ['build 85→90 length']);
+  assert.deepStrictEqual(result.unsure, []);
+});
+
+test('verify says a measurement is unsure, and passes under enforce', (t) => {
+  const writer = `
+const fs = require("fs");
+const lines = fs.readFileSync("src/fn.js", "utf8").split("\\n").length - 1;
+const da = Array.from({ length: lines }, (_, i) => "DA:" + (i + 1) + ",1");
+fs.mkdirSync("coverage", { recursive: true });
+fs.writeFileSync("coverage/lcov.info", ["SF:src/fn.js", "FN:1,build", "FN:" + (lines - 2) + ",g", ...da, "end_of_record", ""].join("\\n"));
+`;
+  const dir = repo(t, { harness: { functionSize: { enforce: true } } });
+  git(dir, ['checkout', '-q', 'main']);
+  write(dir, 'write-lcov.js', writer);
+  write(dir, 'src/fn.js', misread(85));
+  git(dir, ['commit', '-qam', 'misread base']);
+  git(dir, ['checkout', '-q', '-B', 'feat/grow']);
+  write(dir, 'src/fn.js', misread(90));
+  git(dir, ['commit', '-qam', 'grow build']);
+
+  const res = run(dir, ['verify']);
+
+  assert.equal(res.code, 0, res.output);
+  assert.match(res.output, /1 function length unsure/);
+  assert.match(res.output, /Complexity unsure: warning/);
+  assert.match(res.output, /src\/fn\.js:1 build — where it ends could not be found \(read as 90 lines\)/);
+  assert.deepStrictEqual(latestVerify(dir).complexity.items, []);
+});

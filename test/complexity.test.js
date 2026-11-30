@@ -161,3 +161,74 @@ test('Kotlin is bounded by the next FN: an expression body does not span the nex
 
   assert.equal(a.end, 1);
 });
+
+// Story 36-02: a regex literal inside a template interpolation once read a
+// 10-line function as 452 lines (`guard.js` `absoluteGlob`, 29-04).
+test('a regex holding {, } or a backtick inside an interpolation does not stretch the function', (t) => {
+  const source = [
+    'function absoluteGlob(x) {',
+    '  const open = `${x.replace(/[*?[{\\\\]/g, "\\\\$&")}/`;',
+    '  const close = `${x.replace(/}/g, "")}`;',
+    '  const tick = `${x.replace(/`/g, "")}`;',
+    '  return open + close + tick;',
+    '}',
+    '',
+    'function after() {',
+    '  return { a: 1 };',
+    '}',
+    '',
+  ].join('\n');
+  const [fn, after] = measure(t, 'src/g.js', source, 'SF:src/g.js\nFN:1,absoluteGlob\nFN:8,after\nend_of_record\n');
+
+  assert.deepStrictEqual([fn.end, fn.length, fn.unsure], [6, 6, undefined]);
+  assert.equal(after.end, 10);
+});
+
+test('a division or a comment holding / inside an interpolation is not read as a regex', (t) => {
+  const source = [
+    'function ratio(a, b, c) {',
+    '  const share = `${a / b}% of ${a / b / c}`;',
+    '  const note = `${a /* a { and a / */ + b}`;',
+    '  const line = `${',
+    '    a // the { here is a comment, / too',
+    '  }`;',
+    '  return share + note + line;',
+    '}',
+    '',
+    'function after() {}',
+    '',
+  ].join('\n');
+  const [fn] = measure(t, 'src/d.js', source, 'SF:src/d.js\nFN:1,ratio\nFN:10,after\nend_of_record\n');
+
+  assert.deepStrictEqual([fn.end, fn.unsure], [8, undefined]);
+});
+
+test('a brace count that swallows the next function is unsure, and bounded by it', (t) => {
+  // `if (x) /{/` is a regex, but after `)` the counter reads a division: the `{`
+  // is counted and the body "closes" on the next function's brace.
+  const source = [
+    'function f(x) {',
+    '  if (x) /{/.test(x);',
+    '  return x;',
+    '}',
+    '',
+    'function g() {',
+    '  return 1;',
+    '}',
+    '',
+  ].join('\n');
+  const [f, g] = measure(t, 'src/s.js', source, 'SF:src/s.js\nFN:1,f\nFN:6,g\nend_of_record\n');
+
+  assert.deepStrictEqual([f.end, f.unsure], [4, true]);
+  assert.equal(g.unsure, undefined);
+});
+
+test('a body that never closes is unsure; a nested function is not', (t) => {
+  const open = ['function f() {', '  const a = "unterminated', '  return a;', '', 'function g() {}', ''].join('\n');
+  const [f] = measure(t, 'src/u.js', open, 'SF:src/u.js\nFN:1,f\nFN:5,g\nend_of_record\n');
+  const nested = ['function outer() {', '  function inner() {', '    return 1;', '  }', '  return inner();', '}', ''].join('\n');
+  const [outer, inner] = measure(t, 'src/n.js', nested, 'SF:src/n.js\nFN:1,outer\nFN:2,inner\nend_of_record\n');
+
+  assert.equal(f.unsure, true);
+  assert.deepStrictEqual([outer.unsure, inner.unsure], [undefined, undefined]);
+});
