@@ -964,6 +964,8 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
   }
 } else if (command === "report") {
   reportCommand({ getFlagValue, flags });
+} else if (command === "scan") {
+  process.exitCode = require("./lib/scan").scanCommand({ root: cwd, commandArgs });
 } else if (command === "rules") {
   rulesCommand({ commandArgs, flags });
 } else if (command === "docs") {
@@ -1088,6 +1090,7 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
     story: getFlagValue("--story", null),
     dryRun: flags.has("--dry-run"),
     force: flags.has("--force"),
+    reverify: flags.has("--reverify"),
     cwd,
   });
 } else if (command === "ship") {

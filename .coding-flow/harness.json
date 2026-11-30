@@ -103,6 +103,9 @@
     "bin/lib/codex-probe.js",
     "bin/lib/shell-writes.js",
     "bin/lib/destructive.js",
+    "bin/lib/destructive-29-03.js",
+    "bin/lib/shell-writes-29-03.js",
+    "bin/lib/destructive-judge-29-03.js",
     "bin/lib/archive-members.js",
     "bin/lib/risk.js",
     "bin/lib/harness-config.js",
@@ -124,7 +127,9 @@
     "bin/lib/config.js",
     "bin/lib/rules-registry.js",
     "bin/lib/spec-drift.js",
-    "bin/lib/settings.js"
+    "bin/lib/settings.js",
+    "bin/lib/scan.js",
+    "bin/lib/scan-imports.js"
   ],
   "testGlobs": [
     "**/*.test.*",

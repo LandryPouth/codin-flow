@@ -13,5 +13,15 @@
       { "prompt": "slice this request into stories before we build anything", "owner": "flow-plan" },
       { "prompt": "go over the diff and flag anything blocking before I merge", "owner": "flow-review" }
     ]
-  }
+  },
+  "misses": [
+    {
+      "doing": "runs npm test, then ai-flow verify on the same tree",
+      "rule": "don't run the test command right before it"
+    },
+    {
+      "doing": "merges develop into the story branch after every other story lands, then verifies again",
+      "rule": "Don't merge the base branch into the story branch each time another story lands"
+    }
+  ]
 }
