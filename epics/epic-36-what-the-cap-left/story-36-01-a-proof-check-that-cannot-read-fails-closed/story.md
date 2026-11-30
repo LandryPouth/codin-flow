@@ -218,3 +218,7 @@ Product code sound (shared scan consistent, `onBlocked` once per blocked path, t
 - [x] **P3 — `recordThenCleanUp`'s bare `catch {}` records nothing and says nothing** (older than 36-01): `log(\`land not recorded: ${err.message}\`)`.
 
 Decision (cap: round 4 is the last): the product code was clean in rounds 2 and 3 and this P1 is test portability; after these fixes a focused confirmation that also simulates the macOS symlinked tmp and win32 paths closes the story, instead of a fourth full round that could not give two consecutive clean rounds anyway.
+
+### Closing confirmation of d2e10fd — CONFIRMED
+
+All four round 3 items fixed. The three proof-reuse files: 63/63 with a plain TMPDIR, 62/63 through a symlinked TMPDIR (macOS `/var` simulation); the one failure is 19-11's "recordLand: a re-verify is named by its own evidence", fixed on the 19-11 branch by 398038b (`canonicalPath` through the nearest existing parent). Residual P3: the story-worktree path comparison on Windows is only proved by the windows-latest CI leg. Lands after 19-11.
