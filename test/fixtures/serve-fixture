@@ -64,8 +64,9 @@ async function waitFor(predicate, timeoutMs = 15000) {
 }
 
 // Starts `ai-flow serve <args>` in cwd. Resolves once the URL line is printed
-// (`url`, `port`), or once serve exits before it (`code`). `exited` resolves
-// with the exit code; `stderr()` is what serve printed so far.
+// (`url`, `port`), once serve exits before it (`code`), or after 15 s with
+// neither (`{ code: null, timedOut: true }`: a test fails, it never hangs).
+// `exited` resolves with the exit code; `stderr()` is what serve printed so far.
 function startServe(t, cwd, args, env = {}) {
   const child = spawn(process.execPath, [CLI, 'serve', ...args], {
     cwd,
@@ -91,7 +92,8 @@ function startServe(t, cwd, args, env = {}) {
     });
     await waitFor(() => done || /serve: http:\/\/127\.0\.0\.1:\d+/.test(err));
     const match = /serve: (http:\/\/127\.0\.0\.1:(\d+))/.exec(err);
-    return match ? { url: match[1], port: Number(match[2]) } : { code: await exited };
+    if (match) return { url: match[1], port: Number(match[2]) };
+    return done ? { code: await exited } : { code: null, timedOut: true };
   })();
   return { child, exited, ready, stderr: () => err };
 }
@@ -125,4 +127,4 @@ function killGroup(t, pid) {
   });
 }
 
-module.exports = { CLI, writeServer, startServe, waitFor, pidAlive, killGroup };
+module.exports = { CLI, writeServer, startServe, waitFor, pidAlive, killGroup, startTimeOf };

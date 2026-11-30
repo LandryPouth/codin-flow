@@ -14,7 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { CLI, writeServer, startServe, waitFor, pidAlive } = require('./fixtures/serve-fixture');
-const { candidatePorts, listensOnAllInterfaces, parseServeArgs, servePortRange, superviseChild } = require('../bin/lib/serve');
+const { candidatePorts, listensOnAllInterfaces, parseServeArgs, recordPath, servePortRange, superviseChild, writeRecords } = require('../bin/lib/serve');
 
 const POSIX = process.platform === 'win32' ? 'process groups and signals are POSIX' : false;
 const LINUX = process.platform === 'linux' ? false : '/proc/net is Linux only';
@@ -62,7 +62,7 @@ function listen(t, port) {
   });
 }
 
-test('serve passes PORT and HOST, prints the URL and records the pid', { skip: POSIX }, async (t) => {
+test('serve passes PORT and HOST, prints the URL and records the pid', { skip: POSIX, timeout: 30000 }, async (t) => {
   const r = repo(t);
   const out = path.join(r.base, 'out.json');
   const run = startServe(t, r.root, ['--', process.execPath, r.server], { FIXTURE_OUT: out });
@@ -80,7 +80,7 @@ test('serve passes PORT and HOST, prints the URL and records the pid', { skip: P
   assert.equal(sh(r.root, ['status', '--porcelain']), '', 'the record never makes the checkout dirty');
 });
 
-test('the same worktree gets the same port', { skip: POSIX }, async (t) => {
+test('the same worktree gets the same port', { skip: POSIX, timeout: 30000 }, async (t) => {
   const r = repo(t);
   const wt = addWorktree(r, 'story-01-01-same');
   const ports = [];
@@ -95,7 +95,7 @@ test('the same worktree gets the same port', { skip: POSIX }, async (t) => {
   assert.equal(ports[0], candidatePorts(wt, r.range)[0], "it is the worktree's own slot");
 });
 
-test('a taken slot moves to the next free port', { skip: POSIX }, async (t) => {
+test('a taken slot moves to the next free port', { skip: POSIX, timeout: 30000 }, async (t) => {
   const r = repo(t);
   const wt = addWorktree(r, 'story-01-02-taken');
   const [slot, next] = candidatePorts(wt, r.range);
@@ -106,7 +106,7 @@ test('a taken slot moves to the next free port', { skip: POSIX }, async (t) => {
   assert.equal((await run.ready).port, next);
 });
 
-test('two serves started at once in one checkout get different ports', { skip: POSIX }, async (t) => {
+test('two serves started at once in one checkout get different ports', { skip: POSIX, timeout: 30000 }, async (t) => {
   const r = repo(t);
   const runs = [0, 1].map(() => startServe(t, r.root, ['--', process.execPath, r.server]));
   const ready = await Promise.all(runs.map((run) => run.ready));
@@ -120,7 +120,7 @@ test('two serves started at once in one checkout get different ports', { skip: P
   assert.ok(recorded.every((rec) => !rec.reserved), "each reservation became its child's record");
 });
 
-test('port and host tokens are replaced in argv', { skip: POSIX }, async (t) => {
+test('port and host tokens are replaced in argv', { skip: POSIX, timeout: 30000 }, async (t) => {
   const r = repo(t);
   const out = path.join(r.base, 'out.json');
   const run = startServe(t, r.root, ['--', process.execPath, r.server, '--port', '{port}', '--host', '{host}', 'p={port}'], {
@@ -131,7 +131,7 @@ test('port and host tokens are replaced in argv', { skip: POSIX }, async (t) => 
   assert.deepEqual(JSON.parse(fs.readFileSync(out, 'utf8')).argv, ['--port', String(port), '--host', '127.0.0.1', `p=${port}`]);
 });
 
-test('a server on all interfaces gets one warning', { skip: POSIX || LINUX }, async (t) => {
+test('a server on all interfaces gets one warning', { skip: POSIX || LINUX, timeout: 30000 }, async (t) => {
   const r = repo(t);
   const run = startServe(t, r.root, ['--', process.execPath, r.server, '--all']);
   const { port } = await run.ready;
@@ -148,7 +148,7 @@ test('a server on all interfaces gets one warning', { skip: POSIX || LINUX }, as
   assert.doesNotMatch(local.stderr(), /warning/, 'a server on 127.0.0.1 gets none');
 });
 
-test('serve --list shows both worktrees\' servers', { skip: POSIX }, async (t) => {
+test('serve --list shows both worktrees\' servers', { skip: POSIX, timeout: 30000 }, async (t) => {
   const r = repo(t);
   const a = addWorktree(r, 'story-02-01-a');
   const b = addWorktree(r, 'story-02-02-b');
@@ -172,7 +172,7 @@ test('serve --list shows both worktrees\' servers', { skip: POSIX }, async (t) =
   assert.match(plain.stdout, new RegExp(`story-02-01  http://127\\.0\\.0\\.1:${portA}  alive`));
 });
 
-test('SIGINT removes the record', { skip: POSIX }, async (t) => {
+test('SIGINT removes the record', { skip: POSIX, timeout: 30000 }, async (t) => {
   const r = repo(t);
   const run = startServe(t, r.root, ['--', process.execPath, r.server]);
   await run.ready;
@@ -186,7 +186,7 @@ test('SIGINT removes the record', { skip: POSIX }, async (t) => {
   assert.equal(await waitFor(() => !pidAlive(record.pid), 5000), true, 'the server is gone');
 });
 
-test('a command that exits at once: serve says so, exits with its code, records nothing', { skip: POSIX }, async (t) => {
+test('a command that exits at once: serve says so, exits with its code, records nothing', { skip: POSIX, timeout: 30000 }, async (t) => {
   const r = repo(t);
   const run = startServe(t, r.root, ['--', process.execPath, r.server, '--exit', '3']);
 
@@ -200,7 +200,7 @@ test('a command that exits at once: serve says so, exits with its code, records 
   assert.deepEqual(records(r.root), []);
 });
 
-test('a taken --port exits non-zero naming the port; a full range names the range', { skip: POSIX }, async (t) => {
+test('a taken --port exits non-zero naming the port; a full range names the range', { skip: POSIX, timeout: 30000 }, async (t) => {
   const r = repo(t);
   const [slot] = candidatePorts(r.root, r.range);
   await listen(t, slot);
@@ -216,7 +216,7 @@ test('a taken --port exits non-zero naming the port; a full range names the rang
   assert.deepEqual(records(one.root), []);
 });
 
-test('a port that never answers: one warning, and the server keeps running', { skip: POSIX }, async (t) => {
+test('a port that never answers: one warning, and the server keeps running', { skip: POSIX, timeout: 30000 }, async (t) => {
   const r = repo(t);
   const run = startServe(t, r.root, ['--', process.execPath, r.server, '--no-listen'], { CODING_FLOW_SERVE_READY_MS: '400' });
   await waitFor(() => /did not answer/.test(run.stderr()), 5000);
@@ -263,7 +263,7 @@ function deadPid() {
   return Number(spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout);
 }
 
-test('dead records are dropped when serve writes; a reservation is listed as one', { skip: POSIX }, async (t) => {
+test('dead records are dropped when serve writes; a reservation is listed as one', { skip: POSIX, timeout: 30000 }, async (t) => {
   const r = repo(t);
   const file = path.join(r.root, '.coding-flow', 'worktree-processes.json');
   const [dead, reserving] = [deadPid(), deadPid()];
@@ -289,7 +289,7 @@ test('dead records are dropped when serve writes; a reservation is listed as one
   assert.deepEqual(records(r.root).map((rec) => rec.port), [port], 'only the live server is left in the record');
 });
 
-test('a port this user may not bind is named EACCES, not "taken"', async (t) => {
+test('a port this user may not bind is named EACCES, not "taken"', { timeout: 30000 }, async (t) => {
   const r = repo(t);
   const refused = await new Promise((resolve) => {
     const probe = net.createServer().once('error', (err) => resolve(err.code === 'EACCES'));
@@ -308,7 +308,7 @@ test('a port this user may not bind is named EACCES, not "taken"', async (t) => 
   assert.match(full.stderr, /no free port in serve\.ports 1-2 \(2 of them refused with EACCES/);
 });
 
-test('a server whose record cannot be written is stopped, and serve fails', { skip: POSIX }, async (t) => {
+test('a server whose record cannot be written is stopped, and serve fails', { skip: POSIX, timeout: 30000 }, async (t) => {
   const r = repo(t);
   fs.mkdirSync(path.join(r.root, '.coding-flow', 'worktree-processes.json')); // a directory: the write fails
   const child = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
@@ -324,4 +324,38 @@ test('a server whose record cannot be written is stopped, and serve fails', { sk
   const status = await superviseChild(child, { checkout: r.root, cwd: r.root, argv: ['fixture'], port: 1, env: process.env });
   assert.equal(status, 1);
   assert.equal(await gone, 'SIGTERM', 'the unrecorded server is not left running');
+});
+
+test('an unrecordable server that ignores SIGTERM is killed after the grace', { skip: POSIX, timeout: 30000 }, async (t) => {
+  const r = repo(t);
+  fs.mkdirSync(path.join(r.root, '.coding-flow', 'worktree-processes.json')); // a directory: the write fails
+  const child = require('node:child_process').spawn(
+    process.execPath,
+    ['-e', "process.on('SIGTERM', () => {}); process.stdout.write('ready'); setInterval(() => {}, 1000)"],
+    { cwd: r.root, detached: true, stdio: ['ignore', 'pipe', 'ignore'] },
+  );
+  const gone = new Promise((resolve) => child.once('exit', (code, signal) => resolve(signal)));
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  });
+  await new Promise((resolve) => child.stdout.once('data', resolve)); // its SIGTERM handler is in place
+
+  const env = { ...process.env, CODING_FLOW_SERVE_STOP_MS: '300' };
+  const status = await superviseChild(child, { checkout: r.root, cwd: r.root, argv: ['fixture'], port: 1, env });
+  assert.equal(status, 1);
+  assert.equal(await gone, 'SIGKILL', 'SIGTERM ignored: SIGKILL after the grace');
+});
+
+test('a record write replaces the file whole: a reader never sees it half written', (t) => {
+  const r = repo(t);
+  const file = recordPath(r.root);
+  const entry = (port) => ({ pid: process.pid, startTime: 'x', cwd: r.root, port, command: 'c' });
+  writeRecords(r.root, [entry(1)]);
+  const fd = fs.openSync(file, 'r');
+  t.after(() => fs.closeSync(fd));
+
+  writeRecords(r.root, [entry(2)]);
+  assert.equal(JSON.parse(fs.readFileSync(fd, 'utf8')).processes[0].port, 1, 'a reader that opened the file before the write reads the whole previous record');
+  assert.deepEqual(records(r.root).map((rec) => rec.port), [2]);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((name) => name.endsWith('.tmp')), [], 'no temp file is left');
 });

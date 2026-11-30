@@ -117,6 +117,18 @@
   moved below 32768 (serve 20000-29999, worktree 30000-32759; this machine's
   ephemeral range is 44620-48715), and the fixture's `killGroup` only kills a
   group whose leader still has the start time it had.
+- **D13 — round 3 hardening** (P3-1 … P3-7): a record write goes to
+  `worktree-processes.json.<pid>.tmp` and is renamed over the record, and the
+  stop reads the record under the records lock (a write is never seen half
+  done; without a lock — not a git checkout — it reads without one). A child
+  whose record cannot be written gets SIGTERM, then SIGKILL to its group after
+  `stopGraceMs()`. When a reservation is still running after the grace, the
+  stop re-reads the record under the lock and kills, before serve, every live
+  record that appeared on the reservation's port since the read (its server,
+  recorded meanwhile), then clears it: killing serve never orphans its
+  server. Windows limits now say a reservation never holds its port there and
+  `--list` reads `not running`. Tests never hang: `{ timeout: 30000 }` on the
+  process tests, `startServe.ready` gives `{ code: null, timedOut: true }`.
 
 - **D11 — Windows is documented, not implemented** (round 1, P2-2): it
   cannot be verified here (decision 10's rule). rules-and-limits and the
@@ -215,3 +227,17 @@ No P0/P1/P2; 11 of 12 mutations caught; green 3× at load 32. Rounds 2 and 3 are
 - **P3-5 — a stop that read a reservation can orphan the child.** Fix: before SIGKILL, re-read and also kill a record that replaced the reservation.
 - **P3-6 — no test for stopping a serve still reserving.** Add it.
 - **P3-7 — docs overclaim on Windows** (no start time → reservations never count, `--list` says "not running"); stale comment at `serve.js:147-148`.
+
+### Round 3 — fixes (fresh implementer, 2026-11-30)
+
+The behavioural fixes each have a test that failed on the round-2 code (run on
+a copy of HEAD with the new tests, only `writeRecords` exported) and passes
+after.
+
+- P3-1 → D13; `test/serve.test.js::a record write replaces the file whole: a reader never sees it half written`, `test/worktree.test.js::a stop reads the record under the records lock, never a half-written one`.
+- P3-2 → D13; `{ timeout: 30000 }` on every process test of both files; `startServe.ready` resolves `{ code: null, timedOut: true }` (fixture).
+- P3-3 → the writer of `a stop clears only the records it read…` writes a started file before the stop runs, appends 1 s later, grace 5 s.
+- P3-4 → D13; `test/serve.test.js::an unrecordable server that ignores SIGTERM is killed after the grace`.
+- P3-5 → D13; `test/worktree.test.js::a stubborn reservation whose server was recorded meanwhile: the server is killed too, never orphaned`.
+- P3-6 → `test/worktree.test.js::stopping a serve that is still reserving its port leaves nothing running` (Linux: serve is held at the records lock, seen through `/proc/<pid>/wchan`; it passes on the round-2 code too — coverage, no fix).
+- P3-7 → D11/D13; rules-and-limits and CHANGELOG Windows limits; the `lstart` comment in `processStartTime`.

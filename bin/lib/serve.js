@@ -144,8 +144,8 @@ function processStartTime(pid) {
     const stat = procStat(pid);
     return stat ? stat.start : null;
   }
-  // `lstart` is printed in the locale's format and the time zone's time: both
-  // are fixed, so the read when serve records and the read when it stops agree.
+  // `lstart` is read under LC_ALL=C and TZ=UTC, whatever the user's locale and
+  // time zone, so the read when serve records and the read when it stops agree.
   try {
     return (
       execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
@@ -241,14 +241,18 @@ function waitUntil(predicate, timeoutMs) {
 
 // SIGTERM to every group at once, one grace period for all of them, then
 // SIGKILL to what still runs: a worktree with several stubborn servers waits
-// once, not once per server, inside land's lock.
-function stopProcesses(records, graceMs) {
+// once, not once per server, inside land's lock. `successorsOf(stubborn)`
+// names the records that appeared meanwhile for a stubborn reservation (its
+// server was started and recorded after the read): they are killed first, so
+// killing serve never orphans its server. Returns the killed records.
+function stopProcesses(records, graceMs, successorsOf = () => []) {
   for (const record of records) signalRecord(record, "SIGTERM");
   waitUntil(() => !records.some(recordRunning), graceMs);
-  const stubborn = new Set(records.filter(recordRunning));
-  for (const record of stubborn) signalRecord(record, "SIGKILL");
-  if (stubborn.size) waitUntil(() => ![...stubborn].some(recordRunning), 2000);
-  return records.map((record) => (stubborn.has(record) ? "killed" : "stopped"));
+  const stubborn = records.filter(recordRunning);
+  const kill = [...successorsOf(stubborn), ...stubborn];
+  for (const record of kill) signalRecord(record, "SIGKILL");
+  if (kill.length) waitUntil(() => !kill.some(recordRunning), 2000);
+  return kill;
 }
 
 // --- records -----------------------------------------------------------------
@@ -299,7 +303,15 @@ function writeRecords(checkout, records) {
   if (!fs.existsSync(checkout)) return;
   const createdDir = fs.existsSync(dir) ? readRecordFile(checkout).createdDir === true : true;
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify({ version: 1, createdDir, processes: list }, null, 2)}\n`);
+  // A temp file renamed over the record: a reader never sees it half written.
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, `${JSON.stringify({ version: 1, createdDir, processes: list }, null, 2)}\n`);
+  try {
+    fs.renameSync(temp, file);
+  } catch (err) {
+    fs.rmSync(temp, { force: true });
+    throw err;
+  }
 }
 
 // One lock for every record of the repository, in the git common dir outside
@@ -343,26 +355,44 @@ function ensureRecordExcluded(checkout) {
 
 // --- stop on remove / land ---------------------------------------------------
 
+const sameRecord = (a, b) => a.pid === b.pid && a.startTime === b.startTime;
+
+// The live records that replaced a stubborn reservation since `read`: same
+// port, not read before, and still the process serve recorded.
+function successorsIn(checkout, read) {
+  return (stubborn) => {
+    const reservations = stubborn.filter((record) => record.reserved);
+    if (reservations.length === 0) return [];
+    const now = withRecordsLock(checkout, () => readRecords(checkout)) || [];
+    return now.filter(
+      (r) => !r.reserved && !read.some((x) => sameRecord(x, r)) && reservations.some((x) => x.port === r.port) && isRecordedProcess(r),
+    );
+  };
+}
+
 // Stops every server recorded in this checkout, then drops the record. Never
 // throws, never exits: it runs inside land's lock. A dead pid is dropped
 // silently; a pid that is now another process is reported and not signalled.
-// Only the records read here are cleared: a serve started meanwhile keeps its
-// record. No record file, nothing touched (no lock, no directory).
+// The record is read under the records lock; only the records read here (and
+// a server that replaced a stubborn reservation) are cleared: a serve started
+// meanwhile keeps its record. No record file, nothing touched (no lock, no
+// directory).
 function stopRecordedServers(checkout, { graceMs = stopGraceMs() } = {}) {
   const outcomes = [];
   if (!fs.existsSync(recordPath(checkout))) return outcomes;
   try {
     const ours = [];
-    const read = readRecords(checkout);
+    const read = withRecordsLock(checkout, () => readRecords(checkout)) || readRecords(checkout);
     for (const record of read) {
       if (!isAlive(record.pid)) continue;
       const reason = mismatch(record);
       if (reason) outcomes.push({ ...record, outcome: "foreign", reason });
       else ours.push(record);
     }
-    const stopped = stopProcesses(ours, graceMs);
-    ours.forEach((record, i) => outcomes.push({ ...record, outcome: stopped[i], graceMs }));
-    const cleared = (r) => read.some((x) => x.pid === r.pid && x.startTime === r.startTime);
+    const killed = stopProcesses(ours, graceMs, successorsIn(checkout, read));
+    const successors = killed.filter((record) => !ours.includes(record));
+    for (const record of [...ours, ...successors]) outcomes.push({ ...record, outcome: killed.includes(record) ? "killed" : "stopped", graceMs });
+    const cleared = (r) => [...read, ...successors].some((x) => sameRecord(x, r));
     updateRecords(checkout, (list) => list.filter((r) => !cleared(r)));
   } catch (err) {
     outcomes.push({ outcome: "error", message: err.message });
@@ -600,6 +630,8 @@ function superviseChild(child, { checkout, cwd, argv, port, env, fwd = forwardSi
       state.unrecorded = true;
       failWith(`could not record the server, stopping it: ${err.message}`);
       signalRecord({ pid: child.pid }, "SIGTERM");
+      const kill = setTimeout(() => signalRecord({ pid: child.pid }, "SIGKILL"), stopGraceMs(env));
+      child.once("exit", () => clearTimeout(kill));
       return;
     }
     watchReady(port, state, env);
@@ -692,6 +724,7 @@ module.exports = {
   listensOnAllInterfaces,
   listServers,
   readRecords,
+  writeRecords,
   recordPath,
   stopRecordedServers,
   stopLine,

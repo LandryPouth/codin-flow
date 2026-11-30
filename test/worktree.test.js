@@ -940,7 +940,7 @@ test('worktree land does not steal a lock aged past the fixed stale floor when t
 
 // --- served processes (story 35-02) -----------------------------------------
 
-const { startServe, writeServer, pidAlive, waitFor, killGroup } = require('./fixtures/serve-fixture');
+const { startServe, writeServer, pidAlive, waitFor, killGroup, startTimeOf } = require('./fixtures/serve-fixture');
 const { stopRecordedServers, stopLine } = require('../bin/lib/serve');
 
 const POSIX_SERVE = process.platform === 'win32' ? 'process groups and signals are POSIX' : false;
@@ -971,7 +971,7 @@ function cli(cwd, args, env = {}) {
   return { code: res.status, output: `${res.stdout}${res.stderr}` };
 }
 
-test('remove and land stop the worktree\'s served processes', { skip: POSIX_SERVE }, async (t) => {
+test('remove and land stop the worktree\'s served processes', { skip: POSIX_SERVE, timeout: 30000 }, async (t) => {
   const { base, repo, server } = repoServing(t);
 
   const wtRemove = addStoryWorktree(base, repo, 'story-02');
@@ -1006,7 +1006,7 @@ test('remove and land stop the worktree\'s served processes', { skip: POSIX_SERV
   assert.ok(!fs.existsSync(storyWt));
 });
 
-test('a reused pid is never signalled', { skip: POSIX_SERVE }, async (t) => {
+test('a reused pid is never signalled', { skip: POSIX_SERVE, timeout: 30000 }, async (t) => {
   const { base, repo, server } = repoServing(t);
   const wt = addStoryWorktree(base, repo, 'story-03');
   const serve = startServe(t, wt, ['--', process.execPath, server]);
@@ -1034,7 +1034,7 @@ test('a reused pid is never signalled', { skip: POSIX_SERVE }, async (t) => {
   assert.equal(pidAlive(record.pid), true, 'the process was not signalled');
 });
 
-test('a record without a start time is never signalled', async (t) => {
+test('a record without a start time is never signalled', { timeout: 30000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-serve-nostart-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   execFileSync('git', ['init', '-q'], { cwd: dir });
@@ -1057,7 +1057,7 @@ test('a record without a start time is never signalled', async (t) => {
   assert.equal(live.signalCode, null);
 });
 
-test('a server that ignores SIGTERM is killed after the grace period, and reported', { skip: POSIX_SERVE }, async (t) => {
+test('a server that ignores SIGTERM is killed after the grace period, and reported', { skip: POSIX_SERVE, timeout: 30000 }, async (t) => {
   const { base, repo, server } = repoServing(t);
   const wt = addStoryWorktree(base, repo, 'story-04');
   const serve = startServe(t, wt, ['--', process.execPath, server, '--ignore-term']);
@@ -1086,7 +1086,7 @@ test('a record whose pid is dead is dropped silently', (t) => {
   assert.equal(fs.existsSync(path.join(dir, '.coding-flow', 'worktree-processes.json')), false);
 });
 
-test('a stop clears only the records it read: a serve recorded meanwhile keeps its record', { skip: POSIX_SERVE }, async (t) => {
+test('a stop clears only the records it read: a serve recorded meanwhile keeps its record', { skip: POSIX_SERVE, timeout: 30000 }, async (t) => {
   const { base, repo, server } = repoServing(t);
   const wt = addStoryWorktree(base, repo, 'story-05');
   const serve = startServe(t, wt, ['--', process.execPath, server, '--ignore-term']);
@@ -1095,15 +1095,19 @@ test('a stop clears only the records it read: a serve recorded meanwhile keeps i
   const [record] = servedRecords(wt);
   killGroup(t, record.pid);
 
-  // While the stop waits out its grace, another serve's record lands in the file.
+  // While the stop waits out its grace, another serve's record lands in the
+  // file: the writer says it runs, the stop reads, and 1 s later (well inside
+  // the 5 s grace) the record is appended.
   const late = { pid: process.pid, startTime: 'late', cwd: wt, port: 2, command: 'started meanwhile' };
+  const started = path.join(base, 'writer-started');
   const writer = require('node:child_process').spawn(
     process.execPath,
-    ['-e', `setTimeout(() => { const fs = require('fs'); const f = ${JSON.stringify(file)}; const d = JSON.parse(fs.readFileSync(f, 'utf8')); d.processes.push(${JSON.stringify(late)}); fs.writeFileSync(f, JSON.stringify(d)); }, 200)`],
+    ['-e', `const fs = require('fs'); fs.writeFileSync(${JSON.stringify(started)}, ''); setTimeout(() => { const f = ${JSON.stringify(file)}; const d = JSON.parse(fs.readFileSync(f, 'utf8')); d.processes.push(${JSON.stringify(late)}); fs.writeFileSync(f, JSON.stringify(d)); }, 1000)`],
     { stdio: 'ignore' },
   );
   const written = new Promise((resolve) => writer.once('exit', resolve));
-  const outcomes = stopRecordedServers(wt, { graceMs: 1500 });
+  assert.equal(await waitFor(() => fs.existsSync(started), 10000), true, 'the writer runs');
+  const outcomes = stopRecordedServers(wt, { graceMs: 5000 });
   await written;
 
   assert.deepEqual(outcomes.map((o) => [o.pid, o.outcome]), [[record.pid, 'killed']]);
@@ -1151,4 +1155,128 @@ test('an untracked .coding-flow/ that holds only the record is not uncommitted w
   const remove = cli(repo, ['remove', 'story-07']);
   assert.equal(remove.code, 0, remove.output);
   assert.ok(!fs.existsSync(wt));
+});
+
+// A git checkout of its own with a `.coding-flow/` and the paths the serve
+// tests below read and write.
+function servedDir(t, prefix) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  fs.mkdirSync(path.join(dir, '.coding-flow'));
+  return {
+    dir,
+    file: path.join(dir, '.coding-flow', 'worktree-processes.json'),
+    lock: path.join(gitCommonDir(dir), 'coding-flow', 'serve', 'records.lock'),
+  };
+}
+
+// A node process in its own group that prints "ready" once it runs `script`.
+function readyProcess(t, cwd, script, env = {}) {
+  const child = require('node:child_process').spawn(process.execPath, ['-e', `${script}; process.stdout.write('ready'); setInterval(() => {}, 1000)`], {
+    cwd,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env: { ...process.env, ...env },
+  });
+  const exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve(signal || code)));
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      process.kill(-child.pid, 'SIGKILL');
+      await exited;
+    }
+  });
+  const ready = new Promise((resolve) => child.stdout.once('data', resolve));
+  return { child, exited, ready };
+}
+
+test('a stop reads the record under the records lock, never a half-written one', { skip: POSIX_SERVE, timeout: 30000 }, async (t) => {
+  const { dir, file, lock } = servedDir(t, 'coding-flow-serve-lock-');
+  const server = readyProcess(t, dir, '');
+  await server.ready;
+  const record = { pid: server.child.pid, startTime: startTimeOf(server.child.pid), cwd: dir, port: 1, command: 'locked' };
+
+  // A writer holds the lock and has written half the record; 300 ms later it
+  // writes the whole of it and lets the lock go.
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, 'writer');
+  fs.writeFileSync(file, '{"processes": [');
+  const writer = require('node:child_process').spawn(
+    process.execPath,
+    ['-e', `setTimeout(() => { const fs = require('fs'); fs.writeFileSync(${JSON.stringify(file)}, ${JSON.stringify(JSON.stringify({ processes: [record] }))}); fs.rmSync(${JSON.stringify(lock)}); }, 300)`],
+    { stdio: 'ignore' },
+  );
+  const written = new Promise((resolve) => writer.once('exit', resolve));
+  const outcomes = stopRecordedServers(dir, { graceMs: 5000 });
+  await written;
+
+  assert.deepEqual(outcomes.map((o) => [o.pid, o.outcome]), [[record.pid, 'stopped']]);
+  assert.equal(await server.exited, 'SIGTERM');
+  assert.equal(fs.existsSync(file), false);
+});
+
+test('a stubborn reservation whose server was recorded meanwhile: the server is killed too, never orphaned', { skip: POSIX_SERVE, timeout: 30000 }, async (t) => {
+  const { dir, file } = servedDir(t, 'coding-flow-serve-successor-');
+  const server = readyProcess(t, dir, "process.on('SIGTERM', () => {})");
+  await server.ready;
+  const successor = { pid: server.child.pid, startTime: startTimeOf(server.child.pid), cwd: dir, port: 5, command: 'its server' };
+  // "serve": holds the port's reservation, ignores SIGTERM, and records its
+  // server when it gets one (as serve forwards the signal to a server it has
+  // just started and recorded).
+  const serve = readyProcess(
+    t,
+    dir,
+    `const fs = require('fs'); process.on('SIGTERM', () => { const f = ${JSON.stringify(file)}; const d = JSON.parse(fs.readFileSync(f, 'utf8')); d.processes.push(JSON.parse(process.env.SUCCESSOR)); fs.writeFileSync(f, JSON.stringify(d)); })`,
+    { SUCCESSOR: JSON.stringify(successor) },
+  );
+  await serve.ready;
+  const reservation = { pid: serve.child.pid, startTime: startTimeOf(serve.child.pid), cwd: dir, port: 5, command: 'serve', reserved: true };
+  fs.writeFileSync(file, JSON.stringify({ processes: [reservation] }));
+
+  const outcomes = stopRecordedServers(dir, { graceMs: 1000 });
+
+  assert.deepEqual(outcomes.map((o) => [o.pid, o.outcome]).sort(), [[serve.child.pid, 'killed'], [server.child.pid, 'killed']].sort());
+  assert.equal(await server.exited, 'SIGKILL', 'the server is not left running');
+  assert.equal(await serve.exited, 'SIGKILL');
+  assert.equal(fs.existsSync(file), false, 'both records are cleared');
+});
+
+// Linux: the main thread of `pid` is blocked in a futex — for serve before its
+// child exists, that is the records lock wait (Atomics.wait).
+function inFutex(pid) {
+  try {
+    return /futex/.test(fs.readFileSync(`/proc/${pid}/wchan`, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+test('stopping a serve that is still reserving its port leaves nothing running', { skip: POSIX_SERVE || (process.platform === 'linux' ? false : '/proc/<pid>/wchan is Linux only'), timeout: 30000 }, async (t) => {
+  const { base, repo, server } = repoServing(t);
+  const wt = addStoryWorktree(base, repo, 'story-08');
+  const file = path.join(wt, '.coding-flow', 'worktree-processes.json');
+  const lock = path.join(gitCommonDir(wt), 'coding-flow', 'serve', 'records.lock');
+  const out = path.join(base, 'served.json');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, 'test');
+
+  // serve waits for the records lock, before its server exists; the stop then
+  // reads serve's reservation (its own pid) and signals serve.
+  const serve = startServe(t, wt, ['--', process.execPath, server], { FIXTURE_OUT: out });
+  const pid = serve.child.pid;
+  const blocked = () => inFutex(pid) && Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100) && inFutex(pid);
+  assert.equal(await waitFor(blocked, 10000), true, 'serve waits for the lock');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ processes: [{ pid, startTime: startTimeOf(pid), cwd: wt, port: 1, command: 'serve', reserved: true }] }));
+  fs.rmSync(lock);
+  const outcomes = stopRecordedServers(wt, { graceMs: 5000 });
+
+  assert.equal(await serve.exited, 143, serve.stderr());
+  assert.equal(outcomes.length, 1, JSON.stringify(outcomes));
+  assert.equal(outcomes[0].outcome, 'stopped', JSON.stringify(outcomes));
+  if (fs.existsSync(out)) {
+    const started = JSON.parse(fs.readFileSync(out, 'utf8')).pid;
+    assert.equal(await waitFor(() => !pidAlive(started), 5000), true, 'a server it started is stopped with it');
+  }
+  assert.equal(fs.existsSync(file), false, 'no record is left');
 });

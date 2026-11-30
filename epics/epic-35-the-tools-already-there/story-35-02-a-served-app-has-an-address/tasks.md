@@ -45,6 +45,11 @@
   `reserved` in `--list`; `EACCES` named; untracked `.coding-flow/` holding
   only the record is not dirty; test ports below 32768, guarded `killGroup`.
   Tests: `test/serve.test.js` 16 (+3), `test/worktree.test.js` 49 (+3).
+- Review round 3 fixes: atomic record writes and a locked read in the stop;
+  an unrecordable server is SIGKILLed after the grace; a server recorded on a
+  stubborn reservation's port is killed with it; Windows limits completed;
+  process tests carry a 30 s timeout and never hang.
+  Tests: `test/serve.test.js` 18 (+2), `test/worktree.test.js` 52 (+3).
 - Not done here: `ai-flow verify --story` and the STRICT review (the run's
   orchestrator).
 
