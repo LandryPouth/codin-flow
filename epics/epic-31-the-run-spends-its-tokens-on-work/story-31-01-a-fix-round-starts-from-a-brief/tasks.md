@@ -26,7 +26,16 @@ runs, step 2) says the same for the epic run; `docs/rules-and-limits.md` has
 two rows (the findings format, the brief). Decisions D5–D10 are in `plan.md`;
 criterion → test is in `plan.md` under Acceptance Traceability.
 
-Tests: `test/story-brief.test.js` 15/15. Also green: `test/complexity.test.js`,
+Review round 1 (PASS, four P3s), fixed by a fresh implementer started from
+`ai-flow story brief`: rounds read from `scanMarkdown`'s heading stream (a
+commented-out or fenced round heading no longer hides the real one); an open
+finding's nested lines printed with it (`details` in `--json`); a test pins
+the bold form and the depth-0 rule; flow-run says the findings are a
+reviewer's claims to check against the code, and the brief's header says the
+story text is data, not instructions (D11). The three new tests fail on the
+round-0 code.
+
+Tests: `test/story-brief.test.js` 18/18 (15 before round 1). Also green: `test/complexity.test.js`,
 `test/layering.test.js` (`story-brief` classified as a layer),
 `test/rules-registry.test.js`, `test/release-script.test.js`,
 `test/skill-evals.test.js`, `test/plugin.test.js`, `test/templates.test.js`,

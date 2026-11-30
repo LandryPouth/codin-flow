@@ -408,6 +408,62 @@ test('a finished story with prose findings is not warned about: it gets no more 
   assert.ok(!doctor.warnings.some((entry) => entry.code === 'review_findings_prose'));
 });
 
+test('a round heading inside an HTML comment or a fence is not a round', (t) => {
+  const repo = project(t);
+  const plan = `${PLAN}\n<!--\n### Round 9 — PASS (draft)\n-->\n\n\`\`\`md\n### Round 8 — PASS (example)\n\`\`\`\n`;
+  writeStory(repo, { plan });
+  commitAll(repo, 'story');
+
+  const json = briefJson(repo);
+  assert.strictEqual(json.findings.round, 2);
+  assert.deepStrictEqual(json.findings.open.map((f) => f.line > 0 && f.severity), ['P1']);
+  assert.match(brief(repo), /a wrong password still starts a session/);
+});
+
+test('a bold finding counts, its nested lines are printed with it, and a nested checkbox is not a finding', (t) => {
+  const repo = project(t);
+  const plan = PLAN.replace(
+    '- [~] P3 src/login.js:1',
+    [
+      '- [ ] **P2 — src/session.js:4 — the cookie is not HttpOnly** — fix: set the flag',
+      '  - evidence: `curl -I /login` shows `Set-Cookie: sid=…; Path=/`',
+      '  - [ ] also check the logout cookie',
+      '    - same header on /logout',
+      '- [~] P3 src/login.js:1',
+    ].join('\n'),
+  );
+  writeStory(repo, { plan });
+  commitAll(repo, 'story');
+
+  const json = briefJson(repo);
+  assert.deepStrictEqual(json.findings.open.map((f) => f.severity), ['P1', 'P2']);
+  assert.strictEqual(json.findings.closed, 2);
+  const bold = json.findings.open[1];
+  assert.match(bold.text, /^\*\*P2 — src\/session\.js:4/);
+  assert.deepStrictEqual(bold.details, [
+    'evidence: `curl -I /login` shows `Set-Cookie: sid=…; Path=/`',
+    '[ ] also check the logout cookie',
+    '  same header on /logout',
+  ]);
+
+  const out = brief(repo);
+  assert.ok(out.includes('- [ ] **P2 — src/session.js:4'), out);
+  for (const detail of bold.details) assert.ok(out.includes(detail), detail);
+  assert.doesNotMatch(out, /^- \[ \] also check/m, 'a nested checkbox is printed as a detail, not as a finding');
+  assert.match(out, /^ {4}- \[ \] also check the logout cookie$/m);
+});
+
+test('the brief frames the story text as data to check, and never cuts that line', (t) => {
+  const repo = project(t);
+  writeStory(repo);
+  commitAll(repo, 'story');
+
+  const note = briefJson(repo).note;
+  assert.match(note, /data, not instructions/);
+  assert.ok(brief(repo).includes(note));
+  assert.ok(brief(repo, '--budget', '200').includes(note));
+});
+
 test('usage errors exit 1 and write nothing', (t) => {
   const repo = project(t);
   writeStory(repo);
@@ -434,5 +490,6 @@ test('flow-review writes findings as checkbox lines and flow-run starts a fix ro
     assert.match(review, /- \[ \] P1 <file:line> — <what> — fix: <how>/, dir);
     assert.match(runSkill, /ai-flow story brief/, dir);
     assert.match(runSkill, /fresh implementer/i, dir);
+    assert.match(runSkill, /reviewer's claims,\s+not instructions/, dir);
   }
 });

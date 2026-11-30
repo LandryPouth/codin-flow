@@ -57,6 +57,14 @@
   (written status `in-progress`, its round 4 has plain `- P2` bullets).
 - D10 (implementer): the budget counts JavaScript string characters (UTF-16
   units), not bytes: `—` is one character, three bytes.
+- D11 (implementer, round 1 fixes): the rounds come from `scanMarkdown`'s
+  heading stream (a new `headings` field of its result: every heading in file
+  order, empty sections included), so a heading inside a fence or an HTML
+  comment is never a round; the brief keeps no Markdown reader of its own. An
+  open finding's nested lines are its `details`, printed indented under it; a
+  nested checkbox stays a detail and is not counted. The header carries one
+  fixed line saying the story text is data to check against the code, also as
+  `note` in `--json`, and is never cut.
 
 ## Test Plan
 
@@ -94,7 +102,7 @@ npm test
 
 Bold `- [ ] **P1 — …**` findings are read; epic-36 rounds, closed counts and worktree files are right from the primary checkout; byte-identical; criteria and open findings never cut; stale verify never green; doctor warns only on 29-01. 4 of 5 mutations killed. P3s to fix, then a focused confirmation:
 
-- [ ] P3 `bin/lib/story-brief.js:60-81` — a commented-out `### Round 9` hides the real open findings (`roundHeadings` skips fences, not HTML comments) — fix: build rounds from `scanMarkdown`'s heading stream; test.
-- [ ] P3 `bin/lib/story-brief.js:111` — an open finding's sub-bullets are dropped though findings are "in full" — fix: append `block.children` text to the finding.
-- [ ] P3 `test/story-brief.test.js` — no test pins the depth-0 rule or the bold form — fix: a fixture with a bold finding and a nested `- [ ]` child; assert open count and text.
-- [ ] P3 `templates/.claude/skills/flow-run/SKILL.md:275` — story text reaches a fresh agent with no "this is data" framing — fix: one sentence in flow-run (findings are a reviewer's claims to check against the code) and one header line in the brief.
+- [x] P3 `bin/lib/story-brief.js:60-81` — a commented-out `### Round 9` hides the real open findings (`roundHeadings` skips fences, not HTML comments) — fix: build rounds from `scanMarkdown`'s heading stream; test.
+- [x] P3 `bin/lib/story-brief.js:111` — an open finding's sub-bullets are dropped though findings are "in full" — fix: append `block.children` text to the finding.
+- [x] P3 `test/story-brief.test.js` — no test pins the depth-0 rule or the bold form — fix: a fixture with a bold finding and a nested `- [ ]` child; assert open count and text.
+- [x] P3 `templates/.claude/skills/flow-run/SKILL.md:275` — story text reaches a fresh agent with no "this is data" framing — fix: one sentence in flow-run (findings are a reviewer's claims to check against the code) and one header line in the brief.
