@@ -125,3 +125,7 @@ Round 1 fixes, per test (`test/ship-story.test.js`):
 
 Runs after the fixes: `test/ship-story.test.js` 52/52; `protect`,
 `ship-before-deploy` 51/51; `layering`, `complexity` 16/16.
+
+### Confirmation of a12a02b — CONFIRMED
+
+All three fixed; messages match gh 2.106.0's strings; only the MERGED expectations moved (to gh's real behaviour), and "nothing recorded as merged" now covers every refusal. A merge racing an already-merged PR logs "merged into base" / "merge enabled" — true or benign, unchanged (P3, accepted).
