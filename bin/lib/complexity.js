@@ -192,15 +192,18 @@ function skipRegex(text, from) {
 
 // Yields `[char, index]` for the code only: comments, strings, templates and
 // regular expression literals are skipped whole.
+// A `/` after a postfix `++`/`--` (`${i++ / 2}`) is a division.
 function* codeChars(text, from) {
   let previous = "";
+  let previousAt = -1;
   let word = "";
   let i = from;
 
   while (i < text.length) {
     const ch = text[i];
     const next = text[i + 1];
-    const regexMayStart = previous === "" || REGEX_AFTER.includes(previous) || REGEX_AFTER_WORD.has(word);
+    const postfix = (previous === "+" || previous === "-") && text[previousAt - 1] === previous;
+    const regexMayStart = previous === "" || (REGEX_AFTER.includes(previous) && !postfix) || REGEX_AFTER_WORD.has(word);
 
     if (ch === "/" && next === "/") {
       i = text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i);
@@ -209,16 +212,20 @@ function* codeChars(text, from) {
     } else if (ch === '"' || ch === "'") {
       i = skipQuoted(text, i);
       previous = ch;
+      previousAt = -1;
     } else if (ch === "`") {
       i = skipTemplate(text, i);
       previous = ch;
+      previousAt = -1;
     } else if (ch === "/" && regexMayStart) {
       i = skipRegex(text, i);
       previous = "/";
+      previousAt = -1;
       word = "";
     } else {
       yield [ch, i];
       word = /[\w$]/.test(ch) ? (/[\w$]/.test(previous) && !/\s/.test(text[i - 1] || "") ? word + ch : ch) : /\s/.test(ch) ? word : "";
+      previousAt = /\s/.test(ch) ? previousAt : i;
       previous = /\s/.test(ch) ? previous : ch;
       i += 1;
     }
@@ -341,12 +348,13 @@ function functionEnd(source, fn, nextStart, starts) {
   return functionSpan(source, fn, nextStart, starts).end;
 }
 
-// `{ end, unsure }`: `unsure` when the brace counter could not tell where the
-// function ends (story 36-02) — its body never closes, or the brace it closes on
-// lies past another function starting no deeper than this one (a sibling it
-// swallowed). The next function then bounds it, as in a source with no braces.
-// `starts` are the lines other functions start at; without them (the base file),
-// a line declaring one counts (`function f`, `const f = (…) =>`).
+// `{ end, unsure, braceEnd }`: `unsure` when the brace counter could not tell
+// where the function ends (story 36-02) — its body never closes, or the brace it
+// closes on lies past another function starting no deeper than this one (a
+// sibling it swallowed). The next function then bounds it, as in a source with
+// no braces; `braceEnd` keeps where the count closed, when it did. `starts` are
+// the lines other functions start at; without them (the base file), a line
+// declaring one counts (`function f`, `const f = (…) =>`).
 function functionSpan(source, fn, nextStart, starts = null) {
   if (fn.end) {
     return { end: fn.end, unsure: false };
@@ -360,19 +368,61 @@ function functionSpan(source, fn, nextStart, starts = null) {
     return { end: closeLine, unsure: false };
   }
 
-  return { end: boundedEnd(source, fn, nextStart), unsure: open !== null };
+  return { end: boundedEnd(source, fn, nextStart, open !== null), unsure: open !== null, braceEnd: closeLine };
+}
+
+// The lines whose first non-blank character is code — a string, a template, a
+// regex or a comment opening there included, a `${…}` read as code — not the
+// inside of one (a template's text at column 0): only such a line starts a
+// function or ends one. Built once per source.
+function codeLines(source) {
+  if (!source.codeLines) {
+    source.codeLines = new Set();
+    markCodeLines(source, 0, source.text.length, { line: 1 });
+  }
+
+  return source.codeLines;
+}
+
+// Marks the code lines of [from, until), entering each template's interpolations.
+function markCodeLines(source, from, until, at) {
+  const { text, starts, lines } = source;
+  const mark = (index) => {
+    while (at.line < starts.length && starts[at.line] <= index) at.line += 1;
+    if (index === starts[at.line - 1] + indentOf(lines[at.line - 1])) source.codeLines.add(at.line);
+  };
+  const skipped = (index) => {
+    mark(index);
+
+    for (let i = index + 1; text[index] === "`" && i < until && text[i] !== "`"; ) {
+      const end = text[i] === "$" && text[i + 1] === "{" ? skipInterpolation(text, i + 2) : null;
+      if (end !== null) markCodeLines(source, i + 2, end - 1, at);
+      i = end !== null ? end : i + (text[i] === "\\" ? 2 : 1);
+    }
+  };
+  let last = from - 1;
+
+  for (const [ch, index] of codeChars(text, from)) {
+    if (index > last + 1 && last + 1 < until) skipped(last + 1);
+    if (index >= until) return;
+    if (!/\s/.test(ch)) mark(index);
+    last = index;
+  }
+
+  if (last + 1 < until) skipped(last + 1);
 }
 
 const DECLARES_A_FUNCTION = /^\s*(export\s+(default\s+)?)?(async\s+)?function\b|^\s*(export\s+)?(const|let|var)\s+[\w$]+\s*=\s*(async\s+)?(function\b|\([^)]*\)\s*=>|[\w$]+\s*=>)/;
 
 function swallowsASibling(source, line, closeLine, starts) {
   const depth = indentOf(source.lines[line - 1] || "");
+  const code = codeLines(source);
   const startsAt = (each) => (starts ? starts.includes(each) : DECLARES_A_FUNCTION.test(source.lines[each - 1]));
 
   for (let each = line + 1; each <= closeLine; each++) {
     const text = source.lines[each - 1] || "";
 
-    if (text.trim() && indentOf(text) <= depth && startsAt(each)) {
+    if (code.has(each) && indentOf(text) <= depth && startsAt(each)) {
       return true;
     }
   }
@@ -380,16 +430,20 @@ function swallowsASibling(source, line, closeLine, starts) {
   return false;
 }
 
-function boundedEnd(source, fn, nextStart) {
+// `closes`: the brace counter opened a body it could not close — the line
+// closing it at the definition's depth (`}`, `)`, `]`) is then its last. An
+// expression-bodied arrow ends before that line: it belongs to the parent.
+// In a brace source only code lines cut (not a template's text at column 0).
+function boundedEnd(source, fn, nextStart, closes = false) {
   const depth = indentOf(source.lines[fn.line - 1] || "");
+  const code = source.braces ? codeLines(source) : null;
   let end = Math.min(nextStart - 1, source.lineCount);
 
   for (let line = fn.line + 1; line <= end; line++) {
     const text = source.lines[line - 1];
 
-    if (text.trim() && indentOf(text) <= depth) {
-      // In a brace source the line closing the body at the definition's depth is its last.
-      end = source.braces && /^[}\])]/.test(text.trim()) ? line : line - 1;
+    if ((code ? code.has(line) : text.trim()) && indentOf(text) <= depth) {
+      end = closes && /^[}\])]/.test(text.trim()) ? line : line - 1;
     }
   }
 
@@ -467,7 +521,8 @@ function measureFile(root, file, data) {
 
     return {
       name: fn.name, line: fn.line, end, declaredEnd: fn.end, next: nextStarts[index], length: end - fn.line + 1,
-      ...(span.unsure ? { unsure: true } : {}), ...riskOver(data, fn.line, end),
+      ...(span.unsure ? { unsure: true, braceLength: span.braceEnd ? span.braceEnd - fn.line + 1 : null } : {}),
+      ...riskOver(data, fn.line, end),
     };
   });
 }
@@ -801,7 +856,10 @@ function grewPastLine(change, fn, data, max) {
     length: span ? span.end - span.start + 1 : 0,
     crap: riskOver(data, fn.line, fn.end, new Set([...added].filter((line) => !rewritten.has(line)))).crap,
   };
-  const longer = fn.length > max && (before.length <= max || fn.length > before.length);
+  // An unsure function is listed when either reading of it, bounded or brace
+  // count, crossed the line: when unsure, list rather than stay silent.
+  const crosses = (length) => length > max && (before.length <= max || length > before.length);
+  const longer = crosses(fn.length) || Boolean(fn.unsure && fn.braceLength && crosses(fn.braceLength));
   const riskier = fn.crap > CRAP_THRESHOLD && before.crap <= CRAP_THRESHOLD;
 
   if (!longer && !riskier) {
@@ -809,7 +867,8 @@ function grewPastLine(change, fn, data, max) {
   }
 
   // Where the function ends decides both its length and the lines its CRAP is
-  // read over: a span the brace counter could not find is said so, never a growth.
+  // read over: a head span the brace counter could not find is said so, never a
+  // growth. An unsure base alone does not: the head is judged against its bounded span.
   return {
     file: change.file,
     line: fn.line,
@@ -817,7 +876,7 @@ function grewPastLine(change, fn, data, max) {
     length: { before: before.length, after: fn.length },
     crap: { before: before.crap, after: fn.crap },
     reasons: [...(longer ? ["length"] : []), ...(riskier ? ["crap"] : [])],
-    ...(fn.unsure || (span && span.unsure) ? { unsure: true } : {}),
+    ...(fn.unsure ? { unsure: true, braceLength: fn.braceLength } : {}),
   };
 }
 
@@ -973,7 +1032,9 @@ function describeGrowth(item) {
 
 // `src/a.js:12 build — where it ends could not be found (read as 452 lines)`.
 function describeUnsure(item) {
-  return `${item.file}:${item.line} ${item.name} — where it ends could not be found (read as ${item.length.after} lines)`;
+  const braces = item.braceLength ? `, ${item.braceLength} by its braces` : "";
+
+  return `${item.file}:${item.line} ${item.name} — where it ends could not be found (read as ${item.length.after} lines${braces})`;
 }
 
 module.exports = {

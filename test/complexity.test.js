@@ -232,3 +232,45 @@ test('a body that never closes is unsure; a nested function is not', (t) => {
   assert.equal(f.unsure, true);
   assert.deepStrictEqual([outer.unsure, inner.unsure], [undefined, undefined]);
 });
+
+// Story 36-02, review round 1.
+test('a / after a postfix ++ or -- inside an interpolation is a division', (t) => {
+  const source = [
+    'function step(i, j) {',
+    '  const s = `${i++ / 2} of {`;',
+    '  const r = `${j-- / 2} of }`;',
+    '  return s + r;',
+    '}',
+    '',
+    'function after() {',
+    '  return 1;',
+    '}',
+    '',
+  ].join('\n');
+  const [fn] = measure(t, 'src/p.js', source, 'SF:src/p.js\nFN:1,step\nFN:7,after\nend_of_record\n');
+
+  assert.deepStrictEqual([fn.end, fn.unsure], [5, undefined]);
+});
+
+test('a template text line at column 0 holding an arrow is not a sibling function', (t) => {
+  const body = Array.from({ length: 20 }, (_, i) => `  const v${i} = ${i};`);
+  const source = ['function help(items) {', '  const text = `Usage:', 'Items: ${items.map((i) => i.name).join(", ")}',
+    '${items.map((i) => `- ${i}`).join("\\n")}', '`;', ...body, '  return text;', '}', ''].join('\n');
+  const [fn] = measure(t, 'src/h.js', source, 'SF:src/h.js\nFN:1,help\nFN:3,anonymous_1\nFN:4,anonymous_2\nend_of_record\n');
+
+  assert.deepStrictEqual([fn.end, fn.length, fn.unsure], [27, 27, undefined]);
+});
+
+test('an expression-bodied arrow does not take its parent\'s closing line', (t) => {
+  const source = [
+    'function outer() {',
+    '  const add = (a) =>',
+    '    a + 1;',
+    '}',
+    '',
+  ].join('\n');
+  const [outer, add] = measure(t, 'src/e.js', source, 'SF:src/e.js\nFN:1,outer\nFN:2,add\nend_of_record\n');
+
+  assert.equal(outer.end, 4);
+  assert.deepStrictEqual([add.end, add.unsure], [3, undefined]);
+});

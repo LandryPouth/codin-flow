@@ -181,7 +181,7 @@ test('an lcov left over from before the run is not read', (t) => {
 
 // --- the review's reproductions (14-07): each was a wrong verdict under enforce --
 
-const { evaluateComplexity } = require('../bin/lib/complexity');
+const { evaluateComplexity, describeUnsure } = require('../bin/lib/complexity');
 
 // A repository at `base` files, branched, then edited by `edit(dir)`; the lcov is
 // written last, listing `fns` with every line executed and `branches` as BRDA.
@@ -386,4 +386,54 @@ fs.writeFileSync("coverage/lcov.info", ["SF:src/fn.js", "FN:1,build", "FN:" + (l
   assert.match(res.output, /Complexity unsure: warning/);
   assert.match(res.output, /src\/fn\.js:1 build — where it ends could not be found \(read as 90 lines\)/);
   assert.deepStrictEqual(latestVerify(dir).complexity.items, []);
+});
+
+// --- story 36-02, review round 1: unsure never hides a growth it could see ------
+
+const statements = (n) => Array.from({ length: n }, (_, i) => `  const v${i} = ${i};`);
+
+test('a template text line at column 0 holding an arrow does not hide a growth', (t) => {
+  const help = (n) => ['function help(items) {', '  const text = `Usage:', 'Items: ${items.map((i) => i.name).join(", ")}', '`;',
+    ...statements(n), '  return text;', '}', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': help(70) }, (dir) => write(dir, 'src/a.js', help(90)),
+    { 'src/a.js': { fns: [[1, 'help'], [3, 'anonymous_1']] } });
+
+  assert.deepStrictEqual(grown(result), ['help 76→96 length']);
+  assert.deepStrictEqual(result.unsure, []);
+  assert.equal(result.ok, false);
+});
+
+test('template text in the base that reads like a function does not make the item unsure', (t) => {
+  const build = (n) => ['function build() {', '  const code = `', 'function generated() {', '  return 1;', '}', '`;',
+    ...statements(n), '  return code;', '}', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': build(70) }, (dir) => write(dir, 'src/a.js', build(90)),
+    { 'src/a.js': { fns: [[1, 'build']] } });
+
+  assert.deepStrictEqual(grown(result), ['build 78→98 length']);
+  assert.deepStrictEqual(result.unsure, []);
+});
+
+test('an unsure base does not hide a head the counter reads', (t) => {
+  const base = misread(73);
+  const head = misread(93).replace('if (x) /{/.test(x);', 'if (x) x.trim();');
+  const result = evaluate(t, { 'src/a.js': base }, (dir) => write(dir, 'src/a.js', head),
+    { 'src/a.js': { fns: [[1, 'build'], [95, 'g']] } });
+
+  assert.deepStrictEqual(grown(result), ['build 73→93 length']);
+  assert.deepStrictEqual(result.unsure, []);
+  assert.equal(result.ok, false);
+});
+
+test('an unsure function is listed when its brace count crosses the line, though its bounded span does not', (t) => {
+  // After `)` a `/` reads as a division: `/{/` counts a `{` in `f`, `/}/` takes one
+  // off in `g`, so `f` "closes" on `g`'s last brace, 90-odd lines on.
+  const source = (extra) => ['function f(x) {', '  if (x) /{/.test(x);', ...statements(extra), '}', '',
+    'function g(y) {', ...statements(90), '  if (y) /}/.test(y);', '}', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': source(1) }, (dir) => write(dir, 'src/a.js', source(3)),
+    { 'src/a.js': { fns: [[1, 'f'], [8, 'g']] } });
+
+  assert.deepStrictEqual(grown(result), []);
+  assert.deepStrictEqual(result.unsure.map((item) => [item.name, item.length.after, item.braceLength]), [['f', 6, 100]]);
+  assert.match(describeUnsure(result.unsure[0]), /src\/a\.js:1 f — where it ends could not be found \(read as 6 lines, 100 by its braces\)/);
+  assert.equal(result.ok, true);
 });

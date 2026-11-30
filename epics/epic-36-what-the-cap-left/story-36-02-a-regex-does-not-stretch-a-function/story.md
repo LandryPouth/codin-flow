@@ -45,35 +45,61 @@ npm test
   comments, strings and nested templates inside an interpolation are skipped
   whole, and the regex-or-division choice follows the previous token as it does
   elsewhere (`${` starts an expression, so `${/re/}` is a regex; `${a / b}` is a
-  division).
+  division). A `/` after a postfix `++`/`--` is a division (`${i++ / 2}`).
 - `functionSpan(source, fn, nextStart, starts)` returns `{ end, unsure }`;
   `functionEnd` is its `.end`. A brace measurement is unsure when the body never
   closes, or when the closing brace lies past another function that starts at
   the definition's indentation or shallower (a sibling the count swallowed). The
   function is then bounded as in a brace-less source (next function's start, cut
   at the first line no deeper than the definition), the line closing at that
-  depth (`}`, `)`, `]`) now counted as its last line in a brace source.
-- `measureFile` marks such a function `unsure: true`; `baseSpan` and `movedSpan`
-  carry the base side's `unsure`. `grewPastLine` tags an item unsure when either
-  side is; `measureChanges` routes it to `complexity.unsure`, never to `items`,
-  so it does not count as growth and does not fail `functionSize.enforce`.
+  depth (`}`, `)`, `]`) counted as its last line only on this unsure path (an
+  expression-bodied arrow, bounded because it has no body brace, still ends
+  before its parent's closing line). `braceEnd` keeps where the count closed.
+- `codeLines(source)` (built once per source, lazily): the lines whose first
+  non-blank character is code — a string, template, regex or comment opening
+  there included, a `${…}` interpolation read as code — and not the text inside
+  a template or a string. In a brace source only such lines count as a sibling's
+  start (lcov `FN` line or `DECLARES_A_FUNCTION`) and as the indentation cut.
+- `measureFile` marks such a function `unsure: true` with its `braceLength`
+  (null when the body never closes). `grewPastLine` tags an item unsure only
+  from the head side; an unsure base alone is judged against its bounded span.
+  An unsure head is listed when either its bounded length or its brace-count
+  length crosses the line. `measureChanges` routes it to `complexity.unsure`,
+  never to `items`, so it does not fail `functionSize.enforce`.
 - `harness-report.js` prints `Complexity unsure: warning — …` with
-  `file:line name — where it ends could not be found (read as N lines)`, and adds
-  `N function length(s) unsure` to the passing verdict's warnings.
+  `file:line name — where it ends could not be found (read as N lines[, M by its
+  braces])`, and adds `N function length(s) unsure` to the passing verdict's
+  warnings. `docs/rules-and-limits.md` says unsure stays a warning under `enforce`.
 
 ### Decisions
 
 - An unsure function is judged on neither length nor CRAP: its CRAP is read over
   the same uncertain span, so both are withheld rather than one.
-- Unsure is listed only when the (bounded) numbers would otherwise have crossed a
-  line (length over `functionSize.max` and grown, or CRAP over 30): a touched
-  one-line arrow the counter cannot read stays silent. Measured on this
-  repository's own V8 lcov (1771 functions), 12 are unsure, all 1–2 line
-  expression-bodied arrows, none listed.
+- Unsure is listed only when the numbers would otherwise have crossed a line
+  (the bounded or the brace-count length over `functionSize.max` and grown, or
+  CRAP over 30): a touched one-line arrow the counter cannot read stays silent
+  while its brace count stays short. When unsure, the gate lists rather than
+  stays silent (review round 1 backstop).
 - Siblings are found from the lcov's function lines in the head; in the base
   file (no lcov), from lines that declare a function (`function f`,
-  `const f = (…) =>`), so a multi-line template's text at column 0 does not make
-  a function unsure.
+  `const f = (…) =>`); either only on a code line, so a multi-line template's
+  text at column 0 neither makes a function unsure nor cuts it short.
+- Only the head decides unsure: the base's span is an estimate either way, and
+  a base the counter misread must not excuse a head it reads (round 1, P2).
+- Regression on the review's script (`regress.js`, this repository's V8 lcov
+  over a 2503-function snapshot, against develop): 38 functions measure
+  differently, 35 of them the unsure inline arrows develop stretched (same list
+  as round 1), the 3 others now measured right (`guard.js` `absoluteGlob`,
+  `gemini.js` `tomlBody`, `red-at-base.js` `shellQuote`). The 211 one-line
+  arrows round 1 read one line longer are back to develop's length.
+
+### Known limit
+
+- An early close is still silent, as on develop: `if (x) /}/.test(x)` — after
+  `)` the `/` reads as a division, the `}` closes the body on that line, and the
+  function measures 2 lines, sure. Telling a regex from a division after `)`
+  needs to know whether the parenthesis closed an `if`/`while`/`for` head; not
+  attempted here.
 - Unsure is a warning even under `enforce`: the check could not measure, which
   is not growth; it is stated, not hidden (same spirit as `unlisted`, but a
   measurement that ran and doubted itself rather than a file never loaded).
@@ -95,15 +121,24 @@ npm test
   cannot be found is unsure, not grown, even under enforce", "the same function
   written so the counter reads it is grown, as before", "verify says a
   measurement is unsure, and passes under enforce" (CLI).
+- Review round 1 (each fails on the round-1 code): `test/complexity.test.js`
+  "a / after a postfix ++ or -- inside an interpolation is a division", "a
+  template text line at column 0 holding an arrow is not a sibling function",
+  "an expression-bodied arrow does not take its parent's closing line";
+  `test/complexity-signal.test.js` "a template text line at column 0 holding an
+  arrow does not hide a growth" (P1), "template text in the base that reads like
+  a function does not make the item unsure" (P2), "an unsure base does not hide
+  a head the counter reads" (P2), "an unsure function is listed when its brace
+  count crosses the line, though its bounded span does not" (P1 backstop).
 
 ## Review findings
 
 ### Round 1 — FAIL (lens: is the complexity gate still a gate?)
 
-- [ ] **P1 — a long function measures 2 lines and is not listed as unsure.** A multi-line template whose text sits at column 0 and holds an arrow (`Items: ${items.map((i) => i.name)…}`) is read by `swallowsASibling` as a sibling at the definition's indent; `boundedEnd` cuts there. `help` reads 2 lines (develop: 96), unsure, below `max`, so silent under `enforce`. Fix: (1) a candidate start counts only when the first non-blank character of its line is a code character (set built once per file from `codeChars(text, 0)`), used for `DECLARES_A_FUNCTION` and the indent cut too; (2) backstop: an unsure function is listed when the bounded OR the brace-count length crosses the limit. Test: that shape is not silent.
-- [ ] **P2 — template text in the base marks the item unsure** (`DECLARES_A_FUNCTION` on raw lines): a real 78→98 growth becomes a warning. Fix: the code-line restriction of P1 (1).
-- [ ] **P2 — an unsure base hides a sure head** (`grewPastLine`): tag unsure only from the head side; when only the base is unsure, judge the head against the bounded base (at least `fn.length > max` is growth).
-- [ ] **P2 — `${i++ / 2}` now reads as a regex** in `codeChars`: a `/` after postfix `++`/`--` is a division. Test.
-- [ ] **P3 — `boundedEnd`'s `^[}\])]` rule adds the parent's closing line to correctly measured one-line arrows** (211 arrows +1 on the real lcov, e.g. `ai-flow.js:313`). Fix: only on the unsure path, or only when that line balances the function's own opening.
-- [ ] **P3 — an early close (`if (x) /}/.test(x)`) is still silent** — same as develop; note it in the Result as a known limit.
-- [ ] **P3 — docs:** `docs/rules-and-limits.md:60` says `enforce` turns the warning into a failure; say unsure items stay a warning.
+- [x] **P1 — a long function measures 2 lines and is not listed as unsure.** A multi-line template whose text sits at column 0 and holds an arrow (`Items: ${items.map((i) => i.name)…}`) is read by `swallowsASibling` as a sibling at the definition's indent; `boundedEnd` cuts there. `help` reads 2 lines (develop: 96), unsure, below `max`, so silent under `enforce`. Fix: (1) a candidate start counts only when the first non-blank character of its line is a code character (set built once per file from `codeChars(text, 0)`), used for `DECLARES_A_FUNCTION` and the indent cut too; (2) backstop: an unsure function is listed when the bounded OR the brace-count length crosses the limit. Test: that shape is not silent.
+- [x] **P2 — template text in the base marks the item unsure** (`DECLARES_A_FUNCTION` on raw lines): a real 78→98 growth becomes a warning. Fix: the code-line restriction of P1 (1).
+- [x] **P2 — an unsure base hides a sure head** (`grewPastLine`): tag unsure only from the head side; when only the base is unsure, judge the head against the bounded base (at least `fn.length > max` is growth).
+- [x] **P2 — `${i++ / 2}` now reads as a regex** in `codeChars`: a `/` after postfix `++`/`--` is a division. Test.
+- [x] **P3 — `boundedEnd`'s `^[}\])]` rule adds the parent's closing line to correctly measured one-line arrows** (211 arrows +1 on the real lcov, e.g. `ai-flow.js:313`). Fix: only on the unsure path, or only when that line balances the function's own opening.
+- [x] **P3 — an early close (`if (x) /}/.test(x)`) is still silent** — same as develop; note it in the Result as a known limit.
+- [x] **P3 — docs:** `docs/rules-and-limits.md:60` says `enforce` turns the warning into a failure; say unsure items stay a warning.
