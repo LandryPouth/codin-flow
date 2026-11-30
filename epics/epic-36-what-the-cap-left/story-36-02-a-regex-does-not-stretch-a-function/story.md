@@ -95,3 +95,15 @@ npm test
   cannot be found is unsure, not grown, even under enforce", "the same function
   written so the counter reads it is grown, as before", "verify says a
   measurement is unsure, and passes under enforce" (CLI).
+
+## Review findings
+
+### Round 1 — FAIL (lens: is the complexity gate still a gate?)
+
+- [ ] **P1 — a long function measures 2 lines and is not listed as unsure.** A multi-line template whose text sits at column 0 and holds an arrow (`Items: ${items.map((i) => i.name)…}`) is read by `swallowsASibling` as a sibling at the definition's indent; `boundedEnd` cuts there. `help` reads 2 lines (develop: 96), unsure, below `max`, so silent under `enforce`. Fix: (1) a candidate start counts only when the first non-blank character of its line is a code character (set built once per file from `codeChars(text, 0)`), used for `DECLARES_A_FUNCTION` and the indent cut too; (2) backstop: an unsure function is listed when the bounded OR the brace-count length crosses the limit. Test: that shape is not silent.
+- [ ] **P2 — template text in the base marks the item unsure** (`DECLARES_A_FUNCTION` on raw lines): a real 78→98 growth becomes a warning. Fix: the code-line restriction of P1 (1).
+- [ ] **P2 — an unsure base hides a sure head** (`grewPastLine`): tag unsure only from the head side; when only the base is unsure, judge the head against the bounded base (at least `fn.length > max` is growth).
+- [ ] **P2 — `${i++ / 2}` now reads as a regex** in `codeChars`: a `/` after postfix `++`/`--` is a division. Test.
+- [ ] **P3 — `boundedEnd`'s `^[}\])]` rule adds the parent's closing line to correctly measured one-line arrows** (211 arrows +1 on the real lcov, e.g. `ai-flow.js:313`). Fix: only on the unsure path, or only when that line balances the function's own opening.
+- [ ] **P3 — an early close (`if (x) /}/.test(x)`) is still silent** — same as develop; note it in the Result as a known limit.
+- [ ] **P3 — docs:** `docs/rules-and-limits.md:60` says `enforce` turns the warning into a failure; say unsure items stay a warning.
