@@ -975,6 +975,74 @@ test('a base run that timed out or was killed is not a red', (t) => {
   assert.match(underShell.reason, /killed by signal 9/);
 });
 
+// Story 36-06: a shell that exits 0 while a background child keeps the output
+// open past the limit times out with exit code 0. That side did not finish, so
+// it is neither the pass at HEAD nor the run at base the verdict needs. Real
+// commands, through the real runner: in the `side` tree the command prints a
+// marker, starts a sleeper and exits 0; in the other it runs `otherSide` (the
+// test, by default).
+function runUnfinishedOn(t, side, otherSide = 'node --test --test-reporter=tap {files}') {
+  const dir = buggyBase(t);
+  writeTest(dir, ADDING_TEST);
+  fixed(dir);
+  commit(dir, 'fix: add() adds, with a test');
+
+  const pids = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-red-sleeper-'));
+  const sleeper = path.join(pids, 'sleeper.js');
+  fs.writeFileSync(sleeper, `require('fs').writeFileSync(${JSON.stringify(path.join(pids, 'sleeper.pid'))}, String(process.pid)); setInterval(() => {}, 1000);`);
+  t.after(() => {
+    const file = path.join(pids, 'sleeper.pid');
+    const pid = fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) : 0;
+    if (Number.isInteger(pid) && pid > 1) {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
+    }
+    fs.rmSync(pids, { recursive: true, force: true });
+  });
+
+  // The trees are `<run>/base` and `<run>/head`; the command never names the
+  // code it tests (a command naming a changed file makes the run refuse it).
+  const command = `if [ "$(basename "$PWD")" = ${side} ]; then echo "still running on ${side}"; node ${JSON.stringify(sleeper)} & exit 0; fi; ${otherSide}`;
+  const { readHarnessConfig } = require('../bin/lib/harness-config');
+  const { runRedAtBase } = require('../bin/lib/red-at-base');
+  const config = { ...readHarnessConfig(dir).config, redAtBase: { command, timeoutMs: 4000 } };
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.NODE_V8_COVERAGE;
+
+  const result = runRedAtBase({ root: dir, config, env });
+  assert.equal(worktreeCount(dir), 1);
+  return result;
+}
+
+test('a HEAD run that timed out after its shell exited 0 is not a pass', { skip: process.platform === 'win32' && 'POSIX shell' }, (t) => {
+  const result = runUnfinishedOn(t, 'head');
+
+  assert.equal(result.ok, false, result.reason);
+  assert.match(result.reason, /did not finish on HEAD \(timed out\)/);
+  // Round 3: the setting that cut it short, and what the side printed.
+  assert.match(result.reason, /redAtBase\.timeoutMs, 4 s/);
+  assert.match(result.reason, /--- HEAD ---\nstill running on head/);
+});
+
+test('a base run that timed out after its shell exited 0 is not a red, nor a pass at base', { skip: process.platform === 'win32' && 'POSIX shell' }, (t) => {
+  const result = runUnfinishedOn(t, 'base');
+
+  assert.equal(result.ok, false, result.reason);
+  assert.match(result.reason, /did not finish at the merge base \(timed out\)/);
+  assert.match(result.reason, /redAtBase\.timeoutMs, 4 s/);
+  assert.match(result.reason, /--- base ---\nstill running on base/);
+});
+
+test('a HEAD that fails reads as the HEAD failure, even when the base timed out', { skip: process.platform === 'win32' && 'POSIX shell' }, (t) => {
+  const result = runUnfinishedOn(t, 'base', 'echo "head broke" {files}; exit 1');
+
+  assert.equal(result.ok, false, result.reason);
+  assert.equal(result.headExit, 1);
+  assert.match(result.reason, /^the test fails on the fix/);
+  assert.doesNotMatch(result.reason, /an unfinished run is not/);
+  assert.match(result.reason, /--- HEAD ---\nhead broke /);
+});
+
 test('a worktree locked during the run is still removed', (t) => {
   const dir = buggyBase(t);
   writeTest(dir, ADDING_TEST);
