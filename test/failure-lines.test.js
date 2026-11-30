@@ -141,3 +141,9 @@ test('a test whose name holds " # " is still named when it fails', () => {
 
   assert.deepStrictEqual(lines, ['not ok 3 - issue # 12 stays fixed', '✖ issue # 12 stays fixed (3ms)']);
 });
+
+test('an escaped "\\# TODO" or a "(Nms) # x" inside a failing title does not excuse it', () => {
+  const output = ['not ok 4 - the \\# TODO list renders', '\u2716 slow (5ms) # flaky (0.3ms)'].join('\n');
+
+  assert.deepStrictEqual(selectFailureLines(output), ['not ok 4 - the \\# TODO list renders', '\u2716 slow (5ms) # flaky (0.3ms)']);
+});

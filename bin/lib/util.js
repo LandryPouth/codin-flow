@@ -447,8 +447,10 @@ const MAX_FAILURE_LINE_CHARS = 500;
 // reporters print it like a failure: TAP as `not ok 12 - … # TODO reason` (a
 // `#` in a title is escaped `\#`), spec as `✖ … (4873ms) # reason`. Naming it
 // in a red verify sends the reader after a test that did not make it red
+// The spec reason runs to the end of the line with no parenthesis, so a failing
+// title holding `(5ms) # x` still ends in its own `(Nms)` and stays named.
 // (story 36-05: a todo was blamed three times for a verify it never failed).
-const EXCUSED_FAILURE = /^(\s*)(?:not ok \d+\b.*(?<!\\)# (?:TODO|SKIP)\b|✖ .*\(\d+(?:\.\d+)?ms\) # \S)/i;
+const EXCUSED_FAILURE = /^(\s*)(?:not ok \d+\b.*(?<!\\)# (?:TODO|SKIP)\b|✖ .*\(\d+(?:\.\d+)?ms\) # [^()\s][^()]*$)/i;
 
 const indentOf = (line) => line.match(/^\s*/)[0].length;
 

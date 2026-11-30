@@ -111,3 +111,12 @@ and `node scripts/check-lock-exit-reachability.js`:
 - `failure-lines` 8/8 with the 3 new tests; `complexity`, `layering`,
   `red-at-base`, `report`: 120/120; lock-exit reachability OK (274 files).
 
+
+## Review findings
+
+### Round 1 — PASS (lens: did any test lose what it proves, does the excerpt hide a real failure?)
+
+Real node TAP and spec output checked (todo parent with a failing child, CRLF, skip, nested); five mutations killed; the "fastest of 3" and the retry still fail a limit that is not enforced.
+
+- [x] **P3 — the `(?<!\\)` lookbehind was untested**: the new test "an escaped "\# TODO" or a "(Nms) # x" inside a failing title does not excuse it" fails without it.
+- [x] **P3 — the spec arm excused a failing title holding `(5ms) # x`**: the reason must now run to the end of the line with no parenthesis (`# [^()\s][^()]*$`); the same test fails on the old arm. A real todo reason with a parenthesis is now named — the safe side.
