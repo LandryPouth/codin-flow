@@ -768,6 +768,9 @@ module.exports = {
   provedCommands,
   matchFixerStrengthened,
   findReusableVerify,
+  // Story 19-11: land's reuse of a story proof checks what the tree token leaves out.
+  storyDigest,
+  fixerRootsDigest,
   writeVerifyEvidence,
   verifyStoryOnce,
 };

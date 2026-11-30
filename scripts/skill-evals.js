@@ -177,6 +177,26 @@ function lintSkills(skills = loadSkills()) {
   return problems;
 }
 
+// `misses` (story 19-11): what an agent does wrong with this skill loaded, each
+// paired with the rule in the skill body that names it — quoted, compared with
+// whitespace folded so a re-wrapped paragraph still matches. A rule the body no
+// longer says is a miss nothing guards against any more.
+function lintMisses(entry, skill) {
+  const fold = (text) => String(text || "").replace(/\s+/g, " ").trim();
+  const body = fold(skill.content);
+  const problems = [];
+
+  for (const item of entry.misses || []) {
+    if (!fold(item.doing) || !fold(item.rule)) {
+      problems.push(`evals/cases/${entry.name}: a miss needs both \`doing\` and \`rule\``);
+    } else if (!body.includes(fold(item.rule))) {
+      problems.push(`evals/cases/${entry.name}: miss "${fold(item.doing)}" quotes a rule the skill body does not say: "${fold(item.rule)}"`);
+    }
+  }
+
+  return problems;
+}
+
 // Every skill carries a case file, with enough prompts to mean something.
 function lintCases(skills = loadSkills(), cases = loadCases()) {
   const problems = [];
@@ -201,6 +221,8 @@ function lintCases(skills = loadSkills(), cases = loadCases()) {
     if (negative.length < 2) {
       problems.push(`evals/cases/${entry.name}: ${negative.length} negative prompts, needs at least 2`);
     }
+
+    problems.push(...lintMisses(entry, skill));
 
     for (const item of negative) {
       // A negative without an owner can pass vacuously: the prompt matches
