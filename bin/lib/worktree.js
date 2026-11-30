@@ -857,6 +857,22 @@ function predictConflicts(root, branch) {
   return { known: false, files: [] };
 }
 
+// The dry run's re-verify step: the commands it would run, and when a
+// fast-forward skips it (story 19-11).
+function reverifyPreviewStep(fastForward) {
+  let commands = [];
+  try {
+    commands = resolveValidationCommands({ storyDir: null }).commands;
+  } catch {
+    // Reported as "the configured commands" below.
+  }
+  return (
+    `re-run the validation commands on the merged result (${commands.length ? commands.join(", ") : "the configured commands"}) ` +
+    "and reset this checkout if they fail" +
+    (fastForward ? " — skipped when the landed tree token and policy fingerprint equal the story verify's, it ran each of these commands green and the target never ran that tree under that policy (--reverify runs it)" : "")
+  );
+}
+
 // `land --dry-run`: the same checks as a real land, in the same order and with
 // the same failure messages, then the steps it would take. Takes no lock and
 // runs nothing that writes — a preview that rebases is not a preview
@@ -925,17 +941,7 @@ function previewLand(root, match, branch, found) {
     steps.push(`fast-forward this checkout to the rebased "${branch}"`);
   }
 
-  let commands = [];
-  try {
-    commands = resolveValidationCommands({ storyDir: null }).commands;
-  } catch {
-    // Reported as "the configured commands" below.
-  }
-  steps.push(
-    `re-run the validation commands on the merged result (${commands.length ? commands.join(", ") : "the configured commands"}) ` +
-      "and reset this checkout if they fail" +
-      (fastForward ? " — skipped when the landed tree token and policy fingerprint equal the story verify's, it ran each of these commands green and the target never ran that tree under that policy (--reverify runs it)" : ""),
-  );
+  steps.push(reverifyPreviewStep(fastForward));
   const servers = liveServerCount(match.path);
   if (servers) steps.push(`stop the ${servers} server(s) ai-flow serve recorded in the worktree`);
   steps.push(`remove the worktree at ${match.path} and delete the branch "${branch}"`);
