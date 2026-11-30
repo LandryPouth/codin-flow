@@ -42,7 +42,7 @@ const GENERATED_HEADER = /^\s*(?:\/\/+|\/\*+|\*)\s*@generated\b/;
 // What each rule matches and why it can be wrong (`scan --explain <rule>`).
 const RULES = {
   "placeholder.not_implemented": {
-    matches: 'an added `throw new …Error("…not implemented…")` or `("…unimplemented…")` (with or without `new`), a message whose first or last word is `stub`/`stubbed` (`"stub"`, `"stub: pay"`, `"This is a stub"`), or a `throw` of a `NotImplemented…` class, outside a test file (by name, or under the project\'s root `test/` or `tests/`)',
+    matches: 'an added `throw new …Error("…not implemented…")` or `("…unimplemented…")` (with or without `new`), a message labelled `stub`/`stubbed` (`"stub"`, `"stub: pay"`, `"stubbed out"`, `"This is a stub"`, `"method stub"`), or a `throw` of a `NotImplemented…` class, outside a test file (by name, or under the project\'s root `test/` or `tests/`)',
     wrong: "an abstract method meant to be overridden, a deliberate refusal worded the same way, or a real HTTP 501 error class (`NotImplementedException(\"x\")`, `HttpNotImplementedError()`). Suppress it with a reason.",
     fix: "implement it, or remove the branch if the story does not need it",
   },
@@ -69,11 +69,13 @@ class ScanUsageError extends Error {}
 const PLACEHOLDER_THROW = /\bthrow\s+(?:new\s+)?\w*Error\s*\(/g;
 // A class named for the placeholder needs no message: `throw new NotImplementedError()`.
 const PLACEHOLDER_CLASS = /\bthrow\s+(?:new\s+)?\w*NotImplemented\w*\b/;
-// "not implemented" anywhere in the message; "stub" or "stubbed" only as its
-// first word ("stub", "stub: pay", "stubbed out") or its last ("This is a
-// stub", "method stub."), never inside a sentence ("Cannot restore a stub that
-// was never wrapped").
-const PLACEHOLDER_TEXT = /^\s*\(\s*(["'`])(?:[^"'`]*\b(?:not\s+(?:yet\s+)?implemented|unimplemented)\b|\s*stub(?:bed)?\b|[^"'`]*\bstub(?:bed)?\s*[.!]?\s*\1)/i;
+// "not implemented" anywhere in the message. "stub" or "stubbed" only as a
+// label — the first word, then `:`, `-`, `.`, `!`, the end, or `out` /
+// `implementation` ("stub", "stub: pay", "stubbed out") — or as the last word
+// after `a`, `is a`, `method` or `TODO` ("This is a stub", "method stub.").
+// Never as a noun in a sentence ("Cannot restore a stub that was never
+// wrapped", "stub server started", "Stub not found", "Invalid pay stub").
+const PLACEHOLDER_TEXT = /^\s*\(\s*(["'`])(?:[^"'`]*\b(?:not\s+(?:yet\s+)?implemented|unimplemented)\b|\s*stub(?:bed)?(?:\s*(?:[:-]|[.!](?=\s|["'`])|\1)|\s+(?:out|implementation)\b)|[^"'`]*\b(?:is\s+a|a|method|TODO)\s+stub(?:bed)?\s*[.!]?\s*\1)/i;
 // `test.describe.only(` and `test.describe.parallel|serial.only(` (Playwright),
 // `.only.each(` and `` .only.each`table` `` count; `foo.it.only(` does not.
 const ONLY = /(?<![\w.$])(?:(?:(?:test|it)\.)?(?:it|test|describe|context|suite)\.(?:(?:parallel|serial)\.)?only(?:\.each\s*[(`]|\s*\()|(?:fit|fdescribe)\s*\()/;
@@ -171,10 +173,12 @@ function diffHeader(line) {
 // The diff a mode names, and how to read a file's new content for it.
 // `--changed` (default): the merge base of the diff base to the working tree,
 // untracked files included. `--staged`: HEAD to the index. `--diff <range>`:
-// what `git diff <range>` shows.
+// what `git diff <range>` shows. `readBase` reads a file as the diff's base
+// holds it (it throws when the base has none).
 function collectDiff(root, { mode = "changed", range = null, mergeBase } = {}) {
   if (mode === "staged") {
-    return { base: "HEAD (staged)", byFile: parseDiff(git(root, [...DIFF_ARGS, "--cached"])), read: blobReader(root, "") };
+    const byFile = parseDiff(git(root, [...DIFF_ARGS, "--cached"]));
+    return { base: "HEAD (staged)", byFile, read: blobReader(root, ""), readBase: blobReader(root, headOrEmpty(root)) };
   }
 
   if (mode === "range") return collectRange(root, range);
@@ -200,7 +204,7 @@ function collectDiff(root, { mode = "changed", range = null, mergeBase } = {}) {
   }
   // With no diff base, only what the working tree changed since HEAD is read: said.
   const base = mergeBase || `${against === "HEAD" ? "HEAD" : "an empty tree"} (no diff base resolved)`;
-  return { base, byFile, unreadable, read: (file) => fs.readFileSync(path.join(root, file), "utf8") };
+  return { base, byFile, unreadable, read: (file) => fs.readFileSync(path.join(root, file), "utf8"), readBase: blobReader(root, against) };
 }
 
 function gitTop(root) {
@@ -274,7 +278,18 @@ function collectRange(root, range) {
   const parts = range.split(/\.\.\.?/);
   const to = range.includes("..") ? parts[1] || "HEAD" : null;
   const read = to ? blobReader(root, to) : (file) => fs.readFileSync(path.join(root, file), "utf8");
-  return { base: range, byFile: parseDiff(text), read };
+  return { base: range, byFile: parseDiff(text), read, readBase: blobReader(root, rangeBase(root, range, parts)) };
+}
+
+// The commit a range's diff starts from: `A` of `A..B` and of `git diff A`,
+// the merge base of `A...B` (`A` when git finds none).
+function rangeBase(root, range, [from, to]) {
+  if (!range.includes("...")) return from || "HEAD";
+  try {
+    return git(root, ["merge-base", from || "HEAD", to || "HEAD"]).trim();
+  } catch {
+    return from || "HEAD";
+  }
 }
 
 // --- the rules ----------------------------------------------------------------------
@@ -346,15 +361,25 @@ function scannedFile(file, { exclude }, harness, skipped = SKIPPED) {
   return CODE.test(file) && !skipped.test(file) && !isScopedOut(file, harness) && !exclude.some((glob) => matchesPattern(file, glob));
 }
 
+// Whether the base already opened this file with a `@generated` header.
+function headerAtBase(diff, file) {
+  try {
+    return GENERATED_HEADER.test(diff.readBase(file).split("\n", 1)[0]);
+  } catch {
+    return false;
+  }
+}
+
 // `{ skipped }` when the file says it is generated (`// @generated` on its
-// first line) and the diff did not add that header to a file it already had.
+// first line) and that header is its own: the file is new in the diff, or the
+// base's first line (its old path's, for a rename) was already that header.
 function scanFile({ root, file, added, diff, judge, scanConfig, mask, isTest, isTestDouble }) {
   let source;
   try { source = diff.read(file); } catch { source = null; }
   const lines = source === null ? [] : source.split("\n").map((l) => l.replace(/\r$/, ""));
   const firstLine = lines.length ? lines[0] : (added.find((a) => a.line === 1) || { text: "" }).text;
-  const headerAdded = !added.created && added.some((a) => a.line === 1);
-  if (!headerAdded && GENERATED_HEADER.test(firstLine)) return { skipped: "generated: a `@generated` header on its first line" };
+  const ownHeader = GENERATED_HEADER.test(firstLine) && (added.created || headerAtBase(diff, added.renamedFrom || file));
+  if (ownHeader) return { skipped: "generated: a `@generated` header on its first line" };
   const masked = source === null ? [] : maskSource(source);
   const findings = [];
   const suppressed = [];
@@ -474,7 +499,7 @@ function maskSecretsIn(text, patterns) {
 // base's `testGlobs` count too (the defaults when the base declares none).
 function scanForVerify(root, mergeBase) {
   try {
-    const atBase = readBaseHarness(mergeBase || "HEAD");
+    const atBase = readBaseHarness(mergeBase || "HEAD", root);
     const testGlobs = atBase && Array.isArray(atBase.testGlobs) ? atBase.testGlobs : defaultTestGlobs();
     const { base, findings, suppressed, skipped } = scanDiff(root, { mode: "changed", mergeBase, testGlobs });
     return { base, findings, suppressed, skipped };
