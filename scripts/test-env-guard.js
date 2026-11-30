@@ -64,3 +64,9 @@ process.env.XDG_CONFIG_HOME = require("path").join(require("os").tmpdir(), "codi
 // developer's real notify.command.
 process.env.XDG_STATE_HOME = require("path").join(require("os").tmpdir(), "coding-flow-test-no-xdg-state");
 delete process.env.CODING_FLOW_NOTIFY_TIMEOUT_MS;
+
+// Story 21-02: the vault is opt-in. A developer who turned theirs on
+// (AI_FLOW_VAULT, or `vault.path` in the global config above, which is a temp
+// directory here) must never see a test land write into it. Vault tests pass an
+// explicit env naming a temp vault.
+delete process.env.AI_FLOW_VAULT;

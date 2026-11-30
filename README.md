@@ -312,6 +312,16 @@ Worktrees are placed as **siblings** (`../<repo>-worktrees/<name>`), not inside 
 
 **Inside [Herdr](https://herdr.dev)** (`HERDR_ENV=1`), `worktree add` and `place` also open the new worktree in Herdr's sidebar (`herdr worktree open --no-focus`, labelled with its story number), and `remove` / `land` close that workspace first — unless an agent runs in it or the command runs from it. A worktree removed another way (`git worktree remove`, a deleted folder) leaves the sidebar on the next `ai-flow` command that reads the worktrees (`worktree list`, `status`, `next`…), with the same exceptions. A worktree on a disk that is not mounted counts as gone too; `git worktree lock <path>` keeps its workspace open. Herdr is never required: outside it, without the `herdr` binary, or with `AI_FLOW_HERDR=0`, nothing changes, and a Herdr call that fails is ignored.
 
+**A vault that keeps what every project learned** (optional, off by default) — one Markdown folder you own, readable in Obsidian, outside every repository:
+
+```bash
+ai-flow vault init ~/notes/vault --adopt   # records the path in ~/.config/coding-flow/config.json
+ai-flow vault status                       # on or off, and which source decided
+ai-flow vault export                       # one row per done story not in the vault yet
+```
+
+Once a vault is provided, every `worktree land` (and `autoland`) appends a row to `coding-flow/projects/<alias>/landed/<yyyy-mm>.md` — rounds, verdicts, P0–P3 counts, PR, proof, duration — and a sanitized event to `events/<yyyy-mm>.jsonl`. Only `coding-flow/` is written; when the vault is its own git repository, those files alone are committed, never pushed. What leaves the project is an allowlist (slugs, counts, titles, repo-relative paths) checked by the secret detector; a vault failure never fails the land. `AI_FLOW_VAULT=<path>` names an initialized vault for one shell, `AI_FLOW_VAULT=0` turns it off; a project's own repository is never a vault, and a vault's git hooks never hold a land (every call is bounded). Limits: [`docs/rules-and-limits.md`](docs/rules-and-limits.md#vault-story-21-02-opt-in).
+
 **One PR per feature** — from a worktree or any feature branch, `ship` commits any
 dirty tree (behind the same secret scan as `harness check --quick`), pushes, and
 opens **one** idempotent PR against the base (via `gh` if available):

@@ -49,6 +49,9 @@ const USAGE = `  ai-flow init [--target claude|codex|gemini|opencode|antigravity
   ai-flow worktree land <name>|--story <path> [--reverify] [--dry-run]
   ai-flow worktree place --epic <path> --story <path> [--json]
   ai-flow worktree autoland --epic <path> --story <path> [--json]
+  ai-flow vault init <absolute path> [--adopt] [--dry-run] [--json]   (opt-in: records the vault in the user's global config)
+  ai-flow vault status [--json]   (on or off, and which source decided: config, AI_FLOW_VAULT, or off)
+  ai-flow vault export [--dry-run] [--json]   (one row per done story not yet in the vault; never a duplicate)
   ai-flow ship [--base ref] [--title text] [--draft] [--web] [--no-evidence] [--no-commit] [--all]
                [--auto-merge|--no-auto-merge] [--merge-method merge|squash|rebase] [--dry-run]
                (--auto-merge on GitHub may first protect the base: its CI checks required, nothing weakened)
@@ -93,6 +96,8 @@ const FLAGS = {
   uninstall: ["--global", "--dry-run", "--force", "--json", "--target", "--help", "-h"],
   // Read-only, but its one flag is easy to mistype into an empty-looking answer.
   todo: ["--json", "--all", "--dry-run", "--reason", "--help", "-h"],
+  // Writes outside the repository: a mistyped flag must not run the write.
+  vault: ["--adopt", "--dry-run", "--json", "--help", "-h"],
   ideas: ["--json", "--dry-run", "--help", "-h"],
   notify: ["--summary", "--story", "--next", "--report", "--help", "-h"],
   idea: ["--dry-run", "--force", "--help", "-h"],
