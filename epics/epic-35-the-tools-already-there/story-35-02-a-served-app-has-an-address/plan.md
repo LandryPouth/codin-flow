@@ -203,3 +203,15 @@ copy of HEAD with the new tests) and passes after.
 - P3-6 → D12; `test/serve.test.js::a port this user may not bind is named EACCES, not "taken"` (skips where port 1 is bindable).
 - P3-7 → D12; `test/worktree.test.js::an untracked .coding-flow/ that holds only the record is not uncommitted work`.
 - P3-8 → D12; test ranges and `killGroup` guard (test fixture only).
+
+### Round 3 — PASS (lens: robustness of the round 1–2 code, tests under load)
+
+No P0/P1/P2; 11 of 12 mutations caught; green 3× at load 32. Rounds 2 and 3 are the two consecutive clean rounds. P3s fixed before land, then a focused confirmation:
+
+- **P3-1 — the stop reads records without the lock; writes truncate then write.** Fix: temp file + `renameSync` (or read under `withRecordsLock`).
+- **P3-2 — some new tests hang instead of failing** (no `--test-timeout`). Fix: `{ timeout: 30000 }` on them; `startServe.ready` resolves `{ code: null, timedOut: true }` instead of awaiting the exit.
+- **P3-3 — timing window in "clears only the records it read".** Fix: the writer signals a ready file before the stop, or `graceMs` ≈ 5 s.
+- **P3-4 — the record-failure path never escalates.** Fix: SIGKILL `-child.pid` after `stopGraceMs()`.
+- **P3-5 — a stop that read a reservation can orphan the child.** Fix: before SIGKILL, re-read and also kill a record that replaced the reservation.
+- **P3-6 — no test for stopping a serve still reserving.** Add it.
+- **P3-7 — docs overclaim on Windows** (no start time → reservations never count, `--list` says "not running"); stale comment at `serve.js:147-148`.
