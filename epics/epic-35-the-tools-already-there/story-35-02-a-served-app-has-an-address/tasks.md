@@ -34,6 +34,11 @@
   fixture `test/fixtures/serve-fixture` (no `.js`: node --test would run it).
   The process tests skip on Windows (process groups); the all-interfaces one
   runs on Linux only.
+- Review round 1 fixes: start time missing → never signalled; port pick
+  and reservation under one repository lock; one grace for all servers;
+  zombie groups count as gone; `ps` under `LC_ALL=C TZ=UTC`; Windows, daemons
+  and 127.0.0.1-only checks documented as limits; `gitCommonDir` quiet.
+  Tests: `test/serve.test.js` 13 (+1), `test/worktree.test.js` +1.
 - Not done here: `ai-flow verify --story` and the STRICT review (the run's
   orchestrator).
 

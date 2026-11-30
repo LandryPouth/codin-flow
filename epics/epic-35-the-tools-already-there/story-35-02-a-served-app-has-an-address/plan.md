@@ -53,18 +53,27 @@
   `/.coding-flow/worktree-processes.json` once to the repository's
   `info/exclude` (git's own file, not tracked, never a user file), and
   `realDirtyLines` also skips the path in case that write failed.
-- **D2 — the record's lock lives in the git common dir**
-  (`coding-flow/serve/<hash>.lock`), not next to the record: a held lock never
+- **D2 — the records' lock lives in the git common dir**
+  (`coding-flow/serve/records.lock`, one for the whole repository since
+  review round 1 — it was one per checkout), not next to the record: a held lock never
   shows in `git status` nor blocks a removal, and serve's own cleanup after its
   worktree is gone never recreates the directory (a checkout that is no longer
   a git checkout is skipped).
-- **D3 — stop reads, signals, then clears**: the record is read, each process
-  stopped outside the lock (up to 10 s each), then the file is removed under
-  the lock, so serve's own exit handler is never blocked for 10 s. The stop
+- **D3 — stop reads, signals, then clears**: the record is read, every
+  verified group gets SIGTERM at once and one 10 s grace covers them all
+  (round 1: it was 10 s each, serially), SIGKILL goes to what still runs, all
+  outside the lock; then the file is removed under the lock, so serve's own exit handler is never blocked for 10 s. The stop
   never throws or exits: it runs inside land's lock (lock-exit check).
-- **D4 — ports held by a live record are skipped too**: "free" is a bind on
-  127.0.0.1 *and* no live recorded server of the repository on it, so two
-  servers started at once never pick the same port before either binds.
+- **D4 — ports held by a live record are skipped, and a pick is a
+  reservation** (round 1, P2-1: the first version read the records without a
+  lock and two serves started together got the same port): "free" is a bind
+  on 127.0.0.1 *and* no live record of the repository on it. The record check
+  and a reservation (serve's own pid, `reserved: true`) happen under the
+  repository-wide lock of D2; the child's record replaces the reservation.
+  The bind probe stays outside the lock (it is async; `withFileLock` is
+  sync): two serves that both see the port bindable are decided by the
+  reservation. A remove during the spawn window signals serve's pid alone,
+  which ends serve before it spawns or forwards to the child after.
 - **D5 — the command is spawned without a shell, in its own session**
   (`detached: true`, so its pid is its process group): no quoting surprises;
   `npm run dev`, `pnpm dev`, `next dev` run as argv. Ctrl-C does not reach a
@@ -84,6 +93,18 @@
 - **D9 — arguments after `--` are never ai-flow's**: the global `--help`
   check stops at `--` (`serve -- next dev --help` runs next's help), and serve
   is dispatched before the other modules load, like `guard`.
+
+- **D10 — no start time, no signal** (round 1, P1-1): a start time missing
+  on either side (no `ps`, an old record) is never a match: the record is
+  `foreign`, reported with the reason, never signalled. `ps` runs with
+  `LC_ALL=C TZ=UTC` (P2-3). On Linux a group whose processes are all zombies
+  counts as gone (`/proc/<pid>/stat` pgrp and state), so a stopped server is
+  not reported as killed.
+- **D11 — Windows is documented, not implemented** (round 1, P2-2): it
+  cannot be verified here (decision 10's rule). rules-and-limits and the
+  CHANGELOG say what it means there: no detach, leader-only signal, no start
+  time so remove/land never stop anything, `.cmd` shims exit 127 without a
+  shell. No `shell` option was added.
 
 ## Test Plan
 
@@ -125,3 +146,15 @@ npm test
 - **P3 — readiness and free-port checks are 127.0.0.1-only; a pick→bind steal prints a wrong URL**: one doc line.
 - **P3 — README and CHANGELOG overclaim the cwd check** (Linux only).
 - **P3 — `gitCommonDir` leaks git stderr** (`placement-store.js:18`): ignore stderr.
+
+### Round 1 — fixes (fresh implementer, 2026-11-30)
+
+- P1-1 → D10; test `test/worktree.test.js::a record without a start time is never signalled` (no skip: any OS).
+- P2-1 → D4/D2; test `test/serve.test.js::two serves started at once in one checkout get different ports` (failed 2 runs of 3 on the round-0 code, passed 5 of 5 after).
+- P2-2 → D11, one limit in `docs/rules-and-limits.md` and the CHANGELOG.
+- P2-3 → `ps` with `LC_ALL=C TZ=UTC` (D10).
+- P3 zombie leader → `groupHasLiveMember` on Linux (D10).
+- P3 serial waits → one grace for all (D3).
+- P3 daemonizing survivors, P3 127.0.0.1-only checks and pick→bind steal → one line each in rules-and-limits (and the CHANGELOG limits).
+- P3 cwd overclaim → README and CHANGELOG say "on Linux, cwd".
+- P3 `gitCommonDir` stderr → ignored (`placement-store.js`).

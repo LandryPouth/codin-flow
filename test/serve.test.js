@@ -105,6 +105,20 @@ test('a taken slot moves to the next free port', { skip: POSIX }, async (t) => {
   assert.equal((await run.ready).port, next);
 });
 
+test('two serves started at once in one checkout get different ports', { skip: POSIX }, async (t) => {
+  const r = repo(t);
+  const runs = [0, 1].map(() => startServe(t, r.root, ['--', process.execPath, r.server]));
+  const ready = await Promise.all(runs.map((run) => run.ready));
+
+  for (const [i, result] of ready.entries()) assert.ok(result.port, `serve ${i} printed its URL: ${runs[i].stderr()}`);
+  assert.notEqual(ready[0].port, ready[1].port, 'one port, one server');
+  const [slot] = candidatePorts(r.root, r.range);
+  assert.ok(ready.some((result) => result.port === slot), 'one of them has the slot');
+  const recorded = records(r.root);
+  assert.deepEqual(recorded.map((rec) => rec.port).sort(), ready.map((result) => result.port).sort());
+  assert.ok(recorded.every((rec) => !rec.reserved), "each reservation became its child's record");
+});
+
 test('port and host tokens are replaced in argv', { skip: POSIX }, async (t) => {
   const r = repo(t);
   const out = path.join(r.base, 'out.json');

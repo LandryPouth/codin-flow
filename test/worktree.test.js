@@ -941,7 +941,7 @@ test('worktree land does not steal a lock aged past the fixed stale floor when t
 // --- served processes (story 35-02) -----------------------------------------
 
 const { startServe, writeServer, pidAlive, waitFor, killGroup } = require('./fixtures/serve-fixture');
-const { stopRecordedServers } = require('../bin/lib/serve');
+const { stopRecordedServers, stopLine } = require('../bin/lib/serve');
 
 const POSIX_SERVE = process.platform === 'win32' ? 'process groups and signals are POSIX' : false;
 
@@ -1031,6 +1031,29 @@ test('a reused pid is never signalled', { skip: POSIX_SERVE }, async (t) => {
   assert.match(remove.output, new RegExp(`serve: left pid ${record.pid} .* alone: that pid is now another process`));
   assert.doesNotMatch(remove.output, /serve: stopped/);
   assert.equal(pidAlive(record.pid), true, 'the process was not signalled');
+});
+
+test('a record without a start time is never signalled', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-flow-serve-nostart-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  fs.mkdirSync(path.join(dir, '.coding-flow'));
+  const live = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const gone = new Promise((resolve) => live.once('exit', resolve));
+  t.after(async () => {
+    live.kill('SIGKILL');
+    await gone;
+  });
+  const file = path.join(dir, '.coding-flow', 'worktree-processes.json');
+  // null in the record (where `ps` failed when serve recorded it), and missing.
+  for (const startTime of [null, undefined]) {
+    fs.writeFileSync(file, JSON.stringify({ processes: [{ pid: live.pid, startTime, cwd: dir, port: 1, command: 'live' }] }));
+    const [outcome] = stopRecordedServers(dir, { graceMs: 200 });
+    assert.equal(outcome.outcome, 'foreign', String(startTime));
+    assert.match(stopLine(outcome), new RegExp(`serve: left pid ${live.pid} .* alone: its start time cannot be checked here`));
+  }
+  assert.equal(live.exitCode, null, 'the process was never signalled');
+  assert.equal(live.signalCode, null);
 });
 
 test('a server that ignores SIGTERM is killed after the grace period, and reported', { skip: POSIX_SERVE }, async (t) => {

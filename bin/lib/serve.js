@@ -9,8 +9,9 @@
 // it — and only it — before the directory goes.
 //
 // Only what serve started is ever signalled: a record whose pid now belongs to
-// another process (start time or cwd changed) is left alone. Nothing here
-// scans for processes to stop.
+// another process (start time or cwd changed), or whose start time cannot be
+// read on either side, is left alone. Nothing here scans for processes to
+// stop.
 
 const { spawn, execFileSync } = require("child_process");
 const crypto = require("crypto");
@@ -101,13 +102,6 @@ function portAnswers(port) {
   });
 }
 
-async function firstFreePort(ports, taken) {
-  for (const port of ports) {
-    if (!taken.has(port) && (await portIsFree(port))) return port;
-  }
-  return null;
-}
-
 // A LISTEN row (state 0A) on the port bound to 0.0.0.0 or ::. Linux only:
 // elsewhere there is no /proc/net and the check is skipped.
 function listensOnAllInterfaces(port, procNet = "/proc/net") {
@@ -130,13 +124,14 @@ function listensOnAllInterfaces(port, procNet = "/proc/net") {
 
 // --- processes ---------------------------------------------------------------
 
-// Linux: /proc/<pid>/stat — the state and the start time (field 22, clock
-// ticks since boot, fixed for the life of the process).
+// Linux: /proc/<pid>/stat — the state, the process group (field 5) and the
+// start time (field 22, clock ticks since boot, fixed for the life of the
+// process).
 function procStat(pid) {
   try {
     const text = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
     const fields = text.slice(text.lastIndexOf(")") + 2).split(" ");
-    return { state: fields[0], start: fields[19] };
+    return { state: fields[0], pgrp: fields[2], start: fields[19] };
   } catch {
     return null;
   }
@@ -147,8 +142,16 @@ function processStartTime(pid) {
     const stat = procStat(pid);
     return stat ? stat.start : null;
   }
+  // `lstart` is printed in the locale's format and the time zone's time: both
+  // are fixed, so the read when serve records and the read when it stops agree.
   try {
-    return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+    return (
+      execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+      }).trim() || null
+    );
   } catch {
     return null;
   }
@@ -167,31 +170,61 @@ function isAlive(pid) {
   }
 }
 
-// Still the process serve started: same start time and, where it can be read
-// (Linux), same working directory. An unreadable cwd on Linux is not a match.
-function isRecordedProcess(record) {
-  if (!isAlive(record.pid) || processStartTime(record.pid) !== record.startTime) return false;
-  if (process.platform !== "linux") return true;
+const ANOTHER_PROCESS = "that pid is now another process";
+
+// Why a live recorded pid is not the process serve started, or null when it
+// is: same start time and, where it can be read (Linux), same working
+// directory. A start time missing on either side (no `ps`, as on Windows, or
+// an old record) is never a match, nor is an unreadable cwd on Linux.
+function mismatch(record) {
+  const started = processStartTime(record.pid);
+  if (!started || !record.startTime) return "its start time cannot be checked here";
+  if (started !== record.startTime) return ANOTHER_PROCESS;
+  if (process.platform !== "linux") return null;
   try {
-    return samePath(fs.readlinkSync(`/proc/${record.pid}/cwd`), record.cwd);
+    return samePath(fs.readlinkSync(`/proc/${record.pid}/cwd`), record.cwd) ? null : ANOTHER_PROCESS;
   } catch {
-    return false;
+    return "its working directory cannot be read";
   }
 }
 
+function isRecordedProcess(record) {
+  return isAlive(record.pid) && mismatch(record) === null;
+}
+
 // The server runs in its own process group (spawned detached): signalling the
-// group reaches what it started too (npm → next → workers).
-function signalGroup(pid, signal) {
+// group reaches what it started too (npm → next → workers). A reservation
+// (serve's own pid, before its child exists) is signalled alone: serve is not
+// the leader of a group of its own.
+function signalRecord(record, signal) {
   try {
-    process.kill(process.platform === "win32" ? pid : -pid, signal);
+    process.kill(record.reserved || process.platform === "win32" ? record.pid : -record.pid, signal);
     return true;
   } catch {
     return false;
   }
 }
 
-function groupAlive(pid) {
-  return signalGroup(pid, 0);
+// Linux: a group whose processes are all zombies (exited, not yet reaped) is
+// gone, though kill(-pgid, 0) still succeeds on it.
+function groupHasLiveMember(pgid) {
+  let names;
+  try {
+    names = fs.readdirSync("/proc");
+  } catch {
+    return true;
+  }
+  return names.some((name) => {
+    if (!/^\d+$/.test(name)) return false;
+    const stat = procStat(name);
+    return Boolean(stat && stat.pgrp === String(pgid) && stat.state !== "Z" && stat.state !== "X");
+  });
+}
+
+function recordRunning(record) {
+  if (record.reserved) return isAlive(record.pid);
+  if (!signalRecord(record, 0)) return false;
+  return process.platform !== "linux" || groupHasLiveMember(record.pid);
 }
 
 function waitUntil(predicate, timeoutMs) {
@@ -204,13 +237,16 @@ function waitUntil(predicate, timeoutMs) {
   return predicate();
 }
 
-// SIGTERM to the group, SIGKILL after the grace period.
-function stopProcess(record, graceMs) {
-  signalGroup(record.pid, "SIGTERM");
-  if (waitUntil(() => !groupAlive(record.pid), graceMs)) return "stopped";
-  signalGroup(record.pid, "SIGKILL");
-  waitUntil(() => !groupAlive(record.pid), 2000);
-  return "killed";
+// SIGTERM to every group at once, one grace period for all of them, then
+// SIGKILL to what still runs: a worktree with several stubborn servers waits
+// once, not once per server, inside land's lock.
+function stopProcesses(records, graceMs) {
+  for (const record of records) signalRecord(record, "SIGTERM");
+  waitUntil(() => !records.some(recordRunning), graceMs);
+  const stubborn = new Set(records.filter(recordRunning));
+  for (const record of stubborn) signalRecord(record, "SIGKILL");
+  if (stubborn.size) waitUntil(() => ![...stubborn].some(recordRunning), 2000);
+  return records.map((record) => (stubborn.has(record) ? "killed" : "stopped"));
 }
 
 // --- records -----------------------------------------------------------------
@@ -261,22 +297,27 @@ function writeRecords(checkout, list) {
   fs.writeFileSync(file, `${JSON.stringify({ version: 1, createdDir, processes: list }, null, 2)}\n`);
 }
 
-// The record's lock lives in the git common dir, outside the working tree:
-// a held lock never makes the worktree dirty or blocks `git worktree remove`.
-// null when the checkout is no longer a git checkout (removed meanwhile).
+// One lock for every record of the repository, in the git common dir outside
+// the working trees: a held lock never makes a worktree dirty or blocks
+// `git worktree remove`, and choosing a port (which reads every checkout's
+// record) is serialized with every write. null when the checkout is gone or
+// is no longer a git checkout (removed meanwhile).
 function lockPath(checkout) {
-  const name = `${hashOf(canonicalPath(checkout)).toString("hex").slice(0, 16)}.lock`;
+  if (!fs.existsSync(checkout)) return null;
   try {
-    return path.join(gitCommonDir(checkout), "coding-flow", "serve", name);
+    return path.join(gitCommonDir(checkout), "coding-flow", "serve", "records.lock");
   } catch {
     return null;
   }
 }
 
+function withRecordsLock(checkout, fn) {
+  const lock = lockPath(checkout);
+  return lock ? withFileLock(lock, fn) : undefined;
+}
+
 function updateRecords(checkout, change) {
-  const lock = fs.existsSync(checkout) ? lockPath(checkout) : null;
-  if (!lock) return;
-  withFileLock(lock, () => writeRecords(checkout, change(readRecords(checkout))));
+  withRecordsLock(checkout, () => writeRecords(checkout, change(readRecords(checkout))));
 }
 
 // The record is runtime state, never work: git ignores it through the
@@ -303,14 +344,15 @@ function ensureRecordExcluded(checkout) {
 function stopRecordedServers(checkout, { graceMs = stopGraceMs() } = {}) {
   const outcomes = [];
   try {
+    const ours = [];
     for (const record of readRecords(checkout)) {
       if (!isAlive(record.pid)) continue;
-      if (!isRecordedProcess(record)) {
-        outcomes.push({ ...record, outcome: "foreign" });
-        continue;
-      }
-      outcomes.push({ ...record, outcome: stopProcess(record, graceMs), graceMs });
+      const reason = mismatch(record);
+      if (reason) outcomes.push({ ...record, outcome: "foreign", reason });
+      else ours.push(record);
     }
+    const stopped = stopProcesses(ours, graceMs);
+    ours.forEach((record, i) => outcomes.push({ ...record, outcome: stopped[i], graceMs }));
     updateRecords(checkout, () => []);
   } catch (err) {
     outcomes.push({ outcome: "error", message: err.message });
@@ -322,7 +364,7 @@ function stopLine(o) {
   const what = `pid ${o.pid} (port ${o.port}, ${o.command})`;
   if (o.outcome === "stopped") return `serve: stopped ${what}`;
   if (o.outcome === "killed") return `serve: killed ${what}: still running ${o.graceMs / 1000} s after SIGTERM`;
-  if (o.outcome === "foreign") return `serve: left ${what} alone: that pid is now another process`;
+  if (o.outcome === "foreign") return `serve: left ${what} alone: ${o.reason || ANOTHER_PROCESS}`;
   return `serve: could not read or clear the recorded servers: ${o.message}`;
 }
 
@@ -392,19 +434,53 @@ function withTokens(argv, port) {
   return argv.map((arg) => arg.split("{port}").join(String(port)).split("{host}").join(HOST));
 }
 
-// Ports already held by a live recorded server of this repository, so two
-// servers starting at once never pick the same one before either binds.
+// Ports already held by a live recorded server (or reservation) of this
+// repository.
 function recordedPorts(cwd) {
   return new Set(listServers(cwd).filter((s) => s.alive).map((s) => s.port));
 }
 
-async function pickPort({ cwd, checkout, config, explicit }) {
+// Under the repository's records lock: the port is claimed only when no live
+// record of the repository holds it, and serve's own pid then holds it in
+// this checkout's record until the child's pid replaces it. Two serves that
+// both found the port free to bind never both get it.
+function reservePort({ cwd, checkout, command }, port) {
+  const claimed = withRecordsLock(checkout, () => {
+    if (recordedPorts(cwd).has(port)) return false;
+    const reservation = {
+      pid: process.pid,
+      startTime: processStartTime(process.pid),
+      cwd: canonicalPath(process.cwd()),
+      port,
+      command: command.join(" "),
+      reserved: true,
+      startedAt: new Date().toISOString(),
+    };
+    ensureRecordExcluded(checkout);
+    writeRecords(checkout, [...readRecords(checkout).filter((r) => r.pid !== process.pid), reservation]);
+    return true;
+  });
+  return claimed === true;
+}
+
+// Free = a bind on 127.0.0.1 succeeds and no live record holds it. With
+// `reserve` (a real run) the port is also reserved; a dry run only reads.
+async function pickPort({ cwd, checkout, config, explicit, command, reserve }) {
+  let held = null;
+  const claim = (port) => {
+    if (reserve) return reservePort({ cwd, checkout, command }, port);
+    held = held || recordedPorts(cwd);
+    return !held.has(port);
+  };
   if (explicit !== null) {
-    return (await portIsFree(explicit)) ? { port: explicit } : { error: `port ${explicit} is taken (--port has no fallback)` };
+    const ok = (await portIsFree(explicit)) && claim(explicit);
+    return ok ? { port: explicit } : { error: `port ${explicit} is taken (--port has no fallback)` };
   }
   const range = servePortRange(config);
-  const port = await firstFreePort(candidatePorts(checkout, range), recordedPorts(cwd));
-  return port === null ? { error: `no free port in serve.ports ${range.text}` } : { port };
+  for (const port of candidatePorts(checkout, range)) {
+    if ((await portIsFree(port)) && claim(port)) return { port };
+  }
+  return { error: `no free port in serve.ports ${range.text}` };
 }
 
 async function watchReady(port, state, env) {
@@ -445,28 +521,34 @@ function recordChild(checkout, cwd, child, argv, port) {
     startedAt: new Date().toISOString(),
   };
   ensureRecordExcluded(checkout);
-  updateRecords(checkout, (list) => [...list.filter((r) => r.pid !== child.pid), record]);
+  updateRecords(checkout, (list) => [...list.filter((r) => r.pid !== child.pid && r.pid !== process.pid), record]);
+}
+
+// The child's entry and serve's own reservation, whichever is there.
+function dropRecord(checkout, child) {
+  try {
+    updateRecords(checkout, (list) => list.filter((r) => r.pid !== child.pid && r.pid !== process.pid));
+  } catch (err) {
+    say(`could not clear the record: ${err.message}`);
+  }
 }
 
 function superviseChild(child, { checkout, cwd, argv, port, env }) {
   const state = { ready: false, exited: false };
-  const forward = (signal) => signalGroup(child.pid, signal);
+  const forward = (signal) => child.pid && signalRecord({ pid: child.pid }, signal);
   for (const signal of FORWARDED_SIGNALS) process.on(signal, forward);
 
   return new Promise((resolve) => {
     child.once("error", (err) => {
       state.exited = true;
+      dropRecord(checkout, child);
       failWith(`cannot run "${argv[0]}": ${err.message}`);
       resolve(127);
     });
     child.once("exit", (code, signal) => {
       state.exited = true;
       for (const name of FORWARDED_SIGNALS) process.removeListener(name, forward);
-      try {
-        updateRecords(checkout, (list) => list.filter((r) => r.pid !== child.pid));
-      } catch (err) {
-        say(`could not clear the record: ${err.message}`);
-      }
+      dropRecord(checkout, child);
       const status = code !== null ? code : 128 + (os.constants.signals[signal] || 0);
       if (!state.ready) say(`${argv.join(" ")} exited before port ${port} answered (exit ${code !== null ? code : signal})`);
       resolve(status);
@@ -483,7 +565,12 @@ async function serveRun({ cwd, projectRoot, command, port: explicit = null, dryR
   if (!checkout) return failWith("serve runs inside a git checkout (primary or worktree).");
   if (command.length === 0) return failWith("serve needs a command: ai-flow serve [--port <n>] -- <command…>");
 
-  const picked = await pickPort({ cwd, checkout, config: readConfig(projectRoot || cwd), explicit });
+  let picked;
+  try {
+    picked = await pickPort({ cwd, checkout, config: readConfig(projectRoot || cwd), explicit, command, reserve: !dryRun });
+  } catch (err) {
+    return failWith(`could not choose a port: ${err.message}`);
+  }
   if (picked.error) return failWith(picked.error);
   const argv = withTokens(command, picked.port);
 
