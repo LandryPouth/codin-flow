@@ -66,7 +66,7 @@ Everything else is a layer you add when it pays for itself. A plain `init` (with
 | **Stories and epics** | `epics/` with vertical stories whose acceptance criteria and risk feed `verify` | A story format and scaffolding (`RULES.md`, `docs/`) to maintain | `ai-flow init`, then `/flow-plan` |
 | **Worktrees and placement** | One Git worktree per parallel chain of stories, placed and landed automatically | More checkouts on disk, and the rules that go with them | `ai-flow worktree add`; `/flow-run` places stories itself |
 | **Review evidence** | A findings-first pre-merge review attached to the proof | An extra pass over the diff; independent (a fresh agent) at STRICT | `/flow-review` or `ai-flow review` |
-| **Ship and auto-merge** | One PR per branch with the latest evidence in its body; optional merge once the epic is done | Pushes and PRs on your behalf; needs `gh` for the PR | `ai-flow ship`, `ai-flow ship --auto-merge` |
+| **Ship and auto-merge** | One PR per branch with the latest evidence in its body; optional merge once the epic is done, or each story through its own PR (`ship: "story"`) | Pushes and PRs on your behalf; needs `gh` for the PR | `ai-flow ship`, `ai-flow ship --auto-merge` |
 
 ## How It Works
 
@@ -324,11 +324,25 @@ ai-flow ship --all                 # commit the whole dirty tree, not only the s
 ai-flow ship --dry-run
 ```
 
-**Auto-merge** — off by default (`autoMergeEpic: false` in `.coding-flow/config.json`).
-When on, `ship` merges its PR itself via GitHub's native auto-merge, but only once
-every story in the current branch's epic has an actual captured green verify (a
-written `## Status: done` alone does not count — see Auto-Merge in the `/flow-ship`
-skill), and never on a draft PR or one that conflicts with the base:
+**Auto-merge** — the `ship` setting in `.coding-flow/config.json` says how a proven
+story reaches the base: `"manual"` (the default: `ship` is a step you run),
+`"epic"` or `"story"`. With `"epic"` (what `autoMergeEpic: true` still means),
+`ship` merges its PR itself via GitHub's native auto-merge, but only once every
+story in the current branch's epic has an actual captured green verify (a written
+`## Status: done` alone does not count — see Auto-Merge in the `/flow-ship`
+skill), and never on a draft PR or one that conflicts with the base. With
+`"story"`, each story ships itself: closing it (`ai-flow worktree autoland`) runs
+`ship` for its branch and arms auto-merge on that PR once the story is proven and
+every story it depends on (the epic's dependency tree; directory order without
+one) has shipped — `done` on `origin/<base>`, or its PR merged; anything unread
+holds it — never a local merge. On a base that cannot be protected (a private
+repository on GitHub Free, "Allow auto-merge" off), it watches the PR's own checks
+and merges only when every one is green, never a PR with no checks, then lands.
+Once GitHub merged it, `ai-flow worktree land` fast-forwards the base to the remote
+and removes the worktree and branch, with no second merge (`ai-flow next` says
+so); a PR `gh` cannot read is never landed by a local merge. With no GitHub origin
+no PR can exist, so the story lands locally and says why (`doctor` warns
+`ship_story_no_pr`). `ai-flow rules ship` shows the mode in force:
 
 ```bash
 ai-flow ship --auto-merge                          # force-enable for this run
@@ -425,7 +439,7 @@ current machine.
 | `ai-flow ci init` | Scaffold a clean-room GitHub Actions workflow (per-story `run` or `verify`, then `audit --check`). |
 | `ai-flow hook install\|uninstall\|status` | Opt-in local pre-push gate running `audit --check`. |
 | `ai-flow worktree add\|list\|remove` | Optional Git worktrees for parallel work. |
-| `ai-flow ship` | Commit a dirty tree, push, and open/update one PR against the base; can auto-merge when the epic is done (opt-in). |
+| `ai-flow ship` | Commit a dirty tree, push, and open/update one PR against the base; can auto-merge when the epic is done, or each story on its own (`ship` setting, opt-in). |
 | `ai-flow list-skills` / `commands` / `version` | Show skills / the useful project commands / the CLI version. |
 
 After `init`, shorter local scripts are available: `npm run flow:doctor`, `flow:check`, `flow:skills`, `flow:status`, `flow:next`, `flow:harness`, `flow:commands`, `flow:upgrade`, `flow:fix`, `flow:uninstall`. All accept `-- --json` for CI.

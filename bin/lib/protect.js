@@ -494,7 +494,7 @@ function baseBlocker(root, repo, base) {
   if (info.error || info.missing) {
     const cause = info.missing ? `"${base}" does not exist on GitHub` : info.error;
     const next = info.missing ? `push "${base}", then ship again` : `run \`ai-flow protect --dry-run --branch ${base}\` to see what GitHub answers`;
-    return { why: `"${base}"'s protection could not be read (${cause})`, next };
+    return { why: `"${base}"'s protection could not be read (${cause})`, next, unread: true };
   }
   if (isGated(info)) return { gated: true };
   if (info.rules.length > 0) return { why: `"${base}" is ${RULESET_UNGATED}`, next: rulesetNext(base) };
@@ -502,14 +502,16 @@ function baseBlocker(root, repo, base) {
 }
 
 // `ship`: may auto-merge be armed on this base? Protects it first when it can.
-// `why`, when set, replaces "the base has no required status checks". With
+// `why`, when set, replaces "the base has no required status checks"; `unread`:
+// GitHub was not read, so nothing is known about the base (story 29-09: no
+// watch-and-merge then). With
 // `dryRun`, nothing is written: `wouldProtect` is set when the real run would.
 function ensureBaseGated(root, base, { protectBranches = true, dryRun = false } = {}) {
   const repoInfo = resolveRepo(root);
   // Unread is not unprotected: the base's protection was never looked at.
   if (repoInfo.blocked) {
     const next = repoInfo.transient ? "ship again once GitHub answers" : repoInfo.next;
-    return { gated: false, why: `${repoInfo.blocked}, so "${base}"'s protection could not be checked`, next };
+    return { gated: false, why: `${repoInfo.blocked}, so "${base}"'s protection could not be checked`, next, unread: true };
   }
 
   const blocker = baseBlocker(root, repoInfo.repo, base);
