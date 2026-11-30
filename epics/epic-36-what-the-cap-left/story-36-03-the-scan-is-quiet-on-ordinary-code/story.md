@@ -76,3 +76,16 @@ Tests 1–6 were run against the base's `bin/lib/scan.js` and `scan-imports.js` 
 - **JSX comment:** the ignore regex accepts a trailing `*/` followed by `}`.
 - **Skill:** one bullet in `/flow-run`'s verify section: what `Scan:` lines are, `ai-flow scan`, `--explain`, and `// ai-flow-scan-ignore <rule> -- <reason>` for a false positive only.
 
+
+## Review findings
+
+### Round 1 — FAIL (lens: does quieter mean blind?)
+
+Multi-line import walk-up sound; existing tests untouched; new behaviour pinned (3 mutations killed). Bypasses no test covers:
+
+- [ ] **P1 — an added `// @generated` header hides a real file** (`scan.js:341-342`): an existing `src/pay.ts` gets the header plus a placeholder and a phantom import → strict verify green, no finding, no suppression, not even counted. Fix: honour the header only when the diff did not add it (file new in the diff, or line 1 not among `added`); otherwise scan normally or record a suppression `@generated header added`. Test: existing file + added header, strict → finding.
+- [ ] **P2 — renaming into `*.generated.ts` hides it the same way** (`scan.js:29`): a file new in the diff or renamed from a scanned path into a skipped name is scanned, or at least listed as `skipped` in the evidence.
+- [ ] **P2 — `testGlobs` read from the working tree only** (`scan.js:419-421`): `src/**` plus a one-sentence `--policy-change` hides placeholders; contradicts "base risk key, the stricter wins" (`coverage-gate.js:825`). Fix: in verify, a file counts as a test for placeholders only if base and tree globs both match; for `test.only` either may.
+- [ ] **P2 — the default `testGlobs` hide placeholders with no harness change** (`**/spec/**`, `**/e2e/**`, `**/test/**`…): `src/spec/openapi.ts` → 0 findings. Fix: widen by `testGlobs` for `test.only` only; for placeholders keep the name regex (or root `test/`, `tests/`).
+- [ ] **P2 — `stub` narrowed too far** (`scan.js:66`): 6 of 8 common messages missed ("stub implementation", "This is a stub", "TODO stub", "stub - fill later", "method stub", "stubbed out"). Fix: also `stub`/`stubbed` as first word, or last word (optionally after `is a`) before `.`/`!`; keep "Cannot restore a stub that was never wrapped" quiet; add the cases.
+- [ ] **P3 — no eval case covers the new skill bullet** (`evals/cases/flow-run.json`): add one where a scan finding is fixed or suppressed with a reason.
