@@ -84,3 +84,15 @@ No P0/P1. Fired only on a real land, after the lock; notifier failure never chan
 - **P3 — literal U+FEFF in the BOM regex** (`machine-config.js:45`). Fix: `﻿` escape.
 - **P3 — no test that a land failing midway sends nothing.** Add it.
 - **P3 — the stale count "notify.test.js (10)" in the Result.**
+
+### Round 3 — PASS (lens: robustness of the round 1–2 code, test quality)
+
+No P0/P1/P2; mutation checks show the new tests can fail. Rounds 2 and 3 are the two consecutive clean rounds. P3s fixed before land, then a focused confirmation:
+
+- **P3-1 — `insideRoot` drops a story given through a symlinked path.** Fix: `fs.realpathSync.native` on root and on an existing target; test with a symlinked root.
+- **P3-2 — the backstop is SIGKILL, which the runner cannot catch.** Fix: `killSignal: "SIGTERM"` in `notify.js`.
+- **P3-3 — signal handlers installed after `spawn`.** Fix: register before `spawn`, `if (child) killAll()`.
+- **P3-4 — the two shell tests leak processes on failure.** Fix: kill the whole group in the failure path; await `exited` in the signal test.
+- **P3-5 — two timing bounds tight under load** (`machine-config.test.js` 2 s lock wait, `notify.test.js` `elapsed < 8000`). Fix: 10 s deadline loop; 9500 ms bound.
+- **P3-6 — `writeMachineSection` replaces a symlinked config.json and resets its mode.** Fix: write through the resolved target, keep the mode; one test. Header comment names `writeMachineSection`.
+- **P3-7 — CHANGELOG lags the docs** (story outside the repo, `notify.events` normalisation, interrupted runner kills the group).
