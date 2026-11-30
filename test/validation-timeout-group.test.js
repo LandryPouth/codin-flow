@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
-const { runValidationCommand, commandLine, GROUP_GRACE_MS } = require('../bin/lib/validation-run');
+const { runValidationCommand, commandLine, resultStatus, GROUP_GRACE_MS } = require('../bin/lib/validation-run');
 
 const POSIX = process.platform !== 'win32';
 const skip = POSIX ? false : 'POSIX process groups';
@@ -101,6 +101,23 @@ test('a background child that keeps the pipes after the shell exited is stopped 
     assert.equal(pids.length, 1, 'the background child recorded its pid before the timeout');
     const gone = await until(() => pids.every((pid) => !alive(pid)), 3000);
     assert.ok(gone, `still alive after the timeout: ${pids.filter(alive).join(', ')}`);
+  } finally {
+    cleanup(pids);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The shell exits 0 at once; the output stays open past the limit. A timeout
+// fails closed, whatever the exit code.
+test('a timed-out command is never ok, even when its shell exited 0', { skip }, () => {
+  const dir = tmp();
+  let pids = [];
+  try {
+    const result = runValidationCommand(`${sleeper(dir, 'server')} & exit 0`, { timeoutMs: 1000, env: QUIET });
+    pids = pidsIn(dir);
+    assert.equal(result.timedOut, true);
+    assert.equal(result.ok, false);
+    assert.equal(resultStatus(result), 'timeout');
   } finally {
     cleanup(pids);
     fs.rmSync(dir, { recursive: true, force: true });

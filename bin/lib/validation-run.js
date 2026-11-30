@@ -549,7 +549,9 @@ function runValidationCommand(
       ? `could not be executed (${result.error.code || result.error.message})`
       : null;
 
-  const ok = !toolError && exitCode === 0;
+  // A timeout is never a pass, whatever the exit code: a shell that exited 0
+  // while a background child held the output past the limit did not finish.
+  const ok = !toolError && !timedOut && exitCode === 0;
 
   return {
     command,

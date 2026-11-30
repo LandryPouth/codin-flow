@@ -51,7 +51,7 @@ Decisions:
 - The command's group is not the terminal's foreground group: a read from `/dev/tty` gets SIGTTIN and stops, and Ctrl-Z is not forwarded (forwarding SIGTSTP would need the wrapper to stop and resume itself in step). Documented in the `validation.timeoutMs` row, the CHANGELOG and both comments; not fixed.
 - The wrapper takes the channel fd as an argument (`-` for none) rather than probing fd 3, because an fd 3 nobody opened may be one of Node's own (an eventfd would accept the write).
 - Each round 1 fix was checked by reverting it alone in a copy: its new test, and only it, fails.
-- Seen, not changed (pre-existing, same with a bare `spawnSync`): when the shell exits 0 before the timeout and a background child holds the pipes, `spawnSync` reports both `ETIMEDOUT` and status 0, so the result is `timedOut: true` with `exitCode: 0` and `ok: true`.
+- A timeout fails closed (orchestrator decision, round 1): when the shell exits 0 before the timeout and a background child holds the pipes, `spawnSync` reports both `ETIMEDOUT` and status 0, which used to give `timedOut: true, exitCode: 0, ok: true` (also with a bare `spawnSync`). `ok` now requires `!timedOut`, so such a run is reported as a timeout, never a pass. Test: "a timed-out command is never ok, even when its shell exited 0".
 - No `taskkill /T` added; the Windows path is untouched.
 - `group-run` is classified core in `test/layering.test.js` (it requires only `child_process`).
 
