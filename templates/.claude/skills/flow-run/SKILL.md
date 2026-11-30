@@ -83,7 +83,8 @@ unchanged story replays its proof, so a re-run without an edit tells you nothing
   to check before verify, `ai-flow scan --explain <rule>` for what a rule matches.
   Only a false positive is suppressed, with a reason, on the line or the line
   above: `// ai-flow-scan-ignore <rule> -- <reason>`. Without `-- <reason>` it
-  suppresses nothing; every suppression is copied into the evidence.
+  suppresses nothing; every suppression is copied into the evidence, and so is
+  every file the scan skipped as generated (`Scan: <file> skipped`).
 - **A tool error is not a red suite.** Report it. If the harness cannot run at all,
   continue and record that verification could not run. Either way, no
   `## Status: done` — no proof exists.

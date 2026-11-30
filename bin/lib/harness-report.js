@@ -12,7 +12,7 @@ const { log, normalizePortable, printablePath } = require("./util");
 const { resultStatus } = require("./validation-run");
 const { NO_CONTRARY } = require("./coverage-gate");
 const { describeGrowth } = require("./complexity");
-const { formatFinding, formatSuppressed } = require("./scan");
+const { formatFinding, formatSuppressed, formatSkipped } = require("./scan");
 
 function printHarnessReport(report) {
   if (report.ok) {
@@ -594,6 +594,7 @@ function printScan(scan) {
   if (scan.base) log(`  Scan: ${n === 0 ? "no finding" : `${n} finding${n === 1 ? "" : "s"}`} on the diff since ${scan.base}`);
   for (const finding of scan.findings) log(`  Scan: ${formatFinding(finding)}`);
   for (const entry of scan.suppressed) log(`  Scan: ${formatSuppressed(entry)}`);
+  for (const entry of scan.skipped || []) log(`  Scan: ${formatSkipped(entry)}`);
 }
 
 function describeScanNotExamined(scan) {
