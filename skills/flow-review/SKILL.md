@@ -77,7 +77,14 @@ A diff someone else wrote needs neither rule: your context there is fresh.
    read, diffed and verified there (`cd <path>`), and its `RULES.md`, docs and story
    files are read there too. Never conclude a story is unimplemented from this
    checkout's copy.
-2. Inspect the changed files and the code around them.
+2. Start from `ai-flow review pack <story-dir> --blind`: one bounded read (40,000
+   characters by default) holding the story's contract (criteria, requirements,
+   decisions), its risk, its own diff since its start commit (base merges, generated
+   files and lockfiles left out and named) and the functions it changed. Then read
+   more only where a finding needs evidence: the code around a hunk, a caller, or a
+   file the pack cut, with the `--file` command it names. Once you have hunted blind,
+   `ai-flow review pack <story-dir> --findings-only` gives the earlier rounds' findings
+   to confirm. With no story, inspect the changed files and the code around them.
 3. Check the diff against what was asked, before the dimensions below, so that
    well-written code cannot stand in for the right code. Quote the criterion or the
    request line in each finding, and tag it `[spec]`:

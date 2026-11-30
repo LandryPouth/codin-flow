@@ -24,7 +24,9 @@ stand-in for epic 20:
    (since 31-01 — never resume the previous implementer: its context is every
    earlier round, ~220 k tokens per turn on this run), then a re-review by a
    **new** reviewer (never the one that found the defects) on the story's whole diff: blind first, then given
-   the earlier findings to confirm. Done when a fresh round finds no P0/P1;
+   the earlier findings to confirm. The reviewer starts from
+   `ai-flow review pack <story-dir> --blind` (since 31-02), reads more only where a
+   finding needs evidence, then confirms the earlier rounds with `--findings-only`. Done when a fresh round finds no P0/P1;
    STRICT needs two clean rounds in a row. At most 4 rounds, then split or
    park the story. A contested P1 goes to a fresh skeptic first. (Since
    2026-11-22: a same-reviewer re-review passed what the next one failed.)

@@ -10,7 +10,8 @@
 // cutting whole sections, lowest priority first. Open findings are never cut —
 // a fix round exists to close them.
 //
-// `readFindings` is also the reader story 31-02's review pack uses. Read-only:
+// `readFindings`, the story readers and `storyDiffBase` are also what story
+// 31-02's review pack (`review-pack.js`) uses. Read-only:
 // nothing here writes a file.
 
 const fs = require("fs");
@@ -141,8 +142,8 @@ function readIfExists(file) {
 }
 
 // The story directory relative to the root, from a directory or a file in it.
-function resolveStory(root, arg) {
-  if (!arg) throw new Error('story brief needs a story: ai-flow story brief <story-dir> (or --story <story-dir>).');
+function resolveStory(root, arg, command = "story brief") {
+  if (!arg) throw new Error(`${command} needs a story: ai-flow ${command} <story-dir> (or --story <story-dir>).`);
   let full = path.resolve(root, arg);
   if (/\.md$/i.test(full)) full = path.dirname(full);
   const rel = normalizePortable(path.relative(root, full));
@@ -200,13 +201,15 @@ function humanTodosOf(contents) {
   return out;
 }
 
-// The story's own changes: `git diff` from the merge-base with its base, so
-// what a merge of the base brought in is not listed (D4).
-function changedFilesOf(workRoot, storyRel) {
+// Where the story's own work starts: the merge-base `resolveDiffBase` finds,
+// the same base `verify` measures from (D5). Only on the story's branch: on
+// another branch the changes would be that branch's (D6). Also the review
+// pack's base (story 31-02).
+function storyDiffBase(workRoot, storyRel) {
   const branch = (git(workRoot, ["symbolic-ref", "--quiet", "--short", "HEAD"]) || "").trim();
   if (branch.split("/").pop() !== path.posix.basename(storyRel)) {
     const on = branch ? `on ${branch}` : "on a detached HEAD";
-    return { start: null, files: [], note: `this checkout is ${on}, not the story's branch: its own changes cannot be told apart` };
+    return { branch, base: null, note: `this checkout is ${on}, not the story's branch: its own changes cannot be told apart` };
   }
   let base;
   try {
@@ -214,7 +217,15 @@ function changedFilesOf(workRoot, storyRel) {
   } catch {
     base = null;
   }
-  if (!base || !base.mergeBase) return { start: null, files: [] };
+  return { branch, base: base && base.mergeBase ? base : null, note: null };
+}
+
+// The story's own changes: `git diff` from the merge-base with its base, so
+// what a merge of the base brought in is not listed (D4).
+function changedFilesOf(workRoot, storyRel) {
+  const { base, note } = storyDiffBase(workRoot, storyRel);
+  if (note) return { start: null, files: [], note };
+  if (!base) return { start: null, files: [] };
   const raw = git(workRoot, ["diff", "--numstat", "--no-renames", base.mergeBase, "HEAD", "--"]) || "";
   const files = raw
     .split("\n")
@@ -456,8 +467,8 @@ function storyBrief(root, storyArg, { budget = DEFAULT_BUDGET } = {}) {
   return { text: fitted.text, json };
 }
 
-function parseBudget(value) {
-  if (value === null || value === undefined) return DEFAULT_BUDGET;
+function parseBudget(value, fallback = DEFAULT_BUDGET) {
+  if (value === null || value === undefined) return fallback;
   if (!/^\d+$/.test(String(value)) || Number(value) < 1) throw new Error(`--budget takes a positive number of characters, not "${value}".`);
   return Number(value);
 }
@@ -475,4 +486,20 @@ function storyCommand({ root, commandArgs, getFlagValue, flags }) {
   process.stdout.write(flags.has("--json") ? `${JSON.stringify(result.json, null, 2)}\n` : result.text);
 }
 
-module.exports = { storyBrief, storyCommand, readFindings, latestRound, DEFAULT_BUDGET };
+module.exports = {
+  storyBrief,
+  storyCommand,
+  readFindings,
+  latestRound,
+  DEFAULT_BUDGET,
+  DATA_NOTE,
+  // The review pack (story 31-02) reads the story the same way.
+  resolveStory,
+  storyWorktree,
+  storyRisk,
+  criteriaOf,
+  decisionsOf,
+  storyDiffBase,
+  readIfExists,
+  parseBudget,
+};

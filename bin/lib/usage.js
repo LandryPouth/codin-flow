@@ -29,6 +29,7 @@ const USAGE = `  ai-flow init [--target claude|codex|gemini|opencode|antigravity
                 [--accept "reason"]
                 [--architecture|--tests|--security|--quality|--e2e quick|deep|skipped]
                 [--p0 n] [--p1 n] [--p2 n] [--p3 n] [--json]
+  ai-flow review pack <story-dir>|--story <path> [--budget N] [--blind | --findings-only | --file <path>]   (read-only: the one read a reviewer starts from)
   ai-flow trace [--story path] [--json]
   ai-flow archive <epic-dir | NN> [--dry-run] [--json]   (a finished, merged epic leaves the checkout)
   ai-flow archive --stories [<epic-dir | NN>] [--dry-run] [--json]   (finished, merged stories leave the checkout; the epic stays)

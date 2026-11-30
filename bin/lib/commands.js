@@ -168,6 +168,10 @@ Machinery (usually run FOR you by the skills, CI, or the git hook):
   audit        Aggregate evidence into an append-only ledger; --export writes docs/AUDIT.md, --check is the CI gate.
                --decisions: cross-epic view of every story's recorded ## Decisions (--export writes docs/DECISIONS.md).
   review       capture: write a /flow-review verdict to .coding-flow/runs/ as durable evidence (status reads it back).
+               pack: the one bounded read a reviewer starts from — the story's contract (criteria, requirements,
+               decisions), risk, its own diff since the start commit (base merges, generated files, lockfiles
+               left out and named), the functions it changed, every round's findings; within --budget (40000),
+               the largest files cut to their hunk headers. --blind: no findings; --findings-only; --file <path>.
   trace        Show the story -> commits -> PR -> evidence -> tests chain and flag missing links.
   guard        PreToolUse hook: deny writes to blocked paths or secret content (wired into settings.json by init).
   hook         Install/remove an opt-in pre-push gate that runs audit --check before each push.
