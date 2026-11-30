@@ -471,3 +471,16 @@ test('a body that never closes is listed unsure when a column-0 comment cuts it 
   assert.match(describeUnsure(result.unsure[0]), /src\/a\.js:1 f — where it ends could not be found \(read as 2 lines, 95 up to the next function\)/);
   assert.equal(result.ok, true);
 });
+
+test('an edit to top-level code after a body that never closes lists nothing when base and head both leave it open', (t) => {
+  // The same unclosed `f` in base and head: its reach runs over the top-level
+  // code up to `g`, so the edit there touches it, but its reach did not grow.
+  const source = (tag) => ['function f(x) {', '  if (x) /{a/.test(x);', '  return x;', '}', '',
+    ...Array.from({ length: 90 }, (_, i) => `const T${i} = ${i === 5 ? tag : i};`), '', 'function g() {', '  return 1;', '}', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': source(0) }, (dir) => write(dir, 'src/a.js', source(99)),
+    { 'src/a.js': { fns: [[1, 'f'], [97, 'g']] } });
+
+  assert.deepStrictEqual(grown(result), []);
+  assert.deepStrictEqual(result.unsure, []);
+  assert.equal(result.ok, true);
+});

@@ -72,7 +72,12 @@ npm test
   when its bounded length, its brace-count length or its reach length crosses
   the line, and a body that never closes counts as touched by an edit anywhere
   up to the next function (a column-0 comment can cut its bounded span to 2
-  lines; the lines past the cut belong to no other function). `measureChanges` routes it to `complexity.unsure`,
+  lines; the lines past the cut belong to no other function). That reach is
+  compared like for like: `baseSpan` and `movedSpan` keep the base's own
+  `reachEnd` (its next function mapped through the hunks), and the head's
+  reach is listed only when it crosses the line and the base's reach did not,
+  or grew past it — the same unclosed body in base and head, untouched but for
+  an edit to the code after it, lists nothing. `measureChanges` routes it to `complexity.unsure`,
   never to `items`, so it does not fail `functionSize.enforce`.
 - `harness-report.js` prints `Complexity unsure: warning — …` with
   `file:line name — where it ends could not be found (read as N lines[, M by its
@@ -109,6 +114,13 @@ npm test
   function measures 2 lines, sure. Telling a regex from a division after `)`
   needs to know whether the parenthesis closed an `if`/`while`/`for` head; not
   attempted here.
+- A misread that develop happened to fail is now a warning: a regex on the
+  line after a postfix `a++` (`a++` then `/{/.test(a);`, review script
+  `postfix_regex`, 75→95) — read as a division, its `{` opens a brace that
+  never closes. Develop listed it as a grown item (`ok=false`); here the
+  function is unsure and listed as such, `ok=true` under `enforce`. That is the
+  documented rule (an unsure head is never a growth), not a gap in it: develop
+  failed it by measuring a span it could not find.
 - Unsure is a warning even under `enforce`: the check could not measure, which
   is not growth; it is stated, not hidden (same spirit as `unlisted`, but a
   measurement that ran and doubted itself rather than a file never loaded).
@@ -148,6 +160,14 @@ npm test
   it short" (P2). P3 (the `Set`) changes no output: covered by every existing
   sibling test; the review's synthetic 3000-function file measures in 0.65 s
   (develop 0.59 s).
+- Review round 3: `test/complexity-signal.test.js` "an edit to top-level code
+  after a body that never closes lists nothing when base and head both leave
+  it open" (P2, fails on the round-3 code); the column-0 comment growth
+  (75→95) stays listed by "a body that never closes is listed unsure when a
+  column-0 comment cuts it short". The review scripts (`adv.js`, `adv2.js`,
+  `adv3.js`, `adv4b.js`, `adv5.js`, `truth.js`) give the same output as on the
+  round-3 code except the three `reach_*` noise cases of `adv5.js`, now silent
+  as on develop. P3 is a Result note (Known limit), no code.
 
 ## Review findings
 
@@ -171,5 +191,5 @@ npm test
 
 No P0/P1; every grown shape caught; none of 2319 real functions measured worse; 3 fixed. Fix before land, then a focused confirmation:
 
-- [ ] **P2 — the wider "touched" check lists an untouched unclosed-body function as unsure** (`complexity.js:864, 882-883`): the head's `reachLength` is compared with the base's bounded span. Fix: keep the base's own reach in `baseSpan` (`reachEnd` from `functionSpan(baseSource, …)`, mapped through the hunks) and compare like for like (`reachLength > max && (beforeReach <= max || reachLength > beforeReach)`), also for the touched check. Test: same unclosed `f` in base and head, an edit to top-level code only lists nothing; the column-0 comment case (75→95) still listed.
-- [ ] **P3 — `postfix_regex` (develop: item, ok=false) is now unsure, ok=true** — by the documented rule; say it in the Result.
+- [x] **P2 — the wider "touched" check lists an untouched unclosed-body function as unsure** (`complexity.js:864, 882-883`): the head's `reachLength` is compared with the base's bounded span. Fix: keep the base's own reach in `baseSpan` (`reachEnd` from `functionSpan(baseSource, …)`, mapped through the hunks) and compare like for like (`reachLength > max && (beforeReach <= max || reachLength > beforeReach)`), also for the touched check. Test: same unclosed `f` in base and head, an edit to top-level code only lists nothing; the column-0 comment case (75→95) still listed.
+- [x] **P3 — `postfix_regex` (develop: item, ok=false) is now unsure, ok=true** — by the documented rule; say it in the Result.

@@ -790,8 +790,12 @@ function baseSpan(baseSource, fn, hunks, functions) {
     ? { end: toBaseLine(hunks, fn.declaredEnd).line || start, unsure: false }
     : functionSpan(baseSource, { line: start }, next);
 
-  return { start, end: Math.max(start, measured.end), unsure: measured.unsure };
+  return { start, end: Math.max(start, measured.end), unsure: measured.unsure, ...reachOf(measured) };
 }
+
+// A base body that never closes keeps its own reach (base lines, the next
+// function mapped through the hunks): the head's reach is compared with it.
+const reachOf = (measured) => (measured.reachEnd ? { reachEnd: measured.reachEnd } : {});
 
 // A function that reads as new may have moved: a function of that name that the
 // diff removed whole (every line of its base span), from any touched file, is
@@ -806,7 +810,7 @@ function movedSpan(removed, fn) {
       const end = Math.max(line, measured.end);
 
       if (Array.from({ length: end - line + 1 }, (_, index) => line + index).every((each) => lines.has(each))) {
-        return { start: line, end, moved: true, unsure: measured.unsure };
+        return { start: line, end, moved: true, unsure: measured.unsure, ...reachOf(measured) };
       }
     }
   }
@@ -872,15 +876,19 @@ function grewPastLine(change, fn, data, max) {
   // only new beyond the decision-like lines the diff removed in the function.
   const addedBranches = [...added].filter((line) => data.branchLines.has(line));
   const rewritten = new Set(addedBranches.slice(0, span && !span.moved ? removedDecisions(change.baseSource, span, change.hunks) : 0));
+  const length = span ? span.end - span.start + 1 : 0;
   const before = {
-    length: span ? span.end - span.start + 1 : 0,
+    length,
+    reach: span && span.reachEnd ? span.reachEnd - span.start + 1 : length,
     crap: riskOver(data, fn.line, fn.end, new Set([...added].filter((line) => !rewritten.has(line)))).crap,
   };
   // An unsure function is listed when any reading of it — bounded, brace count,
   // or (a body that never closes) up to the next function — crossed the line:
-  // when unsure, list rather than stay silent.
-  const crosses = (length) => length > max && (before.length <= max || length > before.length);
-  const longer = crosses(fn.length) || Boolean(fn.unsure && [fn.braceLength, fn.reachLength].some((length) => length && crosses(length)));
+  // when unsure, list rather than stay silent. A reach is compared with the
+  // base's own reach, like for like: the same unclosed body, untouched, is not
+  // listed because an edit to the code after it falls in its reach.
+  const crosses = (after, was = before.length) => after > max && (was <= max || after > was);
+  const longer = crosses(fn.length) || Boolean(fn.unsure && ((fn.braceLength && crosses(fn.braceLength)) || (fn.reachLength && crosses(fn.reachLength, before.reach))));
   const riskier = fn.crap > CRAP_THRESHOLD && before.crap <= CRAP_THRESHOLD;
 
   if (!longer && !riskier) {
