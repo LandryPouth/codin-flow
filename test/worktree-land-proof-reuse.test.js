@@ -318,6 +318,21 @@ function provedTree(storyWt) {
   return JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')).provenance.git.treeToken;
 }
 
+// Review round 3: the message prints git's real path, absolute, with the
+// platform's separator (`\\` on win32): the pattern takes either separator.
+const TARGET_RUN_FILE_NAMED =
+  /re-verify needed: run file \S+[\\/]\.coding-flow[\\/]runs[\\/]2026-06-01T00-00-00-000Z-verify\.json in the target cannot be read/;
+
+test('the run-file pattern matches a POSIX and a win32 absolute path', () => {
+  const name = '2026-06-01T00-00-00-000Z-verify.json';
+  for (const file of [
+    path.posix.join('/private/var/folders/x/repo', '.coding-flow', 'runs', name),
+    path.win32.join('C:\\Users\\runneradmin\\AppData\\Local\\Temp\\repo', '.coding-flow', 'runs', name),
+  ]) {
+    assert.match(`re-verify needed: run file ${file} in the target cannot be read and may be a verify of tree 0123456789ab`, TARGET_RUN_FILE_NAMED, file);
+  }
+});
+
 test('an unparseable run file in the target naming the landed tree means a re-verify', (t) => {
   const { repo, storyWt, counter } = setup(t);
   verifyStory(storyWt);
@@ -327,7 +342,7 @@ test('an unparseable run file in the target naming the landed tree means a re-ve
   assert.equal(code, 0, output);
   assert.equal(runs(counter), 2, 'the re-verify ran');
   assert.doesNotMatch(output, /re-verify skipped/);
-  assert.match(output, /re-verify needed: run file \S+\/\.coding-flow\/runs\/2026-06-01T00-00-00-000Z-verify\.json in the target cannot be read/);
+  assert.match(output, TARGET_RUN_FILE_NAMED);
 });
 
 // Review round 1: run files gitignored, so a later verify in the story worktree
@@ -339,6 +354,9 @@ test('an unparseable run file in the story worktree naming the landed tree means
   assert.equal(verified.code, 0, verified.output);
   plantUnreadableRun(storyWt, provedTree(storyWt));
   assert.equal(sh(storyWt, 'git', ['status', '--porcelain']), '', 'the ignored run files leave the worktree clean');
+  // Review round 3: git's real path (macOS `/private/var`, win32 long names), not
+  // os.tmpdir()'s — read now, the land removes the story worktree.
+  const planted = path.join(fs.realpathSync.native(storyWt), '.coding-flow', 'runs', '2026-06-01T00-00-00-000Z-verify.json');
 
   const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
   assert.equal(code, 0, output);
@@ -346,9 +364,8 @@ test('an unparseable run file in the story worktree naming the landed tree means
   assert.doesNotMatch(output, /re-verify skipped/);
   assert.match(output, /re-verify needed: run file \S+-verify\.json in the story worktree cannot be read and may be a verify of tree [0-9a-f]{12}/);
   // Review round 2: the path is absolute (the story worktree is about to go) and the remedy is said.
-  const planted = path.join(storyWt, '.coding-flow', 'runs', '2026-06-01T00-00-00-000Z-verify.json');
   assert.ok(output.includes(`run file ${planted} in the story worktree`), output);
-  assert.ok(output.includes(`until it is repaired or removed (\`trash ${planted}\`)`), output);
+  assert.ok(output.includes(`until it is repaired or removed (\`trash "${planted}"\`)`), output);
 });
 
 test('an unparseable run file in the target whose tree cannot be told means a re-verify', (t) => {
@@ -361,7 +378,7 @@ test('an unparseable run file in the target whose tree cannot be told means a re
   assert.equal(runs(counter), 2, 'the re-verify ran');
   assert.doesNotMatch(output, /re-verify skipped/);
   // Review round 2: a file whose tree cannot be told blocks every tree, and says so.
-  assert.match(output, /re-verify needed: run file \S+-verify\.json in the target cannot be read and may be a verify of every tree; it counts as a run that did not pass until it is repaired or removed \(`trash \S+-verify\.json`\)/);
+  assert.match(output, /re-verify needed: run file \S+-verify\.json in the target cannot be read and may be a verify of every tree; it counts as a run that did not pass until it is repaired or removed \(`trash "\S+-verify\.json"`\)/);
 });
 
 // Review round 2: the "already landed" retry runs no re-verify, so an unreadable
@@ -411,5 +428,25 @@ test('a reuse check that throws after the fast-forward rolls the landing back an
   assert.equal(sh(repo, 'git', ['rev-parse', 'HEAD']).trim(), before, 'the target is reset to its pre-merge commit');
   assert.equal(runs(counter), 1, 'nothing was reused, nothing ran');
   assert.ok(fs.existsSync(storyWt), 'the story worktree is untouched');
+  assert.equal(fs.existsSync(path.join(repo, '.coding-flow', 'runs')) ? landRecords(repo).length : 0, 0, 'no land is recorded');
+});
+
+// Review round 3: the "already landed" retry's best-effort catch said nothing.
+// Merged by hand first, runs gitignored, and the story worktree's ledger is a
+// directory: reading the story's verify throws, no land is recorded, and land
+// says why before cleaning up.
+test('a retry through "already landed" whose reuse check throws says the land is not recorded, and why', (t) => {
+  const { repo, storyWt, counter } = setup(t, { ignoreRuns: true });
+  assert.equal(cli(storyWt, ['verify', '--story', STORY]).code, 0);
+  sh(repo, 'git', ['merge', '--ff-only', 'story-01']);
+  const ledger = path.join(storyWt, '.coding-flow', 'ledger.jsonl');
+  fs.rmSync(ledger, { force: true });
+  fs.mkdirSync(path.join(ledger, 'not-a-ledger'), { recursive: true });
+
+  const { code, output } = cli(repo, ['worktree', 'land', 'story-01']);
+  assert.equal(code, 0, output);
+  assert.match(output, /Already landed/);
+  assert.match(output, /land not recorded: .*EISDIR/);
+  assert.equal(runs(counter), 1, 'the retry runs nothing');
   assert.equal(fs.existsSync(path.join(repo, '.coding-flow', 'runs')) ? landRecords(repo).length : 0, 0, 'no land is recorded');
 });

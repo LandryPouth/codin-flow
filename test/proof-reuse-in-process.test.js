@@ -468,7 +468,7 @@ test('judgeTree: an unreadable run file is named by its absolute path, with the 
   assert.equal(
     judgeTree(repo, '').reason,
     `run file ${absolute} cannot be read and may be a verify of tree ${tree.slice(0, 12)}; ` +
-      `it counts as a run that did not pass until it is repaired or removed (\`trash ${absolute}\`)`,
+      `it counts as a run that did not pass until it is repaired or removed (\`trash "${absolute}"\`)`,
   );
   unreadableRun(repo);
   assert.match(judgeTree(repo, '').reason, /may be a verify of every tree; /);
@@ -485,7 +485,7 @@ test('reusableStoryProof: a story worktree whose run files cannot be listed is n
   const said = [];
   assert.equal(reusableStoryProof(target, story, entry, (reason) => said.push(reason)), null);
   assert.equal(said.length, 1);
-  assert.match(said[0], /^the story worktree's run files cannot be listed and may hold a verify of tree [0-9a-f]{12} \(.*ENOTDIR/);
+  assert.match(said[0], /^the story worktree's run files or ledger cannot be read and may hold a verify of tree [0-9a-f]{12} \(.*ENOTDIR/);
 });
 
 // How many times `fn` lists `dir`.

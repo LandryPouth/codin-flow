@@ -289,12 +289,14 @@ function unreadableRunsOf(root, tree, policy, scan = scanRunFiles(root)) {
 // Story 36-01 (review round 2): what a proof check says about such a file — its
 // absolute path, the tree it may be a run of ("every tree" when it cannot tell),
 // and the remedy: it keeps forcing the check until it is repaired or removed.
+// Review round 3: the path in the remedy is double-quoted, so a path with a space
+// pastes as one argument (not JSON.stringify: it would double win32 backslashes).
 function unreadableRunReason(root, run, tree, where = "") {
   const file = path.resolve(root, run.file);
   const which = run.treeToken ? `tree ${tree.slice(0, 12)}` : "every tree";
   return (
     `run file ${file}${where ? ` in ${where}` : ""} cannot be read and may be a verify of ${which}; ` +
-    `it counts as a run that did not pass until it is repaired or removed (\`trash ${file}\`)`
+    `it counts as a run that did not pass until it is repaired or removed (\`trash "${file}"\`)`
   );
 }
 

@@ -161,6 +161,31 @@ test passes on both (the code was right) and fails under the mutation.
 All ten new or reworded round-2 tests were red on a copy of the round-1 HEAD with
 the new test files, and pass after.
 
+### Review round 3 fixes
+
+- **P1 — the two land tests are portable.** The story-worktree test takes the
+  expected path from `fs.realpathSync.native(storyWt)` (read before the land
+  removes the worktree), as git prints it; the target test's pattern is a named
+  constant with `[\\/]` separators. In-process check "the run-file pattern
+  matches a POSIX and a win32 absolute path" (`path.win32.join` sample). Proved on
+  Linux with `TMPDIR` a symlink to a real directory (macOS `/var` →
+  `/private/var`): the round-2 test fails there, the new one passes, and the
+  three proof-reuse test files are green under it.
+- **P3 — the story-worktree catch says "run files or ledger cannot be read"**
+  (it covers `readLedger` too); the in-process assertion follows.
+- **P3 — the remedy quotes the path:** `` `trash "<absolute path>"` ``. Plain
+  double quotes rather than `JSON.stringify`, which would double win32
+  backslashes; the exact-string tests (in-process, land, pre-push) follow.
+- **P3 — `recordThenCleanUp`'s catch says why:** `land not recorded: <error>`.
+  Test "a retry through \"already landed\" whose reuse check throws says the land
+  is not recorded, and why" (the story worktree's ledger is a directory: EISDIR);
+  red with the bare catch, green after.
+- Seen under the symlinked `TMPDIR`, not 36-01's: `test/proof-reuse-in-process.test.js`
+  "recordLand: a re-verify is named by its own evidence, relative to the target"
+  (19-11, 5b6efdf) gets `../../../<link>/…/x-verify.json` instead of
+  `.coding-flow/runs/x-verify.json` — the same macOS hazard, in 19-11's test.
+  Left to 19-11 (PR #81); every other test in the three files passes there.
+
 All ten new criterion tests were red on the pre-change tree (a copy of HEAD with
 the new test files) and are green after; the controls pass on both.
 
@@ -187,9 +212,9 @@ No P0/P1; six mutations caught; healthy repos (479 run files) answer the same as
 
 Product code sound (shared scan consistent, `onBlocked` once per blocked path, target listing error still a rollback; mutations caught). The P1 is in two tests, not the product:
 
-- [ ] **P1 — two new land tests break on the macOS and Windows CI legs** (`test/worktree-land-proof-reuse.test.js:331, 349-351`): the expected path comes from `os.tmpdir()` (`/var/…`, `RUNNER~1`) while the message prints git's real path; the regex assumes `/` but the path is now absolute with `\` on win32. Fix: expected path from `fs.realpathSync.native(storyWt)`, separator-agnostic pattern `[\\/]`.
-- [ ] **P3 — the story-listing catch also covers the ledger read** (`worktree.js:1271-1281`): say "run files or ledger cannot be read", or narrow the try.
-- [ ] **P3 — the `trash` remedy does not quote the path** (`audit.js:296`): `JSON.stringify(file)`; update the exact-string tests.
-- [ ] **P3 — `recordThenCleanUp`'s bare `catch {}` records nothing and says nothing** (older than 36-01): `log(\`land not recorded: ${err.message}\`)`.
+- [x] **P1 — two new land tests break on the macOS and Windows CI legs** (`test/worktree-land-proof-reuse.test.js:331, 349-351`): the expected path comes from `os.tmpdir()` (`/var/…`, `RUNNER~1`) while the message prints git's real path; the regex assumes `/` but the path is now absolute with `\` on win32. Fix: expected path from `fs.realpathSync.native(storyWt)`, separator-agnostic pattern `[\\/]`.
+- [x] **P3 — the story-listing catch also covers the ledger read** (`worktree.js:1271-1281`): say "run files or ledger cannot be read", or narrow the try.
+- [x] **P3 — the `trash` remedy does not quote the path** (`audit.js:296`): `JSON.stringify(file)`; update the exact-string tests.
+- [x] **P3 — `recordThenCleanUp`'s bare `catch {}` records nothing and says nothing** (older than 36-01): `log(\`land not recorded: ${err.message}\`)`.
 
 Decision (cap: round 4 is the last): the product code was clean in rounds 2 and 3 and this P1 is test portability; after these fixes a focused confirmation that also simulates the macOS symlinked tmp and win32 paths closes the story, instead of a fourth full round that could not give two consecutive clean rounds anyway.

@@ -177,6 +177,6 @@ test('pre-push runs npm test when an unparseable run file cannot tell its tree',
   assert.equal(code, 0, output);
   assert.doesNotMatch(output, /already proved/);
   // Review round 2: it blocks every tree, and the hook says how to stop that.
-  assert.match(output, /cannot be read and may be a verify of every tree; it counts as a run that did not pass until it is repaired or removed \(`trash \S+-verify\.json`\)/);
+  assert.match(output, /cannot be read and may be a verify of every tree; it counts as a run that did not pass until it is repaired or removed \(`trash "\S+-verify\.json"`\)/);
   assert.equal(runs(counter), 2, 'the hook ran npm test');
 });

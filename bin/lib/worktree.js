@@ -1185,8 +1185,10 @@ function recordThenCleanUp(root, match, branch, found) {
         recordLand(root, found, branch, { reused, storyEntry: verifyEntry });
       }
     }
-  } catch {
-    // Best effort: the merge is already in the target; cleanup proceeds as before.
+  } catch (err) {
+    // Best effort: the merge is already in the target; cleanup proceeds as before,
+    // and the reason nothing was recorded is said (review round 3).
+    log(`land not recorded: ${err.message}`);
   }
   landCleanup(root, match, branch, found);
 }
@@ -1262,8 +1264,8 @@ function targetRanTree(root, tree, policy, verifyEntry, scan) {
 // names this tree or its tree cannot be told. Returns why for the first one, or
 // null. The target's run files were listed by the caller (`scan`; a target it
 // cannot read throws, and land rolls back). Review round 2: a story worktree
-// whose run files cannot be listed blocks the reuse — land re-verifies — rather
-// than aborting a land the target can still verify itself.
+// whose run files (or ledger) cannot be read blocks the reuse — land re-verifies —
+// rather than aborting a land the target can still verify itself.
 function unreadableRunBlock(root, storyRoot, tree, policy, scan) {
   const [inTarget] = unreadableRunsOf(root, tree, policy, scan);
   if (inTarget) {
@@ -1276,7 +1278,7 @@ function unreadableRunBlock(root, storyRoot, tree, policy, scan) {
     const [inStory] = unreadableRunsOf(storyRoot, tree, policy);
     return inStory ? unreadableRunReason(storyRoot, inStory, tree, "the story worktree") : null;
   } catch (err) {
-    return `the story worktree's run files cannot be listed and may hold a verify of tree ${tree.slice(0, 12)} (${err.message})`;
+    return `the story worktree's run files or ledger cannot be read and may hold a verify of tree ${tree.slice(0, 12)} (${err.message})`;
   }
 }
 
