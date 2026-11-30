@@ -70,3 +70,17 @@ npm test
 - **P3 — `report` may name a path outside the repository** (`path.relative` gives `../..`, another drive stays absolute). Drop `report` when it is not inside root.
 - **P3 — `oneLine` strips only C0 and DEL.** Widen to C1 (U+0080–U+009F) and bidi overrides (U+202A–U+202E, U+2066–U+2069).
 - **P3 — `XDG_CONFIG_HOME` chooses the config file read.** One sentence in the spec Security section / docs.
+
+### Round 2 — PASS (lens: land integration and the user's contract)
+
+No P0/P1. Fired only on a real land, after the lock; notifier failure never changes land's exit, output, lock or worktree.
+
+- **P2 — tasks.md Result says "not from autoland", which is false.** `autoLandIfChainFinished` runs `ai-flow worktree land` as a child, which sends one `story.landed` naming the chain's root story. Fix: correct the Result, state it in `docs/rules-and-limits.md`, add a test that autoland of a finished chain sends exactly one event.
+- **P3 — a non-array `notify.events` widens to all events** (`notify.js:113`). Fix: a string is a one-element list.
+- **P3 — `--story` outside the repository is sent as-is** (`storyFields`). Fix: same inside-root check as `reportInside`; drop `story`/`epic`.
+- **P3 — the hang test's `running()` returns false when `/proc` is missing (macOS CI).** Fix: fall back to `ps -o stat= -p <pid>` or count as running when `kill(pid,0)` succeeds.
+- **P3 — the runner dying (Ctrl-C, backstop SIGKILL) orphans the command's group.** Fix: runner handles SIGINT/SIGTERM with `killAll()` before exiting.
+- **P3 — `writeMachineSection` is an unlocked read-modify-write.** Fix: `withFileLock` on `config.json.lock` before the first caller.
+- **P3 — literal U+FEFF in the BOM regex** (`machine-config.js:45`). Fix: `﻿` escape.
+- **P3 — no test that a land failing midway sends nothing.** Add it.
+- **P3 — the stale count "notify.test.js (10)" in the Result.**
