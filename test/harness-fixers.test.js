@@ -276,23 +276,33 @@ test('outside git the fixer still runs first, and the changed files are unknown,
 });
 
 test('a fixer with its own time limit is killed at it, like any declared command', (t) => {
-  // The fixer records when it started, writes a marker 2 s after that and lives
-  // 20 s. Where the whole tree is killed (Windows, story 29-05), the marker never
-  // appears, however late the fixer started, and the project directory is free
-  // at once: the cleanup above has no retries. The limit (1 s) leaves a slow
-  // Windows node time to start, and is still well before the marker.
-  const late = node("const fs=require('fs');fs.writeFileSync('started.txt',String(Date.now()));setTimeout(()=>fs.writeFileSync('late.txt','x'),2000);setTimeout(()=>{},20000)");
-  const dir = project(t, { fix: [{ command: late, timeoutMs: 1000 }], commands: [node('0')] });
-  const evidence = JSON.parse(verify(dir).output);
-  const fixer = evidence.results.find((r) => r.kind === 'fix');
-  assert.equal(fixer.timedOut, true);
-  assert.equal(evidence.ok, false);
-  const startFile = path.join(dir, 'started.txt');
-  assert.equal(fs.existsSync(startFile), true, 'the fixer never started: the kill proves nothing');
+  // The fixer records when it started, writes a marker twice its limit after
+  // that and lives past the marker. It starts before the kill, so the marker
+  // is due after the kill whatever the start latency: where the whole tree is
+  // killed (Windows, story 29-05), the marker never appears, and the project
+  // directory is free at once: the cleanup above has no retries.
+  // A loaded machine (load 20-30, story 36-05) can take longer than the limit
+  // just to start node: the kill is then real but proves nothing, so the run
+  // is repeated with a doubled limit, up to 16 s, instead of failing on the
+  // machine's speed. Each attempt asserts the same kill.
+  let attempt;
+  for (let limit = 1000; ; limit *= 2) {
+    const late = node(`const fs=require('fs');fs.writeFileSync('started.txt',String(Date.now()));setTimeout(()=>fs.writeFileSync('late.txt','x'),${limit * 2});setTimeout(()=>{},${limit * 3})`);
+    const dir = project(t, { fix: [{ command: late, timeoutMs: limit }], commands: [node('0')] });
+    const evidence = JSON.parse(verify(dir).output);
+    const fixer = evidence.results.find((r) => r.kind === 'fix');
+    assert.equal(fixer.timedOut, true);
+    assert.equal(evidence.ok, false);
+    attempt = { dir, limit, startFile: path.join(dir, 'started.txt') };
+    if (fs.existsSync(attempt.startFile) || limit >= 16000) {
+      break;
+    }
+  }
+  assert.equal(fs.existsSync(attempt.startFile), true, 'the fixer never started: the kill proves nothing');
   if (process.platform === 'win32') {
-    const fixerStarted = Number(fs.readFileSync(startFile, 'utf8'));
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, fixerStarted + 3500 - Date.now()));
-    assert.equal(fs.existsSync(path.join(dir, 'late.txt')), false, 'the fixer outlived its time limit');
+    const fixerStarted = Number(fs.readFileSync(attempt.startFile, 'utf8'));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, fixerStarted + attempt.limit * 2 + 1500 - Date.now()));
+    assert.equal(fs.existsSync(path.join(attempt.dir, 'late.txt')), false, 'the fixer outlived its time limit');
   }
 });
 

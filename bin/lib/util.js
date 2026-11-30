@@ -443,6 +443,44 @@ const NAMING_LINE = /^\s*(?:not ok\b|[✕✖✗✘]\s|test at \S+:\d+)/;
 const MAX_FAILURE_LINES = 12;
 const MAX_FAILURE_LINE_CHARS = 500;
 
+// A test marked `todo` or `skip` that fails never sets the exit code, but both
+// reporters print it like a failure: TAP as `not ok 12 - … # TODO reason` (a
+// `#` in a title is escaped `\#`), spec as `✖ … (4873ms) # reason`. Naming it
+// in a red verify sends the reader after a test that did not make it red
+// The spec reason runs to the end of the line with no parenthesis, so a failing
+// title holding `(5ms) # x` still ends in its own `(Nms)` and stays named.
+// (story 36-05: a todo was blamed three times for a verify it never failed).
+const EXCUSED_FAILURE = /^(\s*)(?:not ok \d+\b.*(?<!\\)# (?:TODO|SKIP)\b|✖ .*\(\d+(?:\.\d+)?ms\) # [^()\s][^()]*$)/i;
+
+const indentOf = (line) => line.match(/^\s*/)[0].length;
+
+// The lines left once each excused failure is gone with what belongs to it:
+// the lines indented under it (TAP's YAML block, spec's assertion dump) and
+// the `test at file:line` the spec summary prints just above it.
+function withoutExcusedFailures(lines) {
+  const kept = [];
+  let under = -1;
+
+  for (const line of lines) {
+    if (under >= 0 && (!line.trim() || indentOf(line) > under)) {
+      continue;
+    }
+    under = -1;
+    const excused = line.match(EXCUSED_FAILURE);
+    if (!excused) {
+      kept.push(line);
+      continue;
+    }
+    under = excused[1].length;
+    const above = kept.findLastIndex((held) => held.trim());
+    if (above >= 0 && /^\s*test at \S+:\d+/.test(kept[above])) {
+      kept.splice(above);
+    }
+  }
+
+  return kept;
+}
+
 function looksLikeFailure(line) {
   return NAMING_LINE.test(line) || (FAILURE_SIGNAL.test(line) && !PASSING_LINE.test(line) && !ZERO_COUNTER.test(line));
 }
@@ -457,7 +495,7 @@ function selectFailureLines(text, { limit = MAX_FAILURE_LINES } = {}) {
 
   const kept = [];
 
-  for (const line of String(text).split(/\r?\n/)) {
+  for (const line of withoutExcusedFailures(String(text).split(/\r?\n/))) {
     if (!line.trim() || !looksLikeFailure(line)) {
       continue;
     }
