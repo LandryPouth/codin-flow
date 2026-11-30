@@ -181,7 +181,7 @@ test('an lcov left over from before the run is not read', (t) => {
 
 // --- the review's reproductions (14-07): each was a wrong verdict under enforce --
 
-const { evaluateComplexity } = require('../bin/lib/complexity');
+const { evaluateComplexity, describeUnsure } = require('../bin/lib/complexity');
 
 // A repository at `base` files, branched, then edited by `edit(dir)`; the lcov is
 // written last, listing `fns` with every line executed and `branches` as BRDA.
@@ -334,4 +334,153 @@ test('a touched file in a package no report speaks for is not unlisted (as in th
   const result = evaluateComplexity({ root: dir, config: { coverageReports: ['packages/*/coverage/lcov.info'], functionSize: { enforce: true } } });
 
   assert.deepStrictEqual(result.unlisted, ['packages/a/src/new.js']);
+});
+
+// --- story 36-02: a function whose end the brace counter cannot find ------------
+
+// `build` at `lines` lines, its body misread (`if (x) /{/` counts a `{`), then `g`.
+function misread(lines) {
+  const inner = Array.from({ length: lines - 3 }, (_, i) => `  const v${i} = ${i};`);
+  return ['function build(x) {', '  if (x) /{/.test(x);', ...inner, '}', '', 'function g() {', '  return 1;', '}', ''].join('\n');
+}
+
+test('a function whose end cannot be found is unsure, not grown, even under enforce', (t) => {
+  const result = evaluate(t, { 'src/a.js': misread(85) }, (dir) => write(dir, 'src/a.js', misread(90)),
+    { 'src/a.js': { fns: [[1, 'build'], [92, 'g']] } });
+
+  assert.deepStrictEqual(grown(result), []);
+  assert.deepStrictEqual(result.unsure.map((item) => [item.name, item.unsure, item.length.after]), [['build', true, 90]]);
+  assert.equal(result.ok, true);
+});
+
+test('the same function written so the counter reads it is grown, as before', (t) => {
+  const plain = (lines) => misread(lines).replace('if (x) /{/.test(x);', 'if (x) x.trim();');
+  const result = evaluate(t, { 'src/a.js': plain(85) }, (dir) => write(dir, 'src/a.js', plain(90)),
+    { 'src/a.js': { fns: [[1, 'build'], [92, 'g']] } });
+
+  assert.deepStrictEqual(grown(result), ['build 85→90 length']);
+  assert.deepStrictEqual(result.unsure, []);
+});
+
+test('verify says a measurement is unsure, and passes under enforce', (t) => {
+  const writer = `
+const fs = require("fs");
+const lines = fs.readFileSync("src/fn.js", "utf8").split("\\n").length - 1;
+const da = Array.from({ length: lines }, (_, i) => "DA:" + (i + 1) + ",1");
+fs.mkdirSync("coverage", { recursive: true });
+fs.writeFileSync("coverage/lcov.info", ["SF:src/fn.js", "FN:1,build", "FN:" + (lines - 2) + ",g", ...da, "end_of_record", ""].join("\\n"));
+`;
+  const dir = repo(t, { harness: { functionSize: { enforce: true } } });
+  git(dir, ['checkout', '-q', 'main']);
+  write(dir, 'write-lcov.js', writer);
+  write(dir, 'src/fn.js', misread(85));
+  git(dir, ['commit', '-qam', 'misread base']);
+  git(dir, ['checkout', '-q', '-B', 'feat/grow']);
+  write(dir, 'src/fn.js', misread(90));
+  git(dir, ['commit', '-qam', 'grow build']);
+
+  const res = run(dir, ['verify']);
+
+  assert.equal(res.code, 0, res.output);
+  assert.match(res.output, /1 function length unsure/);
+  assert.match(res.output, /Complexity unsure: warning/);
+  assert.match(res.output, /src\/fn\.js:1 build — where it ends could not be found \(read as 90 lines\)/);
+  assert.deepStrictEqual(latestVerify(dir).complexity.items, []);
+});
+
+// --- story 36-02, review round 1: unsure never hides a growth it could see ------
+
+const statements = (n) => Array.from({ length: n }, (_, i) => `  const v${i} = ${i};`);
+
+test('a template text line at column 0 holding an arrow does not hide a growth', (t) => {
+  const help = (n) => ['function help(items) {', '  const text = `Usage:', 'Items: ${items.map((i) => i.name).join(", ")}', '`;',
+    ...statements(n), '  return text;', '}', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': help(70) }, (dir) => write(dir, 'src/a.js', help(90)),
+    { 'src/a.js': { fns: [[1, 'help'], [3, 'anonymous_1']] } });
+
+  assert.deepStrictEqual(grown(result), ['help 76→96 length']);
+  assert.deepStrictEqual(result.unsure, []);
+  assert.equal(result.ok, false);
+});
+
+test('template text in the base that reads like a function does not make the item unsure', (t) => {
+  const build = (n) => ['function build() {', '  const code = `', 'function generated() {', '  return 1;', '}', '`;',
+    ...statements(n), '  return code;', '}', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': build(70) }, (dir) => write(dir, 'src/a.js', build(90)),
+    { 'src/a.js': { fns: [[1, 'build']] } });
+
+  assert.deepStrictEqual(grown(result), ['build 78→98 length']);
+  assert.deepStrictEqual(result.unsure, []);
+});
+
+test('an unsure base does not hide a head the counter reads', (t) => {
+  const base = misread(73);
+  const head = misread(93).replace('if (x) /{/.test(x);', 'if (x) x.trim();');
+  const result = evaluate(t, { 'src/a.js': base }, (dir) => write(dir, 'src/a.js', head),
+    { 'src/a.js': { fns: [[1, 'build'], [95, 'g']] } });
+
+  assert.deepStrictEqual(grown(result), ['build 73→93 length']);
+  assert.deepStrictEqual(result.unsure, []);
+  assert.equal(result.ok, false);
+});
+
+test('an unsure function is listed when its brace count crosses the line, though its bounded span does not', (t) => {
+  // After `)` a `/` reads as a division: `/{/` counts a `{` in `f`, `/}/` takes one
+  // off in `g`, so `f` "closes" on `g`'s last brace, 90-odd lines on.
+  const source = (extra) => ['function f(x) {', '  if (x) /{/.test(x);', ...statements(extra), '}', '',
+    'function g(y) {', ...statements(90), '  if (y) /}/.test(y);', '}', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': source(1) }, (dir) => write(dir, 'src/a.js', source(3)),
+    { 'src/a.js': { fns: [[1, 'f'], [8, 'g']] } });
+
+  assert.deepStrictEqual(grown(result), []);
+  assert.deepStrictEqual(result.unsure.map((item) => [item.name, item.length.after, item.braceLength]), [['f', 6, 100]]);
+  assert.match(describeUnsure(result.unsure[0]), /src\/a\.js:1 f — where it ends could not be found \(read as 6 lines, 100 by its braces\)/);
+  assert.equal(result.ok, true);
+});
+
+// --- story 36-02, review round 2 -------------------------------------------------
+
+test('a callback starting on the closing line of the one before is not swallowed: its growth fails', (t) => {
+  const chain = (n) => ['load().then((x) => {', ...statements(n), '}).catch((e) => {', '  log(e);', '});', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': chain(70) }, (dir) => write(dir, 'src/a.js', chain(90)),
+    { 'src/a.js': { fns: [[1, 'anonymous_0'], [92, 'anonymous_1']] } });
+
+  assert.deepStrictEqual(grown(result), ['anonymous_0 72→92 length']);
+  assert.deepStrictEqual(result.unsure, []);
+  assert.equal(result.ok, false);
+});
+
+test('a second callback argument on the closing line is not swallowed: its growth fails', (t) => {
+  const handlers = (n) => ['on("x", (x) => {', ...statements(n), '}, (e) => {', '  log(e);', '});', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': handlers(70) }, (dir) => write(dir, 'src/a.js', handlers(90)),
+    { 'src/a.js': { fns: [[1, 'anonymous_0'], [92, 'anonymous_1']] } });
+
+  assert.deepStrictEqual(grown(result), ['anonymous_0 72→92 length']);
+  assert.equal(result.ok, false);
+});
+
+test('a body that never closes is listed unsure when a column-0 comment cuts it short', (t) => {
+  // `if (x) /{a/` counts a `{` that never closes; `// note` at column 0 cuts the
+  // bounded span to 2 lines, the next function's start is 95 lines on.
+  const source = (n) => ['function f(x) {', '  if (x) /{a/.test(x);', '// note', ...statements(n), '  return x;', '}', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': source(70) }, (dir) => write(dir, 'src/a.js', source(90)),
+    { 'src/a.js': { fns: [[1, 'f']] } });
+
+  assert.deepStrictEqual(grown(result), []);
+  assert.deepStrictEqual(result.unsure.map((item) => [item.name, item.length.after, item.braceLength, item.reachLength]), [['f', 2, null, 95]]);
+  assert.match(describeUnsure(result.unsure[0]), /src\/a\.js:1 f — where it ends could not be found \(read as 2 lines, 95 up to the next function\)/);
+  assert.equal(result.ok, true);
+});
+
+test('an edit to top-level code after a body that never closes lists nothing when base and head both leave it open', (t) => {
+  // The same unclosed `f` in base and head: its reach runs over the top-level
+  // code up to `g`, so the edit there touches it, but its reach did not grow.
+  const source = (tag) => ['function f(x) {', '  if (x) /{a/.test(x);', '  return x;', '}', '',
+    ...Array.from({ length: 90 }, (_, i) => `const T${i} = ${i === 5 ? tag : i};`), '', 'function g() {', '  return 1;', '}', ''].join('\n');
+  const result = evaluate(t, { 'src/a.js': source(0) }, (dir) => write(dir, 'src/a.js', source(99)),
+    { 'src/a.js': { fns: [[1, 'f'], [97, 'g']] } });
+
+  assert.deepStrictEqual(grown(result), []);
+  assert.deepStrictEqual(result.unsure, []);
+  assert.equal(result.ok, true);
 });
