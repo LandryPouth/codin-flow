@@ -110,3 +110,18 @@ to the serve process in a test.
 ```bash
 npm test
 ```
+
+## Review rounds
+
+### Round 1 — FAIL (lens: what serve can kill, leak or break that it should not)
+
+- **P1-1 — where `ps` fails (Windows), the pid-reuse check matches any live process** (`serve.js:145-155, 172-174, 186`). `startTime: null` on both sides passes `null === null`; a stale record then signals an unrelated process. Fix: a missing/null start time on either side is never a match (`foreign`); get a real start time on Windows or say remove/land do not stop served processes there. Test (any OS): a record with `startTime: null` for a live pid is `foreign`.
+- **P2-1 — D4 is false: two serves started together pick the same port** (reproduced). Fix: a repository-wide lock in the common dir; under it pick the port and write a reservation with serve's pid before spawning, then fill the child's pid. Closes the spawn→record window during a stop too.
+- **P2-2 — Windows behaviour not documented honestly**: no detach, leader-only kill, no start-time check, `.cmd` tools (npm, pnpm, next) give 127 without a shell. Fix: implement (`shell` for `.cmd`, `taskkill /T /F`) or a Windows limit line in rules-and-limits and the CHANGELOG.
+- **P2-3 — macOS start-time compare depends on locale/TZ** (`serve.js:151`). Fix: run `ps` with `LC_ALL=C TZ=UTC` both times.
+- **P3 — zombie leader reads as alive** (`groupAlive` vs `isAlive`): check the leader with `isAlive` on Linux.
+- **P3 — stubborn servers waited serially inside land's lock**: SIGTERM every verified group first, then wait once.
+- **P3 — a daemonizing command's survivors are untracked**: one doc line.
+- **P3 — readiness and free-port checks are 127.0.0.1-only; a pick→bind steal prints a wrong URL**: one doc line.
+- **P3 — README and CHANGELOG overclaim the cwd check** (Linux only).
+- **P3 — `gitCommonDir` leaks git stderr** (`placement-store.js:18`): ignore stderr.
