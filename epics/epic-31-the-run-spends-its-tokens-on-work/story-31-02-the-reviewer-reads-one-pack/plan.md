@@ -215,3 +215,32 @@ One gap remains on the TypeScript half of the claim:
 
 Tests: `test/review-pack.test.js` 17/17; with `test/story-brief.test.js`,
 `test/layering.test.js`, `test/complexity.test.js` 51/51.
+
+### Round 4 — PASS (fresh reviewer, blind from `review pack --blind`, round-3 fix 2a317d9..36a678a, whole diff e026b71..HEAD)
+
+Round 3 confirmed fixed: the new `.ts` test fails on 56418a7's
+`review-pack.js` (`src/types.ts (no function named in its hunks; …)`) and
+passes now; named suites (review-pack, story-brief, layering, complexity)
+51/51. D7 now describes the round-2 method the code runs. Regex probes on
+`jsNamesIn`: no new false names for a call `foo<T>(x);`, `a < b`
+comparisons (`if (a < b) {`, `const isLess = a < b;`,
+`const f = a < b ? (c) => c : null;`), `const x: T = 5;` or
+`const x: number = items.reduce((a, b) => …)` (not functions, not named);
+`const g = <T,>(x: T): T => x` and `  render<P>(props: P): JSX.Element {`
+are named. No catastrophic backtracking: 40,000-character adversarial lines
+(`function f<` + `>`/`<` runs, `const a:` runs, `(`/`)` runs, method lines)
+all run in under 0.4 s, the worst being thousands of repeated declaration
+starts (quadratic in starts, not exponential). CLI probes: `--budget 5000`
+cuts, collapses and says it is over; `--file` prints a cut file whole;
+`--blind --findings-only`, a bad `--budget` and an unknown `--file` exit 1
+with a message.
+
+1. nit — test/review-pack.test.js:373 — the 40,000-character line test also
+   passes on 56418a7's patterns, so it guards against a future
+   nested-quantifier regression rather than proving this fix; fine as a
+   smoke test. — fix: none needed.
+2. nit — plan.md D7 — "any other line takes the nearest … column-0 line
+   above it" reads as covering column-0 lines too; `enclosingNames`
+   (bin/lib/review-pack.js:225) returns nothing for a column-0 line that does
+   not declare (a `}`), which is the right behaviour. — fix: optionally say
+   "any other indented line".
