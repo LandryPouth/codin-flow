@@ -43,10 +43,12 @@ function snapshot(dir) {
     for (const name of fs.readdirSync(d).sort()) {
       if (name === '.git') continue;
       const full = path.join(d, name);
+      // Forward slashes on every platform: the expectations below are written that way.
+      const rel = path.relative(dir, full).split(path.sep).join('/');
       if (fs.statSync(full).isDirectory()) {
-        out.push(`${path.relative(dir, full)}/`);
+        out.push(`${rel}/`);
         walk(full);
-      } else out.push(`${path.relative(dir, full)}:${fs.readFileSync(full, 'utf8')}`);
+      } else out.push(`${rel}:${fs.readFileSync(full, 'utf8')}`);
     }
   };
   walk(dir);
