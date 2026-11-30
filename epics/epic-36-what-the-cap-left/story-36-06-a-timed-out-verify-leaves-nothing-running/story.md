@@ -50,3 +50,12 @@ Decisions:
 - A process that leaves the group itself (`setsid`, its own `detached` child) still escapes; said in the docs.
 - No `taskkill /T` added; the Windows path is untouched.
 - `group-run` is classified core in `test/layering.test.js` (it requires only `child_process`).
+
+## Review findings
+
+### Round 1 — FAIL (lens: does every command run as before, and does nothing survive?)
+
+- [ ] **P1 — a background child that keeps the pipes survives the timeout** (`group-run.js:104-108`): `node server.js & echo started` — the shell exits, the wrapper exits with it, `spawnSync` waits on the open pipes until the timeout, then SIGTERMs a wrapper already dead; nobody signals the group (reproduced: child alive 4 s after). Fix: the wrapper writes the pgid to fd 3 (`stdio: ['pipe','pipe','pipe','pipe']`, the command only gets 0–2); on `timedOut || overflowed` ai-flow reads it from `result.output[3]` and, if `kill(-pgid, 0)` succeeds, SIGTERM, grace (`Atomics.wait`), SIGKILL. Do not keep the wrapper alive until the group is empty (a `daemon >/dev/null 2>&1 &` would hang every verify). Test: `<sleeper> & echo started`, short timeout, sleeper dead after.
+- [ ] **P2 — SIGPIPE and SIGUSR1 lose their `signal`** (`group-run.js:53-58`: Node ignores SIGPIPE, SIGUSR1 starts the inspector). Fix: pass the signal name over fd 3 and set `result.signal`; or say it in the claim.
+- [ ] **P3 — the command is in a background process group**: `/dev/tty` prompts get SIGTTIN; Ctrl-Z and Ctrl-\ not forwarded. Fix: forward SIGQUIT; document the `/dev/tty` limit.
+- [ ] **P3 — an inherited `CODING_FLOW_GROUP_NODE_OPTIONS` becomes `NODE_OPTIONS`** (`validation-run.js:455-459`). Fix: always delete it from the env before copying.
