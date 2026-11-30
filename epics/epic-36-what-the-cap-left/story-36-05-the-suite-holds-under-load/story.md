@@ -120,3 +120,7 @@ Real node TAP and spec output checked (todo parent with a failing child, CRLF, s
 
 - [x] **P3 — the `(?<!\\)` lookbehind was untested**: the new test "an escaped "\# TODO" or a "(Nms) # x" inside a failing title does not excuse it" fails without it.
 - [x] **P3 — the spec arm excused a failing title holding `(5ms) # x`**: the reason must now run to the end of the line with no parenthesis (`# [^()\s][^()]*$`); the same test fails on the old arm. A real todo reason with a parenthesis is now named — the safe side.
+
+### Confirmation of 10a768c — CONFIRMED
+
+Real node v22 output: every failing todo is still excused (`{ todo: true }` prints `# TODO`), except a spec todo whose reason holds a parenthesis, now named (noise, never hidden — accepted). Both P3 cases pinned by the new test.
