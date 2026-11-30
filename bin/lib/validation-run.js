@@ -14,6 +14,7 @@ const { readConfig } = require("./config");
 const { readStoryPart, resolveProjectPath } = require("./story");
 const { readJson, selectFailureLines } = require("./util");
 const { defaultOf } = require("./rules-registry");
+const { SAVED_NODE_OPTIONS } = require("./group-run");
 
 function resolveStoryDir(story) {
   if (!story) {
@@ -314,9 +315,12 @@ function isUnattended() {
 // holding the directory and its files (a temp dir that cannot be removed, a port
 // still bound). The shell is already gone by then, so `taskkill /T` cannot walk
 // from it; its children still name it as their parent, and are found that way.
-// On POSIX the shell's children outlive it too, reparented: reaching them needs
-// the command in its own process group, which would also keep a Ctrl-C from
-// reaching them — that trade is story 19-04's (`--detach`, process groups).
+// On POSIX the shell's children outlive it too, reparented to init, so the
+// command runs in a process group of its own under `group-run.js`: the timeout
+// sends the whole group SIGTERM, then SIGKILL after GROUP_GRACE_MS. The wrapper
+// stays in ai-flow's group and forwards SIGINT/SIGHUP/SIGTERM, so a Ctrl-C still
+// reaches the command; it also stops the group if ai-flow itself is killed. A
+// process that leaves the group itself (`setsid`) still escapes (story 36-06).
 //
 // Windows never updates a process's parent id and reuses ids, so "names it as
 // parent" alone could kill an unrelated orphan whose dead parent once had that
@@ -437,19 +441,39 @@ function killTree(pid, started, ended, platform = process.platform, run = spawnS
   }
 }
 
+// On POSIX the command runs under `group-run.js`, in a process group of its own
+// that the wrapper stops whole on the timeout (see the comment above `killTree`).
+// NODE_OPTIONS is set aside for the command: it must not load into the wrapper.
+// Windows runs the command as it always did.
+const GROUP_GRACE_MS = 2000;
+const GROUP_RUN = path.join(__dirname, "group-run.js");
+
+function commandLine(command, env, platform = process.platform) {
+  if (platform === "win32") {
+    return [command, [], env];
+  }
+  const groupEnv = { ...(env || process.env) };
+  if (groupEnv.NODE_OPTIONS !== undefined) {
+    groupEnv[SAVED_NODE_OPTIONS] = groupEnv.NODE_OPTIONS;
+    delete groupEnv.NODE_OPTIONS;
+  }
+  return [process.execPath, [GROUP_RUN, String(GROUP_GRACE_MS), command], groupEnv];
+}
+
 function runValidationCommand(
   command,
   { timeoutMs = commandTimeoutDefault(), env, cwd: runCwd = cwd, keepOutput = false, kill = killTree } = {},
 ) {
   const maxOutputBytes = outputBufferBytes();
   const started = Date.now();
-  const result = spawnSync(command, [], {
+  const [file, args, spawnEnv] = commandLine(command, env);
+  const result = spawnSync(file, args, {
     cwd: runCwd,
-    shell: true,
+    shell: args.length === 0,
     encoding: "utf8",
     timeout: timeoutMs,
     maxBuffer: maxOutputBytes,
-    ...(env ? { env } : {}),
+    ...(spawnEnv ? { env: spawnEnv } : {}),
   });
   // Taken before the kill: the duration is the command's, and the shell was dead
   // by now, which bounds what counts as its child.
@@ -665,6 +689,8 @@ function captureEnvironment() {
 module.exports = {
   resolveStoryDir,
   killTree,
+  commandLine,
+  GROUP_GRACE_MS,
   descendantsOf,
   CLOCK_TOLERANCE_MS,
   parseProcessList,
