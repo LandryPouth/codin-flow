@@ -40,14 +40,17 @@
 - D6 (implementer): the story's own files are left out of the diff too, and
   named. The contract and the findings are read from them, and their diff
   would carry the findings past `--blind`.
-- D7 (implementer): function names, JavaScript/TypeScript only, are read
-  from the `-U0` hunk headers (the enclosing top-level line git picks) and
-  from the changed lines themselves, with a handful of declaration patterns;
-  a new function's own line is a changed line, which a header alone misses.
-  A JavaScript file with no name found lists its hunk headers instead.
-  Round 1: a `-U0` header is the nearest top-level line *before* the hunk, so
-  it names a function only when the hunk's first changed line is indented and
-  declares nothing (an edit inside that body).
+- D7 (implementer): function names, JavaScript/TypeScript only, come from
+  the `-U0` changed line ranges read in the file at HEAD (at the merge base
+  for a deletion-only hunk), with a handful of declaration patterns (type
+  parameters, annotations and return types allowed): a declaring line names
+  itself; a blank or comment line names nothing; any other line takes the
+  nearest non-blank, non-comment column-0 line above it, only if that line
+  declares. Hunk headers remain only as the fallback line of a JS file with
+  no name found and for other languages; D1's "from the hunk headers" is
+  narrower than this, still with no parser. History: round 0 took names from
+  the `-U0` headers, round 1 only for an indented first changed line; both
+  named untouched functions.
 - D8 (implementer): after the largest-first cut, a smaller cut file that now
   fits whole is given back (as 31-01's D7). If the hunk headers of the cut
   files still do not fit, the largest cut files shrink to one line with their
@@ -188,5 +191,27 @@ CHANGELOG and `docs/rules-and-limits.md` match the new method; named suites
 (review-pack, story-brief, layering, complexity) 49/49; no test weakened.
 One gap remains on the TypeScript half of the claim:
 
-- [ ] P2 (should-fix) bin/lib/review-pack.js:52-53 — the declaration patterns miss common TypeScript shapes, so a changed TS function is silently not listed while the file still lists its other names. `export const shout = (user: User): string => {` (return-type annotation), `export const get = async (req: Request): Promise<Response> => {`, `const handler: Handler = async (event) => {` (typed const) and `function id<T>(x: T): T {` / `export async function load<T>(…)` (type parameters) all yield no name. Reproduced through the CLI: a `.ts` file whose story edits the bodies of `shout` and `Svc.run` lists `src/types.ts: Svc` only. D7, the CHANGELOG and the rules row claim JavaScript/TypeScript, and none of the recorded known limits covers this. — fix: allow optional type parameters after the name in the `function` pattern (`IDENT\s*(?:<[^>]*>)?\s*\(`), an optional `: Type` between the name and `=` in the `const|let|var` pattern, and an optional return type before `=>` (`\([^)]*\)\s*(?::[^=]+)?=>`); add a `.ts` test editing the body of a return-typed arrow and of a generic function, asserting both names. (Or, if declined, record these shapes as a known limit in the rules row and the CHANGELOG.)
-- [ ] P3 (nit) epics/epic-31-the-run-spends-its-tokens-on-work/story-31-02-the-reviewer-reads-one-pack/plan.md:43 — D7 still says names are "read from the `-U0` hunk headers" and describes round 1's indented-first-line rule; the code no longer does either, and `review pack` prints D7 to every reviewer as the contract. — fix: rewrite D7 to the round-2 method (a changed line names itself, else the nearest non-blank, non-comment column-0 line above if it declares; the file read at HEAD, the base for a deletion-only hunk; hunk headers only as the no-name fallback and for other languages) and note D1's narrower wording.
+- [x] P2 (should-fix) bin/lib/review-pack.js:52-53 — the declaration patterns miss common TypeScript shapes, so a changed TS function is silently not listed while the file still lists its other names. `export const shout = (user: User): string => {` (return-type annotation), `export const get = async (req: Request): Promise<Response> => {`, `const handler: Handler = async (event) => {` (typed const) and `function id<T>(x: T): T {` / `export async function load<T>(…)` (type parameters) all yield no name. Reproduced through the CLI: a `.ts` file whose story edits the bodies of `shout` and `Svc.run` lists `src/types.ts: Svc` only. D7, the CHANGELOG and the rules row claim JavaScript/TypeScript, and none of the recorded known limits covers this. — fix: allow optional type parameters after the name in the `function` pattern (`IDENT\s*(?:<[^>]*>)?\s*\(`), an optional `: Type` between the name and `=` in the `const|let|var` pattern, and an optional return type before `=>` (`\([^)]*\)\s*(?::[^=]+)?=>`); add a `.ts` test editing the body of a return-typed arrow and of a generic function, asserting both names. (Or, if declined, record these shapes as a known limit in the rules row and the CHANGELOG.)
+- [x] P3 (nit) epics/epic-31-the-run-spends-its-tokens-on-work/story-31-02-the-reviewer-reads-one-pack/plan.md:43 — D7 still says names are "read from the `-U0` hunk headers" and describes round 1's indented-first-line rule; the code no longer does either, and `review pack` prints D7 to every reviewer as the contract. — fix: rewrite D7 to the round-2 method (a changed line names itself, else the nearest non-blank, non-comment column-0 line above if it declares; the file read at HEAD, the base for a deletion-only hunk; hunk headers only as the no-name fallback and for other languages) and note D1's narrower wording.
+
+#### Fixes
+
+- P2: the declaration patterns take TypeScript's optional parts:
+  type parameters after a function or method name (`<[^()=]*>`, so
+  `load<T extends Array<U>>` too), a `: Type` between a `const|let|var` name
+  and `=`, and a return type before `=>` (also in the object-property
+  pattern). Each optional class stops at the next `(` or `=`, so matching
+  stays linear. New tests in `test/review-pack.test.js`: a `.ts` file whose
+  story edits the bodies of `shout` (return-typed arrow), `get` (async,
+  `Promise<Response>`), `handler` (typed const), `id<T>` and
+  `load<T extends Array<U>>` → `src/types.ts: shout, get, handler, id, load`
+  (fails on 56418a7, which fell to the "no function named" line); a
+  40,000-character line of `const a: B<C>` and `(` names nothing quickly
+  (`jsNamesIn` is exported for it). Still missed: a type annotation that
+  itself holds `=` or `=>` (`const f: (a: A) => B = …`), and default type
+  parameters (`<T = X>`).
+- P3: D7 rewritten to the round-2 method, with D1's narrower wording and a
+  one-line history.
+
+Tests: `test/review-pack.test.js` 17/17; with `test/story-brief.test.js`,
+`test/layering.test.js`, `test/complexity.test.js` 51/51.

@@ -349,6 +349,35 @@ test('a line deleted inside a function names that function, read on the base sid
   assert.equal(jsLine, '  src/y.js: trim');
 });
 
+test('a TypeScript return-typed arrow, typed const and generic function each name themselves when their body changes', (t) => {
+  const repo = project(t, { branch: null });
+  const file = (n) => [
+    'export const shout = (user: User): string => {', `  return user.name + ${n};`, '};', '',
+    'export const get = async (req: Request): Promise<Response> => {', `  return fetch(req, ${n});`, '};', '',
+    'const handler: Handler = async (event) => {', `  return event.id + ${n};`, '};', '',
+    'function id<T>(x: T): T {', `  return x || ${n};`, '}', '',
+    'export async function load<T extends Array<U>>(key: string): Promise<T> {', `  return read(key, ${n});`, '}', '',
+  ].join('\n');
+  write(repo, 'src/types.ts', file(0));
+  commitAll(repo, 'the file exists on the base');
+  git(repo, 'checkout', '-q', '-b', BRANCH);
+  writeStory(repo);
+  write(repo, 'src/types.ts', file(1));
+  commitAll(repo, 'story');
+
+  const jsLine = pack(repo).split('\n').find((line) => line.startsWith('  src/types.ts'));
+
+  assert.equal(jsLine, '  src/types.ts: shout, get, handler, id, load');
+});
+
+test('a long line that declares nothing is read quickly', () => {
+  const { jsNamesIn } = require('../bin/lib/review-pack');
+  const line = `${'const a: B<C> '.repeat(2000)}${'('.repeat(5000)}`;
+  const started = Date.now();
+  assert.deepEqual(jsNamesIn(line), []);
+  assert.ok(Date.now() - started < 1000);
+});
+
 test('a binary file is named with its size and never printed; a rename is printed as a rename with its edits', (t) => {
   const repo = project(t);
   writeStory(repo);

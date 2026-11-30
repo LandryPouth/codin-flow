@@ -36,7 +36,9 @@ Round 1 fixes (plan.md `#### Fixes`): changed-function names come from the hunk'
 
 Round 2 fixes (plan.md `#### Fixes` under Round 2): a changed line names the declaration it sits in, read in the file at HEAD (the base for a deletion-only hunk), not git's hunk header — a JSDoc edit or an IIFE edit no longer lists the previous function. String-fixture names accepted as a known limit.
 
-Tests: `test/review-pack.test.js` 15/15. Also green: `test/story-brief.test.js`
+Round 3 fixes (plan.md `#### Fixes` under Round 3): TypeScript declarations are named — type parameters, typed consts and return-typed arrows; D7 rewritten to the current method.
+
+Tests: `test/review-pack.test.js` 17/17. Also green: `test/story-brief.test.js`
 (18/18, after the `storyDiffBase` extraction), `test/complexity.test.js`,
 `test/layering.test.js` (`review-pack` classified as a layer),
 `test/plugin.test.js`, `test/plugin-detect.test.js`, `test/skill-evals.test.js`,

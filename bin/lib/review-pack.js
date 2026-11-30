@@ -46,15 +46,21 @@ const LOCKFILES = new Set([
 
 const JS_FILE = /\.(?:[cm]?js|jsx|[cm]?ts|tsx)$/i;
 const IDENT = "([A-Za-z_$][\\w$]*)";
-// What declares a function in a JavaScript line: a changed line, or the
-// column-0 line a changed line sits under.
+// TypeScript's optional parts: type parameters (`<T extends A<B>>`), a type
+// annotation (`: Handler`) and a return type (`: Promise<R>`). Each class
+// stops at the next `(` or `=`, so a long line is read in linear time.
+const TYPE_PARAMS = "(?:<[^()=]*>)?";
+const TYPE_BEFORE_EQ = "(?::[^=]*)?";
+const ARROW = `${TYPE_PARAMS}\\([^)]*\\)\\s*${TYPE_BEFORE_EQ}=>`;
+// What declares a function in a JavaScript or TypeScript line: a changed
+// line, or the column-0 line a changed line sits under.
 const JS_NAMES = [
-  new RegExp(`\\bfunction\\b\\s*\\*?\\s*${IDENT}\\s*\\(`),
-  new RegExp(`\\b(?:const|let|var)\\s+${IDENT}\\s*=\\s*(?:async\\s+)?(?:function\\b|\\([^)]*\\)\\s*=>|${IDENT.replace("(", "(?:")}\\s*=>)`),
+  new RegExp(`\\bfunction\\b\\s*\\*?\\s*${IDENT}\\s*${TYPE_PARAMS}\\s*\\(`),
+  new RegExp(`\\b(?:const|let|var)\\s+${IDENT}\\s*${TYPE_BEFORE_EQ}=\\s*(?:async\\s+)?(?:function\\b|${ARROW}|${IDENT.replace("(", "(?:")}\\s*=>)`),
   new RegExp(`\\bclass\\s+${IDENT}`),
   new RegExp(`\\bexports\\.${IDENT}\\s*=\\s*(?:async\\s+)?(?:function\\b|\\()`),
-  new RegExp(`^\\s*${IDENT}\\s*:\\s*(?:async\\s+)?(?:function\\b|\\([^)]*\\)\\s*=>)`),
-  new RegExp(`^\\s+(?:(?:static|async|get|set|public|private|protected)\\s+)*\\*?${IDENT}\\s*\\([^)]*\\)\\s*(?::[^{]*)?\\{\\s*$`),
+  new RegExp(`^\\s*${IDENT}\\s*:\\s*(?:async\\s+)?(?:function\\b|${ARROW})`),
+  new RegExp(`^\\s+(?:(?:static|async|get|set|public|private|protected)\\s+)*\\*?${IDENT}\\s*${TYPE_PARAMS}\\s*\\([^)]*\\)\\s*(?::[^{]*)?\\{\\s*$`),
 ];
 const NOT_A_NAME = new Set(["if", "for", "while", "switch", "catch", "function", "return", "with", "else", "do", "try"]);
 
@@ -501,4 +507,4 @@ function reviewPackCommand({ root, commandArgs, getFlagValue, flags }) {
   process.stdout.write(text);
 }
 
-module.exports = { reviewPack, reviewPackCommand, DEFAULT_BUDGET };
+module.exports = { reviewPack, reviewPackCommand, jsNamesIn, DEFAULT_BUDGET };
