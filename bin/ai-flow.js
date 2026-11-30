@@ -921,6 +921,19 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
   } else {
     todoCommand({ json: flags.has("--json"), all: flags.has("--all") });
   }
+} else if (command === "notify") {
+  // `--summary`, `--story`, `--next` and `--report` take a value: not positional.
+  const valueFlags = new Set(["--summary", "--story", "--next", "--report"]);
+  const positional = [];
+  for (let i = 0; i < commandArgs.length; i += 1) {
+    const arg = commandArgs[i];
+    if (arg.startsWith("-")) {
+      if (valueFlags.has(arg)) i += 1;
+      continue;
+    }
+    positional.push(arg);
+  }
+  require("./lib/notify").notifyCommand({ root: cwd, cwd: invocationDir, positional, getFlagValue, log, fail });
 } else if (command === "ideas" || command === "idea") {
   try {
     require("./lib/ideas").ideasCli(cwd, command, commandArgs);

@@ -162,11 +162,14 @@ function readJson(filePath, fallback = null) {
 // writer's tmp file its own, so `renameSync` always succeeds for its own
 // write; only the final rename can still race (last-writer-wins on the
 // target path), which is the narrower, already-accepted behavior.
-function writeJson(filePath, value) {
+// `mode`: the file's permission bits, set on the staging file before the
+// rename (otherwise the umask default).
+function writeJson(filePath, value, { mode } = {}) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmpPath = `${filePath}.${process.pid}.${require("crypto").randomBytes(6).toString("hex")}.tmp`;
   fs.writeFileSync(tmpPath, `${JSON.stringify(value, null, 2)}\n`);
   try {
+    if (mode !== undefined) fs.chmodSync(tmpPath, mode);
     fs.renameSync(tmpPath, filePath);
   } catch (error) {
     // A failed rename (the target is a directory) must not leave the staging file.

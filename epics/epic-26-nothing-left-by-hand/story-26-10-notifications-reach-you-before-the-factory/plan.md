@@ -59,3 +59,47 @@ repo; payload scan for env values set in the test.
 ```bash
 npm test
 ```
+
+## Review rounds
+
+### Round 1 — FAIL (lens: what a user-declared notify command can leak, hang or break)
+
+- **P1 — Windows CI goes red.** `test/notify.test.js` (hang test, `echo NOISE; exit 3`, `cat >`) relies on `/bin/sh` syntax, `/proc` and `sleep`; on win32 a string command runs through `cmd.exe`. Fix: skip the shell-syntax tests on `win32` like other suites do; keep the argv-based recorder tests on every platform.
+- **P2 — Windows timeout leaves grandchildren alive.** `notify-runner.js` `child.kill` ends only `cmd.exe`, while `docs/rules-and-limits.md` claims `/bin/sh -c` and a group kill. Fix: `taskkill /pid <pid> /T /F` on win32, and document how a string runs on each platform.
+- **P3 — "already landed" sends nothing, untested.** Add a test that lands twice and asserts one event.
+- **P3 — `report` may name a path outside the repository** (`path.relative` gives `../..`, another drive stays absolute). Drop `report` when it is not inside root.
+- **P3 — `oneLine` strips only C0 and DEL.** Widen to C1 (U+0080–U+009F) and bidi overrides (U+202A–U+202E, U+2066–U+2069).
+- **P3 — `XDG_CONFIG_HOME` chooses the config file read.** One sentence in the spec Security section / docs.
+
+### Round 2 — PASS (lens: land integration and the user's contract)
+
+No P0/P1. Fired only on a real land, after the lock; notifier failure never changes land's exit, output, lock or worktree.
+
+- **P2 — tasks.md Result says "not from autoland", which is false.** `autoLandIfChainFinished` runs `ai-flow worktree land` as a child, which sends one `story.landed` naming the chain's root story. Fix: correct the Result, state it in `docs/rules-and-limits.md`, add a test that autoland of a finished chain sends exactly one event.
+- **P3 — a non-array `notify.events` widens to all events** (`notify.js:113`). Fix: a string is a one-element list.
+- **P3 — `--story` outside the repository is sent as-is** (`storyFields`). Fix: same inside-root check as `reportInside`; drop `story`/`epic`.
+- **P3 — the hang test's `running()` returns false when `/proc` is missing (macOS CI).** Fix: fall back to `ps -o stat= -p <pid>` or count as running when `kill(pid,0)` succeeds.
+- **P3 — the runner dying (Ctrl-C, backstop SIGKILL) orphans the command's group.** Fix: runner handles SIGINT/SIGTERM with `killAll()` before exiting.
+- **P3 — `writeMachineSection` is an unlocked read-modify-write.** Fix: `withFileLock` on `config.json.lock` before the first caller.
+- **P3 — literal U+FEFF in the BOM regex** (`machine-config.js:45`). Fix: `﻿` escape.
+- **P3 — no test that a land failing midway sends nothing.** Add it.
+- **P3 — the stale count "notify.test.js (10)" in the Result.**
+
+### Round 3 — PASS (lens: robustness of the round 1–2 code, test quality)
+
+No P0/P1/P2; mutation checks show the new tests can fail. Rounds 2 and 3 are the two consecutive clean rounds. P3s fixed before land, then a focused confirmation:
+
+- **P3-1 — `insideRoot` drops a story given through a symlinked path.** Fix: `fs.realpathSync.native` on root and on an existing target; test with a symlinked root.
+- **P3-2 — the backstop is SIGKILL, which the runner cannot catch.** Fix: `killSignal: "SIGTERM"` in `notify.js`.
+- **P3-3 — signal handlers installed after `spawn`.** Fix: register before `spawn`, `if (child) killAll()`.
+- **P3-4 — the two shell tests leak processes on failure.** Fix: kill the whole group in the failure path; await `exited` in the signal test.
+- **P3-5 — two timing bounds tight under load** (`machine-config.test.js` 2 s lock wait, `notify.test.js` `elapsed < 8000`). Fix: 10 s deadline loop; 9500 ms bound.
+- **P3-6 — `writeMachineSection` replaces a symlinked config.json and resets its mode.** Fix: write through the resolved target, keep the mode; one test. Header comment names `writeMachineSection`.
+- **P3-7 — CHANGELOG lags the docs** (story outside the repo, `notify.events` normalisation, interrupted runner kills the group).
+
+### Confirmation of 27ce40c — CONFIRMED
+
+All seven round 3 P3s fixed, no regression (`writeJson`'s new `mode` is passed by machine-config only). Two residual P3s accepted, not fixed here:
+
+- `insideRoot`: a not-yet-existing absolute story path through a symlinked root reads as outside (fails safe; stories exist when an event is sent).
+- `writeMachineSection`: a dangling symlinked config.json is replaced by a regular file (no caller yet; revisit with 24-02, the first writer).
