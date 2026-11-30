@@ -99,3 +99,18 @@ Tests: `test/herdr.test.js` 16 (9 new, including a worktree removed by plain
 `git worktree remove` and pruned, closed through the CLI; the 35-01 tests answer
 in the `workspace list` shape, and the add/remove call list now starts with the
 reconciliation's list).
+
+## Review findings
+
+### Round 1 — PASS, no P0/P1 (fresh reviewer; lens: a wrong close, and the cost outside Herdr)
+
+**Real Herdr check (orchestrator, 2026-11-30).** A throwaway worktree was opened in Herdr and its folder deleted. `herdr workspace list` still reported its `worktree.checkout_path` and `is_linked_worktree: true`. `ai-flow worktree list`, run from this branch, then printed `herdr: closed workspace wBX (… is gone)`, and the workspace was gone from Herdr. The assumption is now seen, not assumed.
+
+The P2s are fixed before landing:
+
+- [ ] P2 — `land` reuses a list cached before the lock wait and the re-verify, which can take minutes. If Herdr restarts or ids are reused, the close may target a stale id. Forget the cache at the start of `herdrCloseWorktree` (or `releaseWorktree`). It costs one list, only on an actual remove.
+- [ ] P2 — `existsSync`, the main "still exists" guard (`herdr.js:166`), is untested alone. Deleting it leaves all tests green. Add a test with a live directory missing from `entries` (or `entries: []`, as `showInHerdr`'s `allowFail` can give) that must not be closed.
+- [ ] P2 — A failed `pane list` becomes `[]`, so an idle agent's workspace can be closed. When `pane list` fails, keep the workspace open.
+- [ ] P3 — An unlocked worktree on an unmounted disk is prunable to git, so its workspace is closed. Document `git worktree lock` as the way to keep it.
+- [ ] P3 — An empty `checkout_path` resolves to the cwd. Require `path.isAbsolute`.
+- [ ] P3 — Inside Herdr, two extra git calls run per read after the once-per-process pass. Check the once-guard before the git calls.
