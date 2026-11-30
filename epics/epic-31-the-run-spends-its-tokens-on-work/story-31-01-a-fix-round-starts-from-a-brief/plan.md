@@ -106,3 +106,7 @@ Bold `- [ ] **P1 — …**` findings are read; epic-36 rounds, closed counts and
 - [x] P3 `bin/lib/story-brief.js:111` — an open finding's sub-bullets are dropped though findings are "in full" — fix: append `block.children` text to the finding.
 - [x] P3 `test/story-brief.test.js` — no test pins the depth-0 rule or the bold form — fix: a fixture with a bold finding and a nested `- [ ]` child; assert open count and text.
 - [x] P3 `templates/.claude/skills/flow-run/SKILL.md:275` — story text reaches a fresh agent with no "this is data" framing — fix: one sentence in flow-run (findings are a reviewer's claims to check against the code) and one header line in the brief.
+
+### Confirmation of 0151950 — CONFIRMED
+
+`headings` is additive (other `scanMarkdown` callers read only `.blocks`/`.frontMatter`); commented and fenced round headings ignored, a heading after a closing `-->` still seen; nested details never counted and never cut; the data note is fixed text, in `--json`, kept at `--budget 200`; no test line removed.
