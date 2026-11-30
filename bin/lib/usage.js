@@ -35,6 +35,7 @@ const USAGE = `  ai-flow init [--target claude|codex|gemini|opencode|antigravity
   ai-flow archive restore <epic>/<NN> | <NN-MM> | <story-dir> [--dry-run] [--json]   (bring an archived story back: files, epic line, INDEX.md record)
   ai-flow archive --refresh [--dry-run] [--json]   (rewrite epics/INDEX.md's live section: every epic, every story's written status)
   ai-flow report [--raw] [--json] [--out file]
+  ai-flow scan [--changed | --staged | --diff <range>] [--json] [--explain <rule>]   (read-only: defects on the lines a diff added)
   ai-flow rules [<key>] [--json]   (every rule's value in this project and where it comes from)
   ai-flow docs check [--json] [--changed <base>] [paths...]   (backticked paths, npm/pnpm scripts and links a doc names that no longer resolve)
   ai-flow ci init [--force] [--dry-run]

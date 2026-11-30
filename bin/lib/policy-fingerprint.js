@@ -61,6 +61,9 @@ function computePolicyFingerprint(root, version) {
     validation: config.validation || null,
     baseBranch: config.baseBranch || null,
     version: majorMinor(version),
+    // Only when declared, like `validation.security`: a project without `scan`
+    // keeps every proof it had (story 29-01).
+    ...(config.scan !== undefined ? { scan: config.scan } : {}),
   };
 
   return crypto.createHash("sha1").update(canonicalJson(policy)).digest("hex");
