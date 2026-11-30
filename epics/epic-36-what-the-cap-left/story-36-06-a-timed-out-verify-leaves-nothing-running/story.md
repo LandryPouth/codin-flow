@@ -80,3 +80,12 @@ No P0/P1: fd 3 not inherited, a normal finish leaves a daemon alone (as document
 - [x] **P3 — a SIGTERM before the handlers are installed** (`group-run.js main`): install them before `spawn`, guarded on `pgid`.
 - [x] **P3 — pgid reuse comment**: say "in practice" for the overflow case.
 - [x] **P3 — test cleanup**: read `pidsIn(dir)` inside `finally`.
+
+### Round 3 — PASS (lens: the change as a user meets it) — second clean round in a row
+
+Every verdict caller reads `ok`/`timedOut` first; Windows unchanged; the pre-push hook runs `audit --check`, not verify; no test can hang the suite. P3s to fix before land, then a focused confirmation:
+
+- [ ] **P3 — two doc examples are wrong**: `npm login` reads stdin (already an empty pipe); gpg's pinentry opens `$GPG_TTY` by path (works; only `--pinentry-mode loopback` is hit). Use real `/dev/tty` openers (ssh passphrase or host-key question, git's username/password prompt, `sudo`) and add the way out (`ssh-agent`, a git credential helper, `GIT_ASKPASS`/`SSH_ASKPASS`, `GPG_TTY`). Five places.
+- [ ] **P3 — the red-at-base timeout message loses the output tail and the setting**: add `(redAtBase.timeoutMs, N s)` and the `outputDetail` of the side that timed out.
+- [ ] **P3 — a HEAD failure is hidden by a base timeout**: order `headResult.timedOut`, HEAD's non-zero exit, then `baseResult.timedOut`.
+- [ ] **P3 — the tty limit sits in the `validation.timeoutMs` row**: its own short row ("verify commands have no controlling terminal on POSIX").
