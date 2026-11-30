@@ -142,3 +142,41 @@ test('pre-push runs npm test when the last verify of the tree is red, even after
   assert.match(output, /last verify of tree [0-9a-f]{12} is red/);
   assert.equal(runs(counter), 3, 'the hook ran npm test');
 });
+
+// Story 36-01: a verify run file that cannot be parsed counts as a run that did
+// not pass, when it names the pushed tree or its tree cannot be told.
+function plantUnreadableRun(repo, named) {
+  const dir = path.join(repo, '.coding-flow', 'runs');
+  fs.writeFileSync(path.join(dir, '2026-06-01T00-00-00-000Z-verify.json'), `{ "ok": true, "provenance": { "git": { ${named}`);
+}
+
+function provedTree(repo) {
+  const dir = path.join(repo, '.coding-flow', 'runs');
+  const name = fs.readdirSync(dir).find((entry) => entry.endsWith('-verify.json'));
+  return JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')).provenance.git.treeToken;
+}
+
+test('pre-push runs npm test when an unparseable run file names the pushed tree', (t) => {
+  const { repo, counter } = setup(t);
+  verify(repo);
+  plantUnreadableRun(repo, `"treeToken": "${provedTree(repo)}"`);
+
+  const { code, output } = push(repo);
+  assert.equal(code, 0, output);
+  assert.doesNotMatch(output, /already proved/);
+  assert.match(output, /cannot be read and may be a verify of tree [0-9a-f]{12}/);
+  assert.equal(runs(counter), 2, 'the hook ran npm test');
+});
+
+test('pre-push runs npm test when an unparseable run file cannot tell its tree', (t) => {
+  const { repo, counter } = setup(t);
+  verify(repo);
+  plantUnreadableRun(repo, '');
+
+  const { code, output } = push(repo);
+  assert.equal(code, 0, output);
+  assert.doesNotMatch(output, /already proved/);
+  // Review round 2: it blocks every tree, and the hook says how to stop that.
+  assert.match(output, /cannot be read and may be a verify of every tree; it counts as a run that did not pass until it is repaired or removed \(`trash "\S+-verify\.json"`\)/);
+  assert.equal(runs(counter), 2, 'the hook ran npm test');
+});
