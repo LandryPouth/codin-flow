@@ -10,8 +10,9 @@
 //     done, for `vault export`.
 //
 // Findings are the sum over every review round; `proof` is "fresh" when the
-// land re-verified the merged result, "reused" when the target already held the
-// story (a land after a merged PR) and nothing was re-run; the duration runs
+// land re-verified the merged result, "reused" when nothing was re-run: the
+// target already held the story (a land after a merged PR), or the story's own
+// proof covered the landed tree (story 19-11); the duration runs
 // from the worktree's creation to the land.
 
 const fs = require("fs");

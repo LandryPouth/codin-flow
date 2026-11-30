@@ -1091,6 +1091,7 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
     story: getFlagValue("--story", null),
     dryRun: flags.has("--dry-run"),
     force: flags.has("--force"),
+    reverify: flags.has("--reverify"),
     cwd,
   });
 } else if (command === "vault") {
