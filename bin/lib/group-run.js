@@ -1,7 +1,7 @@
 "use strict";
 
 // Runs one shell command in its own process group, for `runValidationCommand` on
-// POSIX: `node group-run.js <graceMs> <command>`.
+// POSIX: `node group-run.js <graceMs> <channelFd|-> <command>`.
 //
 // `spawnSync` gives no pid until it returns, and its timeout kills the shell
 // alone: what the shell started is reparented and keeps running. This wrapper
@@ -9,8 +9,8 @@
 // Ctrl-C at the terminal reaches it; it starts the command with `detached`, which
 // gives the command a group of its own, and then:
 //
-// - forwards SIGINT, SIGHUP and SIGTERM to that group. A SIGTERM is also how the
-//   `spawnSync` timeout (or its output overflow) arrives: the group then gets
+// - forwards SIGINT, SIGHUP, SIGQUIT and SIGTERM to that group. A SIGTERM is
+//   also how the `spawnSync` timeout (or its output overflow) arrives: the group then gets
 //   `graceMs` to exit and is sent SIGKILL;
 // - does the same, unasked, once its parent is gone (ai-flow killed outright);
 // - exits as the command did: its exit code, or the same signal.
@@ -18,11 +18,25 @@
 // It holds no stdio of its own: the command inherits the pipes `spawnSync` reads,
 // so the output, and the wait for a background child still holding them, are
 // unchanged. A process that leaves the group itself (`setsid`, its own
-// `detached`) is out of reach.
+// `detached`) is out of reach. The command's group is not the terminal's
+// foreground group: a read from `/dev/tty` stops it (SIGTTIN), and Ctrl-Z is not
+// forwarded.
+//
+// `<channelFd>` is a pipe the command never sees (only fds 0-2 are passed on):
+// ai-flow opens fd 3; `-` means none, since an fd 3 nobody opened may be one of
+// Node's own. The wrapper writes `pgid <n>` there as soon as the command starts,
+// so ai-flow can stop the group itself when the wrapper is already gone (a
+// `server & echo started`: the shell exits, the wrapper with it, and the
+// background child keeps the pipes until the timeout). When the command dies by
+// a signal it writes `signal <name>` too, because the wrapper cannot die by every
+// signal itself: Node ignores SIGPIPE, and SIGUSR1 starts its inspector.
 
+const fs = require("fs");
 const { spawn } = require("child_process");
 
-const FORWARDED = ["SIGINT", "SIGHUP", "SIGTERM"];
+const FORWARDED = ["SIGINT", "SIGHUP", "SIGTERM", "SIGQUIT"];
+// Signals this process cannot die by: they are reported, and it exits 1.
+const UNDYING = ["SIGPIPE", "SIGUSR1"];
 const POLL_MS = 50;
 const PARENT_POLL_MS = 500;
 
@@ -47,12 +61,29 @@ function signalGroup(pgid, signal) {
   }
 }
 
+let channel = null;
+
+// Best effort: a channel ai-flow closed is not an error.
+function report(line) {
+  if (channel === null) {
+    return;
+  }
+  try {
+    fs.writeSync(channel, `${line}\n`);
+  } catch {
+    // No channel.
+  }
+}
+
 function exitAs(code, signal) {
   for (const each of FORWARDED) {
     process.removeAllListeners(each);
   }
   if (signal) {
-    process.kill(process.pid, signal);
+    report(`signal ${signal}`);
+    if (!UNDYING.includes(signal)) {
+      process.kill(process.pid, signal);
+    }
   }
   process.exit(code == null ? 1 : code);
 }
@@ -72,8 +103,9 @@ function stopGroup(pgid, graceMs, done) {
   }, POLL_MS);
 }
 
-function main([graceArg, command]) {
+function main([graceArg, channelArg, command]) {
   const graceMs = Number(graceArg) >= 0 ? Number(graceArg) : 2000;
+  channel = Number.isInteger(Number(channelArg)) && Number(channelArg) > 2 ? Number(channelArg) : null;
   const env = { ...process.env };
   delete env[SAVED_NODE_OPTIONS];
   if (process.env[SAVED_NODE_OPTIONS] !== undefined) {
@@ -81,6 +113,9 @@ function main([graceArg, command]) {
   }
   const child = spawn(command, [], { shell: true, detached: true, stdio: "inherit", env });
   const pgid = child.pid;
+  if (pgid) {
+    report(`pgid ${pgid}`);
+  }
   let stopping = false;
   const stop = (signal) => {
     if (stopping) {
@@ -91,7 +126,7 @@ function main([graceArg, command]) {
   };
 
   process.on("SIGTERM", () => stop("SIGTERM"));
-  for (const each of ["SIGINT", "SIGHUP"]) {
+  for (const each of ["SIGINT", "SIGHUP", "SIGQUIT"]) {
     process.on(each, () => signalGroup(pgid, each));
   }
   const parent = process.ppid;
@@ -113,4 +148,4 @@ if (require.main === module) {
   main(process.argv.slice(2));
 }
 
-module.exports = { SAVED_NODE_OPTIONS };
+module.exports = { SAVED_NODE_OPTIONS, groupAlive, signalGroup };

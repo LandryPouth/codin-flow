@@ -14,7 +14,7 @@ const { readConfig } = require("./config");
 const { readStoryPart, resolveProjectPath } = require("./story");
 const { readJson, selectFailureLines } = require("./util");
 const { defaultOf } = require("./rules-registry");
-const { SAVED_NODE_OPTIONS } = require("./group-run");
+const { SAVED_NODE_OPTIONS, groupAlive, signalGroup } = require("./group-run");
 
 function resolveStoryDir(story) {
   if (!story) {
@@ -317,10 +317,13 @@ function isUnattended() {
 // from it; its children still name it as their parent, and are found that way.
 // On POSIX the shell's children outlive it too, reparented to init, so the
 // command runs in a process group of its own under `group-run.js`: the timeout
-// sends the whole group SIGTERM, then SIGKILL after GROUP_GRACE_MS. The wrapper
-// stays in ai-flow's group and forwards SIGINT/SIGHUP/SIGTERM, so a Ctrl-C still
-// reaches the command; it also stops the group if ai-flow itself is killed. A
-// process that leaves the group itself (`setsid`) still escapes (story 36-06).
+// sends the whole group SIGTERM, then SIGKILL after GROUP_GRACE_MS — from the
+// wrapper, or from ai-flow when the wrapper had already exited (`stopLeftGroup`).
+// The wrapper stays in ai-flow's group and forwards SIGINT/SIGHUP/SIGQUIT/SIGTERM,
+// so a Ctrl-C still reaches the command; it also stops the group if ai-flow
+// itself is killed. A process that leaves the group itself (`setsid`) still
+// escapes, and the command is not the terminal's foreground job: a read from
+// `/dev/tty` stops it, Ctrl-Z is not forwarded (story 36-06).
 //
 // Windows never updates a process's parent id and reuses ids, so "names it as
 // parent" alone could kill an unrelated orphan whose dead parent once had that
@@ -444,20 +447,61 @@ function killTree(pid, started, ended, platform = process.platform, run = spawnS
 // On POSIX the command runs under `group-run.js`, in a process group of its own
 // that the wrapper stops whole on the timeout (see the comment above `killTree`).
 // NODE_OPTIONS is set aside for the command: it must not load into the wrapper.
-// Windows runs the command as it always did.
+// A CODING_FLOW_GROUP_NODE_OPTIONS already in the environment is dropped, so it
+// never becomes the command's NODE_OPTIONS. Windows runs the command as it
+// always did.
 const GROUP_GRACE_MS = 2000;
 const GROUP_RUN = path.join(__dirname, "group-run.js");
+const GROUP_CHANNEL_FD = 3;
+const GROUP_STDIO = ["pipe", "pipe", "pipe", "pipe"];
 
 function commandLine(command, env, platform = process.platform) {
   if (platform === "win32") {
     return [command, [], env];
   }
   const groupEnv = { ...(env || process.env) };
+  delete groupEnv[SAVED_NODE_OPTIONS];
   if (groupEnv.NODE_OPTIONS !== undefined) {
     groupEnv[SAVED_NODE_OPTIONS] = groupEnv.NODE_OPTIONS;
     delete groupEnv.NODE_OPTIONS;
   }
-  return [process.execPath, [GROUP_RUN, String(GROUP_GRACE_MS), command], groupEnv];
+  return [process.execPath, [GROUP_RUN, String(GROUP_GRACE_MS), String(GROUP_CHANNEL_FD), command], groupEnv];
+}
+
+// What the wrapper wrote on its channel: `pgid <n>` once the command started,
+// `signal <name>` if the command died by one.
+function readGroupChannel(text) {
+  const found = {};
+  for (const line of String(text || "").split("\n")) {
+    const [key, value] = line.split(" ");
+    if (key === "pgid" && Number.isInteger(Number(value)) && Number(value) > 1) {
+      found.pgid = Number(value);
+    } else if (key === "signal" && /^SIG[A-Z0-9]+$/.test(value || "")) {
+      found.signal = value;
+    }
+  }
+  return found;
+}
+
+// The wrapper stops the group on a timeout, but it may be gone already: a
+// `server & echo started` lets the shell, and the wrapper, exit while the
+// background child holds the pipes until the timeout. ai-flow then stops what is
+// left of the group itself: SIGTERM, `graceMs`, SIGKILL. A group id is not handed
+// out again while one member lives, so a group still answering is the command's.
+function stopLeftGroup(pgid, graceMs = GROUP_GRACE_MS) {
+  if (!pgid || !groupAlive(pgid)) {
+    return false;
+  }
+  signalGroup(pgid, "SIGTERM");
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + graceMs;
+  while (groupAlive(pgid) && Date.now() < deadline) {
+    Atomics.wait(pause, 0, 0, 50);
+  }
+  if (groupAlive(pgid)) {
+    signalGroup(pgid, "SIGKILL");
+  }
+  return true;
 }
 
 function runValidationCommand(
@@ -473,6 +517,7 @@ function runValidationCommand(
     encoding: "utf8",
     timeout: timeoutMs,
     maxBuffer: maxOutputBytes,
+    ...(args.length > 0 ? { stdio: GROUP_STDIO } : {}),
     ...(spawnEnv ? { env: spawnEnv } : {}),
   });
   // Taken before the kill: the duration is the command's, and the shell was dead
@@ -482,10 +527,16 @@ function runValidationCommand(
   const cap = 4000;
   const timedOut = Boolean(result.error && result.error.code === "ETIMEDOUT");
   const overflowed = Boolean(result.error && result.error.code === "ENOBUFS");
+  const channel = readGroupChannel(result.output && result.output[GROUP_CHANNEL_FD]);
   if (timedOut || overflowed) {
+    stopLeftGroup(channel.pgid);
     kill(result.pid, started, ended);
   }
-  const exitCode = result.status != null ? result.status : timedOut ? 124 : result.error ? 127 : 1;
+  // A signal the wrapper could not die by itself (SIGPIPE, SIGUSR1) is the
+  // command's all the same.
+  const status = channel.signal ? null : result.status;
+  const signal = channel.signal || result.signal;
+  const exitCode = status != null ? status : timedOut ? 124 : result.error ? 127 : 1;
 
   // `toolError` says "the harness could not observe this command", which is not
   // the same claim as "this command failed". Both block a verify — an unobserved
@@ -494,7 +545,7 @@ function runValidationCommand(
   const toolError = overflowed
     ? `output exceeded ${Math.round(maxOutputBytes / (1024 * 1024))} MB and could not be captured; ` +
       "the command's real exit code is unknown"
-    : !timedOut && result.error && result.status == null
+    : !timedOut && result.error && status == null
       ? `could not be executed (${result.error.code || result.error.message})`
       : null;
 
@@ -518,7 +569,7 @@ function runValidationCommand(
     // ledger is append-only.
     ...(ok ? {} : { failureLines: selectFailureLines(`${result.stdout || ""}\n${result.stderr || ""}`) }),
     // A signal kill has no exit status; the 1 above is a stand-in, not a result.
-    ...(result.signal ? { signal: result.signal } : {}),
+    ...(signal ? { signal } : {}),
     // Only for a caller that reads it right away (red-at-base); never written
     // to the evidence, which keeps the tails above.
     ...(keepOutput ? { output: `${result.stdout || ""}\n${result.stderr || ""}` } : {}),
@@ -691,6 +742,7 @@ module.exports = {
   killTree,
   commandLine,
   GROUP_GRACE_MS,
+  readGroupChannel,
   descendantsOf,
   CLOCK_TOLERANCE_MS,
   parseProcessList,

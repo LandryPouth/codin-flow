@@ -16,6 +16,7 @@ const { runValidationCommand, commandLine, GROUP_GRACE_MS } = require('../bin/li
 const POSIX = process.platform !== 'win32';
 const skip = POSIX ? false : 'POSIX process groups';
 const LIB = path.join(__dirname, '..', 'bin', 'lib', 'validation-run.js');
+const GROUP_RUN = path.join(__dirname, '..', 'bin', 'lib', 'group-run.js');
 // No coverage files from commands killed mid-run.
 const QUIET = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'NODE_V8_COVERAGE'));
 
@@ -51,11 +52,12 @@ function cleanup(pids) {
 
 // A node script that records its pid in <dir>/<name>.pid and runs until killed;
 // `ignoreTerm` makes it survive SIGTERM, so only the SIGKILL that follows ends it.
-function sleeper(dir, name, { ignoreTerm = false, onInt = null } = {}) {
+function sleeper(dir, name, { ignoreTerm = false, onInt = null, onQuit = null } = {}) {
   const file = path.join(dir, `${name}.pid`);
   const body = [
     ignoreTerm ? "process.on('SIGTERM',()=>{});" : '',
     onInt ? `process.on('SIGINT',()=>{require('fs').writeFileSync(${JSON.stringify(onInt)},'SIGINT');process.exit(130)});` : '',
+    onQuit ? `process.on('SIGQUIT',()=>{require('fs').writeFileSync(${JSON.stringify(onQuit)},'SIGQUIT');process.exit(131)});` : '',
     `require('fs').writeFileSync(${JSON.stringify(file)},String(process.pid));`,
     'setInterval(()=>{},1000);',
   ].join('');
@@ -78,6 +80,26 @@ test('a timed-out command leaves no process it started alive, by pid', { skip },
     assert.equal(result.exitCode, 124);
     assert.equal(pids.length, 3, `every process recorded its pid before the timeout: ${pids}`);
     const gone = await until(() => pids.every((pid) => !alive(pid)), 5000);
+    assert.ok(gone, `still alive after the timeout: ${pids.filter(alive).join(', ')}`);
+  } finally {
+    cleanup(pids);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The shell exits at once, and the wrapper with it; the background child keeps
+// the pipes open, so `spawnSync` waits for the timeout and then signals a wrapper
+// that is already gone. ai-flow stops what is left of the group itself.
+test('a background child that keeps the pipes after the shell exited is stopped on the timeout', { skip }, async () => {
+  const dir = tmp();
+  let pids = [];
+  try {
+    const result = runValidationCommand(`${sleeper(dir, 'server', { ignoreTerm: true })} & echo started`, { timeoutMs: 1500, env: QUIET });
+    pids = pidsIn(dir);
+    assert.equal(result.timedOut, true);
+    assert.match(result.stdoutTail, /started/);
+    assert.equal(pids.length, 1, 'the background child recorded its pid before the timeout');
+    const gone = await until(() => pids.every((pid) => !alive(pid)), 3000);
     assert.ok(gone, `still alive after the timeout: ${pids.filter(alive).join(', ')}`);
   } finally {
     cleanup(pids);
@@ -161,6 +183,38 @@ test('a command that finishes keeps its output, exit code and signal', { skip },
   }
 });
 
+// Node ignores SIGPIPE and starts its inspector on SIGUSR1: the wrapper cannot die
+// by them, so it passes the signal on to ai-flow instead.
+test('a command killed by SIGPIPE or SIGUSR1 keeps its signal', { skip }, () => {
+  for (const command of ['kill -PIPE $$', 'kill -USR1 $$']) {
+    const direct = spawnSync(command, [], { shell: true, encoding: 'utf8', env: QUIET });
+    const result = runValidationCommand(command, { env: QUIET });
+    assert.ok(direct.signal, `the shell itself died by a signal: ${command}`);
+    assert.equal(result.signal, direct.signal, command);
+    assert.equal(result.exitCode, 1, command);
+    assert.equal(result.ok, false, command);
+    assert.equal(result.stderrTail, direct.stderr, command);
+  }
+});
+
+// Ctrl-\ reaches the terminal's foreground group: the wrapper, not the command.
+test('a SIGQUIT to the wrapper reaches the command', { skip }, async () => {
+  const dir = tmp();
+  const marker = path.join(dir, 'quit');
+  const wrapper = spawn(process.execPath, [GROUP_RUN, '2000', '-', `${sleeper(dir, 'handler', { onQuit: marker })} & wait`], { stdio: 'ignore', env: QUIET });
+  let pids = [];
+  try {
+    assert.ok(await until(() => pidsIn(dir).length === 1, 10000), 'the command did not start');
+    pids = pidsIn(dir);
+    process.kill(wrapper.pid, 'SIGQUIT');
+    assert.ok(await until(() => fs.existsSync(marker), 5000), 'the command never received the SIGQUIT');
+    assert.ok(await until(() => pids.every((pid) => !alive(pid)), 5000), `still alive after SIGQUIT: ${pids.filter(alive).join(', ')}`);
+  } finally {
+    cleanup([...pids, wrapper.pid]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a command is timed as itself: not cut short, not held past its end', { skip }, () => {
   const result = runValidationCommand('node -e "setTimeout(()=>{},600)"', { timeoutMs: 20000, env: QUIET });
   assert.equal(result.ok, true);
@@ -177,6 +231,22 @@ test('NODE_OPTIONS reaches the command and not the wrapper around it', { skip },
     const result = runValidationCommand('node -e "process.stdout.write(process.env.NODE_OPTIONS ? \'set\' : \'unset\')"', { env });
     assert.equal(result.stdoutTail, 'preloaded;set');
     assert.equal(result.ok, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an inherited CODING_FLOW_GROUP_NODE_OPTIONS never becomes the command\'s NODE_OPTIONS', { skip }, () => {
+  const dir = tmp();
+  try {
+    const preload = path.join(dir, 'preload.js');
+    fs.writeFileSync(preload, "process.stdout.write('preloaded;');\n");
+    const env = { ...QUIET, CODING_FLOW_GROUP_NODE_OPTIONS: `--require ${preload}` };
+    delete env.NODE_OPTIONS;
+    const result = runValidationCommand('node -e "process.stdout.write(process.env.NODE_OPTIONS ? \'set\' : \'unset\')"', { env });
+    assert.equal(result.stdoutTail, 'unset');
+    const [, , groupEnv] = commandLine('npm test', env, 'linux');
+    assert.equal(groupEnv.CODING_FLOW_GROUP_NODE_OPTIONS, undefined);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
