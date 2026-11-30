@@ -98,3 +98,12 @@ shrinks to 36-01's own commit.
 All ten new criterion tests were red on the pre-change tree (a copy of HEAD with
 the new test files) and are green after; the controls pass on both.
 
+
+## Review findings
+
+### Round 1 — FAIL (lens: can a proof still be reused when it should not be?)
+
+- [ ] **P1 — an unreadable verify in the story worktree does not block reuse.** `reusableStoryProof` / `targetRanTree` call `unreadableRunsOf` only on the target. With `.coding-flow/runs/` gitignored (this repo's default), a later red-but-unparseable verify of tree T in the story worktree is skipped and the earlier green one reused (reproduced: land printed `re-verify skipped`). Fix: `reusableStoryProof` returns null when `unreadableRunsOf(storyRoot, tree, policy)` is non-empty; land test with `ignoreRuns: true` planting the file in the story worktree; docs/CHANGELOG mention the story worktree's runs.
+- [ ] **P3 — the duplicate-token rule has no test** (mutation `values.size >= 1` survives). Add a judgeTree case with two different `treeToken` values, the first another tree.
+- [ ] **P3 — a ledger entry can vouch for a file now corrupt and naming another tree.** Treat an unreadable file that has a ledger entry as "cannot tell".
+- [ ] **P3 — land says nothing when an unreadable file forces a re-verify.** Log the file, as pre-push does.
