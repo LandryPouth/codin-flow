@@ -42,6 +42,8 @@ const USAGE = `  ai-flow init [--target claude|codex|gemini|opencode|antigravity
   ai-flow docs check [--json] [--changed <base>] [paths...]   (backticked paths, npm/pnpm scripts and links a doc names that no longer resolve)
   ai-flow ci init [--force] [--dry-run]
   ai-flow plugin sync|check [--json] [--dry-run]
+  ai-flow serve [--port <n>] [--dry-run] -- <command…>   (its port on 127.0.0.1, {port}/{host} in the command; stopped on worktree remove/land)
+  ai-flow serve --list [--json]   (every server ai-flow serve recorded in this repository's checkouts)
   ai-flow worktree add <name>|--story <path> [--from ref] [--deps install|link|skip] [--dry-run]
   ai-flow worktree list
   ai-flow worktree remove <name> [--force] [--dry-run]

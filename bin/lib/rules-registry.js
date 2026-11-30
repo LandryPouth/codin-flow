@@ -48,6 +48,7 @@ const RULES = [
   { key: "docs.check.exclude", file: "config", scope: "project", default: [], noun: "globs", story: "26-03", doc: "Docs left out of `docs check`." },
   { key: "scan.exclude", file: "config", scope: "project", default: [], noun: "globs", story: "29-01", doc: "Paths `ai-flow scan` and verify's scan leave out." },
   { key: "docs.check.ignorePaths", file: "config", scope: "project", default: [], noun: "globs", story: "26-03", doc: "Missing paths `docs check` never reports." },
+  { key: "serve.ports", file: "config", scope: "project", default: "3100-3199", story: "35-02", cap: "`low-high` or one port, within 1-65535; anything else reads as the default", doc: "The ports `ai-flow serve` picks from, from each checkout's stable slot." },
   { key: "ideas.markers", file: "config", scope: "project", default: [], noun: "markers", story: "28-01", cap: "a list of non-empty strings, else none", doc: "Code markers `ai-flow ideas scan` turns into ideas." },
 
   // .coding-flow/harness.json

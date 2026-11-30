@@ -52,7 +52,9 @@ function getFlagValue(name, fallback = null) {
 
 // `<command> --help` answers from the usage table and exits before anything
 // else loads or runs: asking for help once ran the install it was asked about.
-if (command !== "help" && args.slice(1).some((arg) => arg === "--help" || arg === "-h")) {
+// What follows `--` belongs to another program (`serve -- next dev --help`).
+const ownArgs = args.indexOf("--") === -1 ? args.slice(1) : args.slice(1, args.indexOf("--"));
+if (command !== "help" && ownArgs.some((arg) => arg === "--help" || arg === "-h")) {
   const usage = require("./lib/usage").usageFor(command);
 
   if (usage) {
@@ -68,6 +70,17 @@ if (command !== "help" && args.slice(1).some((arg) => arg === "--help" || arg ==
 // than falling through to the dispatch chain below.
 if (command === "guard") {
   require("./lib/guard").guardCommand({ getFlagValue, flags });
+  return;
+}
+
+// `serve` runs another program in the foreground: its arguments are its own
+// (they are never read as ai-flow flags), and it exits with that program's code.
+if (command === "serve") {
+  require("./lib/serve")
+    .serveCli(commandArgs, { cwd: process.cwd(), projectRoot: require("./lib/context").cwd })
+    .then((code) => {
+      process.exitCode = code;
+    });
   return;
 }
 
