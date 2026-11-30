@@ -88,3 +88,13 @@ user sees changes).
 Runs: `test/ship-story.test.js` 52/52; `protect`, `ship-before-deploy`,
 `release-script`, `doctor-recovery` 67/67; `complexity`, `layering`,
 `rules-registry` 54/54; `check-lock-exit-reachability` OK.
+
+## Review findings
+
+### Round 1 — PASS (lens: is the fake faithful to GitHub, do the tests prove the watch?)
+
+Shapes and enums match GitHub's GraphQL schema; 11/11 `rollupBucket` mutations killed; the DIRTY/BLOCKED messages match gh 2.106.0's strings. Fix before land, then a focused confirmation:
+
+- [ ] **P2 — an already-merged PR: the fake refuses, gh warns and exits 0** (`fake-gh:130`, test near `ship-story.test.js:1150`): gh prints `! Pull request <repo>#<n> was already merged` and returns early (exit code not observed — say so). Fix: stderr warning, exit 0, no second merge recorded; test and criterion 4 follow.
+- [ ] **P3 — the CLOSED message is invented** (`fake-gh:131`): gh has no local check; neutral wording, marked unverified in Decisions.
+- [ ] **P3 — BEHIND is let through without `--auto`** (`fake-gh:133-136`): gh refuses with `the head branch is not up to date with the base branch`; add it.
