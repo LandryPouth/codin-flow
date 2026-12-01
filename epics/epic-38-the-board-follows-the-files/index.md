@@ -61,12 +61,14 @@ changes for a project that never runs `ai-flow board init`.
 **Out**
 
 - A daemon, a `--loop` flag, a webhook, a listening port.
-- Deleting or archiving any card (the prototype's `tidy`): follow-up.
-- Epic cards with a story checklist, acceptance criteria as card checklists,
-  status labels other than the epic label and `blocked`: follow-up.
-- Moving the prototype boards' existing cards onto the story-id model:
-  `flow-trello` keeps running them until a project is moved by hand. Their
-  lists are adopted by `board init` (s7).
+- Deleting or closing any card. Cards a human validated long ago move to an
+  Archived list (s8), never closed.
+- Status labels other than `current`, `blocked` and `feedback`: follow-up.
+- Prototype cards outside the model (a human action with no `ai-flow todo`
+  id): left untouched. The prototype's boards themselves are adopted
+  (`board init --adopt`, s7) and their `NN-MM · ` / `ENN · ` cards updated in
+  place (s2, s8), so the prototype can be deleted once binah-shelf's board
+  moved.
 - Any provider other than Trello (the command is named `board` so a second
   provider does not rename it, but none is planned).
 - A skill, now or later (the maintainer, 2026-12-01: "on a peu de skills pour une
@@ -82,7 +84,7 @@ proof → a human comments → the comment becomes feedback in the story file �
 
 ```text
 s1
-├── s2 ── s3 ── s6
+├── s2 ── s3 ── s6 ── s8
 ├── s4 ── s5
 └── s7
 ```
@@ -91,7 +93,7 @@ s2, s3 and s6 all edit the sync module (`bin/lib/board-sync.js`): a chain,
 never in parallel. s4 and s5 touch the watch module, `story-brief.js` and
 `next.js`, none of the sync files: the s4 → s5 branch runs beside s2 once s1
 has landed. s3 reads the PR list s2 fetches; s6 runs last only because it
-shares s2's file. s7 touches `init`, the `flow-setup` skill and `board init`'s
+shares s2's file; s8 too (epic cards, archive moves, language). s7 touches `init`, the `flow-setup` skill and `board init`'s
 list set, none of the sync or watch files: it runs beside them once s1 has
 landed.
 
@@ -104,6 +106,7 @@ landed.
 5. [story-38-05-next-ranks-what-you-said](story-38-05-next-ranks-what-you-said/story.md) — open human feedback ranks in `next`, shows in `status --json`, and is carried by `story brief` *(STANDARD)*
 6. [story-38-06-your-prerequisites-are-the-todo-list](story-38-06-your-prerequisites-are-the-todo-list/story.md) — the prerequisites column is `ai-flow todo`, one way; a closed item leaves for Done, never deleted *(STANDARD)*
 7. [story-38-07-setup-asks-for-a-board](story-38-07-setup-asks-for-a-board/story.md) — greenfield `init` and `/flow-setup` ask once whether to follow the project on a board (no skill); an Ideas list with its rules, `board idea` / `board ideas`, `/flow-plan` rereads it; `board init` adopts an older board's missing lists *(STANDARD)*
+8. [story-38-08-the-board-reads-as-a-roadmap](story-38-08-the-board-reads-as-a-roadmap/story.md) — one card per epic with its stories, validated cards move to Archived (never closed), the board's text in the reader's language (`trello.language`: en, fr) *(STANDARD)*
 
 ## Decisions
 
@@ -143,6 +146,13 @@ landed.
   run, 2026-12-01). One card per idea; `/flow-plan` rereads the list at each
   epic planning; a kept idea becomes a story, a refused one keeps its reason;
   both leave for Done, never archived.
+- **What a reader who never opens the code needs is on the card** (the
+  prototype's lesson, 2026-12-01): acceptance criteria as a checklist ticked
+  from the file (s3), « How to check » and « Risks » from the Result (s3), a
+  `feedback` label and a `🤖 Done` reply derived from the feedback line (s4),
+  epic cards and an Archived list (s8), the text in their language (s8).
+  Eight stories, one over the soft cap: s8 is the one to split off into a
+  follow-up epic if the run wants a smaller epic.
 - **Severity follows the review findings shape**: `P0`–`P3`, a leading `P1`
   in the comment sets it, default `P2`; the line is a checkbox like a review
   finding, so the existing readers tick and count it the same way.

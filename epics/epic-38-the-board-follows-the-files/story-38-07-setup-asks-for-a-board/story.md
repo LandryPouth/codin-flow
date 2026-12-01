@@ -45,11 +45,24 @@ run, or a human's, wait there until a planning keeps or drops them.
       it, then it adds the missing lists (Ideas included) and the how-to card,
       renames and moves nothing, and reports what it added; a second run adds
       nothing.
+- [ ] Given a board the maintainer's prototype made (its ids in
+      `~/.config/trello/projects/<project>.json`, ids only, no secret), when
+      `ai-flow board init --adopt <board url or id>` runs, then the board's
+      state file records that board, its lists are mapped by the prototype's
+      keys (`todo`, `doing`, `ai`, `human`, `done`, `actions`, `ideas`,
+      `epics`, `archive`) or by name, the missing ones are added, and the
+      next `board sync` updates its story and epic cards in place (38-02,
+      38-08); nothing is renamed, moved or deleted by the adoption itself.
+
+## Human to-do
+
+- [ ] (before: later) Once binah-shelf's board is adopted and one `board sync`
+      and one `board watch` ran clean on it: delete the prototype with `trash`
+      (`~/.claude/skills/trello-flow`, `~/.local/bin/flow-trello`) and the
+      Trello lines of the personal `epic-run` skill.
 
 ## Out of scope
 
-- Moving the prototype's existing cards onto the story-id model (38's
-  out-of-scope line still holds for cards; only the lists are adopted).
 - Archiving idea cards: they go to Done, like closed prerequisites.
 
 ## Commands
