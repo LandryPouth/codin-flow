@@ -381,7 +381,7 @@ test('proved --hook pre-push: a tag on a commit only a fetched remote holds is n
 
   // A colleague's clone pushes a commit to their own remote; this repo fetches it.
   const colleague = path.join(base, 'colleague');
-  sh(base, 'git', ['clone', '-q', path.join(base, 'origin.git'), colleague]);
+  sh(base, 'git', ['clone', '-q', '-b', 'main', path.join(base, 'origin.git'), colleague]);
   sh(colleague, 'git', ['config', 'user.email', 'c@example.com']);
   sh(colleague, 'git', ['config', 'user.name', 'C']);
   fs.writeFileSync(path.join(colleague, 'feature.txt'), 'theirs\n');
