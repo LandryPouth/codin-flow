@@ -12,6 +12,7 @@ const USAGE = `  ai-flow init [--target claude|codex|gemini|opencode|antigravity
   ai-flow todo [--all] [--json]   (read-only: counts first, before-deploy items, the rest summarised)
   ai-flow todo done <id> [--dry-run]  (ticks that one checkbox, nothing else)
   ai-flow todo drop <id> --reason "why" [--dry-run]  (sets it aside: ticked, dated, the reason kept)
+  ai-flow story brief <story-dir>|--story <path> [--budget N] [--json]   (read-only: the handoff a fresh implementer starts a fix round from)
   ai-flow notify <event> --summary "text" [--story path] [--next command] [--report path]   (sends one event to the notify.command of your user config)
   ai-flow ideas [--json]   (what the repo names as next, with each ledger line's status)
   ai-flow ideas scan [--dry-run]   (appends it to docs/ideas.md)
@@ -98,6 +99,7 @@ const FLAGS = {
   uninstall: ["--global", "--dry-run", "--force", "--json", "--target", "--help", "-h"],
   // Read-only, but its one flag is easy to mistype into an empty-looking answer.
   todo: ["--json", "--all", "--dry-run", "--reason", "--help", "-h"],
+  story: ["--story", "--budget", "--json", "--help", "-h"],
   // Writes outside the repository: a mistyped flag must not run the write.
   vault: ["--adopt", "--dry-run", "--json", "--help", "-h"],
   ideas: ["--json", "--dry-run", "--help", "-h"],

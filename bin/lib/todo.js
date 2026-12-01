@@ -175,11 +175,13 @@ function frontMatter(lines) {
 //   nested items are in `children` (and in the list too, with depth > 0);
 // - `{ type: "prose", text, lines, headings }`: a paragraph (blockquote markers
 //   stripped), its lines kept one by one;
-// `headings` is the stack of headings the block sits under.
+// `headings` is the stack of headings the block sits under. The result's own
+// `headings` lists every heading in file order, `{ level, text, line }`, empty
+// sections included (a block only shows the headings that hold something).
 function scanMarkdown(content) {
   const all = content.replace(/^\uFEFF/, "").split(/\r?\n/);
   const front = frontMatter(all);
-  const state = { blocks: [], headings: [], fence: null, comment: false, afterBlank: true, inIndentedCode: false, listStack: [], last: null };
+  const state = { blocks: [], headings: [], allHeadings: [], fence: null, comment: false, afterBlank: true, inIndentedCode: false, listStack: [], last: null };
 
   for (const [offset, raw] of all.slice(front.length).entries()) {
     // 1-based line in the file, kept on each block so a checkbox can be ticked
@@ -214,7 +216,7 @@ function scanMarkdown(content) {
     state.afterBlank = false;
   }
 
-  return { frontMatter: front.fields, blocks: state.blocks };
+  return { frontMatter: front.fields, blocks: state.blocks, headings: state.allHeadings };
 }
 
 // HTML comments (`<!-- … -->`, over several lines too) are not content, like
@@ -294,6 +296,7 @@ function consumedAsCodeOrBlank(state, line) {
 function openHeading(state, heading) {
   const level = heading[1].length;
   state.headings = [...state.headings.filter((entry) => entry.level < level), { level, text: heading[2].trim() }];
+  state.allHeadings.push({ level, text: heading[2].trim(), line: state.lineNo });
   state.listStack = [];
   state.last = null;
   // An indented code block may follow a heading directly.

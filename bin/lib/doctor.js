@@ -608,8 +608,35 @@ function checkHumanTodos(errors, warnings) {
   }
 }
 
+// Story 31-01: a fix round starts from `ai-flow story brief`, which reads the
+// latest round's findings as checkbox lines. An unfinished story whose latest
+// round holds findings only as prose (or plain `- P1 …` bullets) gives the
+// brief nothing to hand over. A finished story will not get another fix round,
+// so its older prose is left alone.
+function checkReviewFindings(warnings) {
+  const { FINISHED_STATUSES, storyPartPath } = require("./story");
+  const { readFindings, latestRound } = require("./story-brief");
+
+  for (const epic of listEpicsQuietly()) {
+    for (const story of epic.stories.filter((entry) => !FINISHED_STATUSES.has(entry.status))) {
+      const file = storyPartPath(path.join(cwd, story.path), "plan");
+      const round = fs.existsSync(file) ? latestRound(readFindings(fs.readFileSync(file, "utf8"))) : null;
+
+      if (round && round.findings.length === 0 && round.prose > 0) {
+        const rel = path.relative(cwd, file).split(path.sep).join("/");
+        warnings.push({
+          code: "review_findings_prose",
+          file: rel,
+          message: `${rel}: round ${round.number} of \`## Review findings\` has its findings as prose, so \`ai-flow story brief\` reads none — write each as a checkbox line, \`- [ ] P1 <file:line> — <what> — fix: <how>\``,
+        });
+      }
+    }
+  }
+}
+
 // What `doctor` reads from the epics on disk: size, numbering, story links, the
-// index, the human to-dos, and the docs' stale references (story 26-03).
+// index, the human to-dos, the review findings, and the docs' stale references
+// (story 26-03).
 function checkEpicFiles(warnings, errors = []) {
   checkOversizedEpics(warnings);
   checkDuplicateNumbering(warnings);
@@ -617,6 +644,7 @@ function checkEpicFiles(warnings, errors = []) {
   checkStoryLinks(warnings);
   checkEpicIndex(warnings);
   checkHumanTodos(errors, warnings);
+  checkReviewFindings(warnings);
   checkStaleDocs(warnings);
 }
 
@@ -965,6 +993,7 @@ function collectMinimalReport({ strict = false } = {}) {
   checkStoryLinks(warnings);
   checkEpicIndex(warnings);
   checkHumanTodos(errors, warnings);
+  checkReviewFindings(warnings);
   checkStaleDocs(warnings);
 
   return {
