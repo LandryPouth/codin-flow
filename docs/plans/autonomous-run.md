@@ -139,7 +139,7 @@ Lane B: 19-05 fixers before the checks → 26-02 `ai-flow todo` (reader half) �
 - [x] 19-05 fixers run before the checks — re-scoped after 4 rounds; new series 4 rounds (P1 2/1/1/0), landed, re-proved, review captured
 - [x] 19-10 the fixers test holds under load (from the flaky harness-fixers runs: index copy newer than the index) — 2 rounds (P1 1/0), landed, re-proved, review captured
 - [x] 26-02 `ai-flow todo` (reader half; notify half after 24-02) — 4 rounds (P1 1/1/1/0), landed, re-proved, review captured
-   - [ ] 28-01 — PR #73 open, auto-merge armed
+   - [x] 28-01 — PR #73, merged
 - [x] 19-08 a reformatted test is not a stronger test — STRICT; series 1: 4 rounds (P1 every round) → re-scoped to a monotonic gate (efede92 verdict first); series 2: P1 1/1/0/0; landed, re-proved, review captured
 - [x] 19-09 a failed review is cleared by a review (maintainer request 2026-11-24) — 1 review round (0 P1, 8 P2 fixed), landed, re-proved, review captured
 - [x] 13-14 a deletion is a structural signal (QUICK; from 17-01's review) — landed, re-proved, review captured
@@ -149,25 +149,25 @@ Lane B: 19-05 fixers before the checks → 26-02 `ai-flow todo` (reader half) �
 - [x] 34-02 `next` answers in seconds (bethl: >110 s) — in parallel with 34-01 (disjoint files) — PR #68, auto-merged 2026-11-26 (bethl `next` 124 s → ~3 s)
 - [ ] **Remote work and notifications (maintainer, 2026-11-28): NEXT free agent slots, ahead of 19-11, one at a time** — the maintainer now drives agents from the herdr TUI on Linux and from herdr-mobile (Android) over Tailscale SSH, and wants unattended work to reach the phone. All three touch `bin/lib/worktree.js` (land/remove path): never in parallel with each other, nor with another story touching `releaseWorktree` or `worktreeLand`.
    - [x] 35-01 worktrees show in Herdr — PR #70, auto-merged 2026-11-28 (5 fake-herdr tests skipped on Windows: the fake is a POSIX script)
-   - [ ] 26-10 notifications reach you before the factory (STANDARD; split from 26-02, creates `machine-config.js`, `ai-flow notify`, `story.landed`)
-   - [ ] 35-02 a served app has an address (STRICT; `ai-flow serve` pulled out of 24-01)
+   - [x] 26-10 notifications reach you before the factory (STANDARD; split from 26-02, creates `machine-config.js`, `ai-flow notify`, `story.landed`) — PR #85, merged
+   - [x] 35-02 a served app has an address (STRICT; `ai-flow serve` pulled out of 24-01) — PR #89, merged
    - [ ] 35-03 the address reaches your tailnet (after 26-10 and 35-02; opt-in, never Funnel)
-   - [ ] 35-04 a removed worktree leaves Herdr — any route (`git worktree remove`, a deleted folder); added by the maintainer 2026-11-29, next free slot
-- [ ] 19-11 one tree is proved once (from this run, 2026-11-25: land skips its re-verify on a fast-forward; flow-run stops running the suite before verify) — next free agent slot
-- [ ] 29-01 `ai-flow scan`
+   - [x] 35-04 a removed worktree leaves Herdr — any route (`git worktree remove`, a deleted folder) — PR #83, merged
+- [x] 19-11 one tree is proved once (from this run, 2026-11-25: land skips its re-verify on a fast-forward; flow-run stops running the suite before verify) — PR #81, merged
+- [x] 29-01 `ai-flow scan` — PR #74, merged
 - [x] 29-04 commands built to evade the guard (after 29-03; from its reviews) — 5 series; claim narrowed in series 5 (pieces joined only when they are the code's only literals); PR auto-merge
 - [x] 29-08 auto-merge waits for the checks — PR #67, auto-merged; — the tool protects the base (maintainer, 2026-11-25); STRICT, in series 2
-- [ ] 29-09 each story ships itself — `ship` setting, `"ship": "story"` here (after 29-08)
+- [x] 29-09 each story ships itself — `ship` setting, `"ship": "story"` here (after 29-08) — PR #79, merged
 
 ### Wave 2c — what the cap left (epic 36) · alongside wave 2a, in the free slots (orchestrator, 2026-11-29)
 
 These are the follow-ups of the review cap on 19-11, 29-01 and 29-09, and two defects the wave hit. The files are disjoint, so the stories run in parallel, without taking the slot of a wave 2a story.
 
-- [ ] 36-01 a proof check that cannot read fails closed (STRICT)
-- [ ] 36-02 a regex does not stretch a function
-- [ ] 36-03 the scan is quiet on ordinary code
+- [x] 36-01 a proof check that cannot read fails closed (STRICT) — PR #91, merged
+- [x] 36-02 a regex does not stretch a function — PR #84, merged
+- [x] 36-03 the scan is quiet on ordinary code — PR #86, merged
 - [ ] 36-04 the fake gh answers like GitHub
-- [ ] 36-05 the suite holds under load
+- [x] 36-05 the suite holds under load — PR #90, merged
 
 ### Wave 2e — the machine is shared (19-03, 19-12) · right after release 0.16.0, before the rest of epic 31 lands (maintainer, 2026-11-30)
 
@@ -196,10 +196,11 @@ briefed from the story files (findings as checkbox lines under `## Review findin
 
 Order: 31-01 (walking skeleton) → 31-02 ‖ 31-03 ‖ 31-04 (disjoint files); the old 31-04 (cost report) moved to epic 32 (32-01), the number is reused for story archiving (maintainer, 2026-11-25)
 
-- [ ] 31-01 a fix round starts from a brief
-- [ ] 31-02 the reviewer reads one pack
+- [x] 31-01 a fix round starts from a brief — PR #93, merged
+- [x] 31-02 the reviewer reads one pack — PR #94, merged
 - [x] 31-04 a finished story leaves the checkout — PR #72, auto-merged 2026-11-29
-- [ ] 31-03 an open promise is split before code
+- [x] 31-03 an open promise is split before code — PR #95, merged
+- [x] 31-05 a tree is tested once, and a nit costs no round (added 2026-11-30 from the binah-shelf run) — PR #96, merged
 
 ### Wave 2a′ — the maintainer's bench (epic 32) · right after epic 31, before 2b (maintainer, 2026-11-25) · no npm release (evals/ only)
 
@@ -436,3 +437,18 @@ Lane B (the run's own friction first): 18-02 proof survives the land →
   `ai-flow todo`, human comments back as `## Human feedback`. Queued as wave 2f,
   paused with the rest of the backlog during the binah-shelf pause; never
   before wave 2e.
+- 2026-12-01 — release 0.17.0 cut on develop (epic 31 + all of wave 2; 0.16.0
+  was never published on its own and sits inside 0.17.0's notes). The run is
+  PAUSED for the binah-shelf pause (from 2026-11-30, about two weeks): no new
+  story starts. Waiting on the maintainer: `npm publish` (0.17.0), then
+  `npm run release`. Resume with wave 2e (19-03, 19-12), then order 2f, 2a′,
+  2a″, 2b and 2d. Follow-ups noted at the pause:
+  - 19-11: the Windows run id carries a CRLF in one path (seen in CI, not
+    reproduced locally) — check `tree-proved` on Windows.
+  - 31-02 nits (plan.md, known limits of the per-hunk name reading) and 31-03
+    nits (verbs that run, escaped words, the finding-silencing line).
+  - A verify once failed with node's "Could not report code coverage.
+    SyntaxError: Unexpected end of JSON input" and 0 failing tests (31-02's
+    land, 2026-12-01); a re-run passed. If it recurs, make `verify` read a
+    coverage-report failure apart from a red suite.
+  - 36-04 the fake gh answers like GitHub — still open.
