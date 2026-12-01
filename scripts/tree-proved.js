@@ -8,12 +8,14 @@
 // lines on stdin and exits 0 only when every pushed commit is HEAD, the working
 // tree is clean, and the last verify recorded here with exactly this tree token
 // and this policy fingerprint is green. Exit 1 otherwise, which runs the suite
-// as before. Prints why on stdout either way.
+// as before. A push of tags only, each on a commit a remote-tracking branch of
+// the remote (the hook's "$1", this script's first argument) already holds, is
+// proved too: it adds no code. Prints why on stdout either way.
 
 const { judgeTree, provedVerdict, describe } = require("../bin/lib/proved");
 
 function main() {
-  const verdict = provedVerdict(process.cwd(), "pre-push");
+  const verdict = provedVerdict(process.cwd(), "pre-push", undefined, process.argv[2] || null);
   console.log(describe(verdict));
   process.exit(verdict.proved ? 0 : 1);
 }

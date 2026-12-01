@@ -177,6 +177,8 @@ The maintainer pauses their other projects by hand when a suite needs the machin
 - [ ] 19-12 the machine learns its limits (after 19-03)
 - [ ] 19-13 heavy work goes through the slot, once (after 19-03; beside 19-12)
 - [ ] 19-14 light runs share, heavy runs wait in sight (after 19-12)
+- [ ] 19-15 a favorite project goes first, in turn (after 19-03)
+- [ ] 19-16 no server idles while its run waits (after 19-03)
 
 19-13 and 19-14 (added 2026-12-01) close what the slot alone leaves open: the
 guard steers heavy commands into `ai-flow heavy`, one tree is proved once, light
@@ -477,3 +479,15 @@ Lane B (the run's own friction first): 18-02 proof survives the land →
   32-03, 32-04, 37-05) and a rule line to the indexes of epics 21, 23 and 32
   ([design decision 19](../design-decisions.md#19-the-vault-is-optional)).
   Planning only, no code; the run stays paused.
+- 2026-12-01 — maintainer accepted the vault proposals
+  `heavy-favorite-project` and `no-idle-servers-while-queued` for epic 19.
+  19-03 (11 criteria) and 19-14 (9 criteria, three outcomes) are at their
+  size, so both go to new stories: 19-15 (an optional favorite project,
+  weighted — 2 slots in a row, a run of another project waiting 20 min goes
+  next, never interrupting a running command; `ai-flow machine favorite
+  <dir>|none`) and 19-16 (`ai-flow heavy --serve <name>` starts declared
+  servers through `ai-flow serve` once the slot is granted and stops them
+  when the run ends; `ai-flow machine` flags a dev port listening while a
+  run of the same checkout waits). They replace the interim
+  `~/.local/bin/heavy --favorite` and the global rule's no-idle-servers line.
+  Wave 2e is now 19-03, 19-12 to 19-16. Planning only, no code.

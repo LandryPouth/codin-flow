@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Fixed
+
+- **A tag push tests nothing new** (story 36-07). `ai-flow proved --hook pre-push`, and this repository's pre-push, now prove a push that holds only tags (`git push origin v0.17.0`, as `npm run release` does) when each tag, lightweight or annotated, points at a commit a remote-tracking branch already holds: `tag v0.17.0 points at 950bcf2, already on origin/main: nothing new to test`, and the suite is not run again. The working tree does not count (a tag pins a commit). The hook names the remote it pushes to, `ai-flow proved --hook pre-push --remote "$1" || npm test` (this repository's hook passes `"$1"` too), and only that remote's branches count, matched exactly (`origin/main` is named, never `origin/HEAD`); without `--remote` a tag-only push gets the branch rules, so a branch only fetched from another remote never vouches for a commit. An empty `--remote` is refused. A tag pushed with a branch, to a branch ref, or on a commit no branch of that remote holds keeps the branch rules.
+
 ## [0.17.0] - 2026-12-01
 
 The run spends its tokens on work. Epic 31 cuts what an agent-driven run re-reads and re-runs: a fix round starts from a deterministic brief (`ai-flow story brief`), a reviewer starts from one bounded pack (`ai-flow review pack`), `doctor` flags an open STRICT promise before code, a finished story leaves the checkout, and a tree proved green by `verify` is not tested again by your hooks (`ai-flow proved`); a review round with only P3 findings is a pass.

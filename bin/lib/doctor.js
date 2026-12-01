@@ -423,7 +423,8 @@ function checkReleaseTag(warnings) {
 // or .git/hooks) and warn when one runs a validation command that `ai-flow proved`
 // does not gate. A warning only: the hook is the user's.
 //
-// Gated means the line reads `ai-flow proved --hook <this hook> || <command>`:
+// Gated means the line reads `ai-flow proved --hook <this hook> || <command>`
+// (other flags on the proved call, such as pre-push's `--remote "$1"`, allowed):
 // `proved; npm test` still runs the suite, a proved call with no --hook judges
 // the working tree only, and another hook's rules are not this hook's. This
 // repository's own pre-push (`scripts/tree-proved.js`, pre-push rules) counts

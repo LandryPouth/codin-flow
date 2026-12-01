@@ -281,6 +281,7 @@ test('doctor warns unless `ai-flow proved --hook <this hook> ||` gates the test 
     'npx ai-flow proved --json --hook=pre-commit || npm run test',
     '"/usr/bin/node" "/opt/bin/ai-flow.js" proved --hook "pre-commit" || npm test',
     'coding-flow proved --hook pre-commit || { npm test; }',
+    'ai-flow proved --hook pre-commit --remote "$1" || npm test',
   ]) {
     assert.deepStrictEqual(doctorWarnings(projectWithHook(t, body)).warnings, [], body);
   }
@@ -314,4 +315,120 @@ test('doctor reads .git/hooks when core.hooksPath is unset', (t) => {
   assert.equal(warnings.length, 1);
   assert.equal(warnings[0].file, '.git/hooks/pre-push');
   assert.match(warnings[0].message, /ai-flow proved --hook pre-push \|\| npm run test/);
+});
+
+// The documented pre-push gate passes the remote's name: still a gate.
+test('doctor stays quiet about a pre-push hook gated by `ai-flow proved --hook pre-push --remote "$1"`', (t) => {
+  for (const body of [
+    'ai-flow proved --hook pre-push --remote "$1" || npm test',
+    'npx ai-flow proved --remote="$1" --hook pre-push >/dev/null 2>&1 || npm run test',
+    'if ! ai-flow proved --hook pre-push --remote "$1"; then\n  npm test\nfi',
+  ]) {
+    const dir = projectWithHook(t, null);
+    fs.writeFileSync(path.join(dir, '.git', 'hooks', 'pre-push'), `#!/bin/sh\n${body}\n`);
+    assert.deepStrictEqual(doctorWarnings(dir).warnings, [], body);
+  }
+  const dir = projectWithHook(t, null);
+  fs.writeFileSync(path.join(dir, '.git', 'hooks', 'pre-push'), '#!/bin/sh\nai-flow proved --hook pre-commit --remote "$1" || npm test\n');
+  assert.equal(doctorWarnings(dir).warnings.length, 1, "another hook's rules are not pre-push's");
+});
+
+// A tag-only push on a commit a remote-tracking branch of the pushed-to remote
+// (`--remote "$1"`) already holds is proved (nothing new to test); a tag on a
+// commit none holds, a tag pushed to a branch ref, and a tag pushed with a branch
+// keep the branch rules.
+test('proved --hook pre-push: tags alone on a commit a remote branch holds exit 0; otherwise the branch rules decide', (t) => {
+  const { base, repo } = repoFixture(t);
+  sh(base, 'git', ['init', '--bare', '-q', 'remote.git']);
+  sh(repo, 'git', ['remote', 'add', 'origin', path.join(base, 'remote.git')]);
+  sh(repo, 'git', ['push', '-q', '--no-verify', 'origin', 'HEAD:refs/heads/main']);
+  const pushed = head(repo);
+  sh(repo, 'git', ['tag', 'light']);
+  sh(repo, 'git', ['tag', '-a', 'annotated', '-m', 'release']);
+  const tagLine = (name) => `refs/tags/${name} ${sh(repo, 'git', ['rev-parse', name]).trim()} refs/tags/${name} ${ZERO}\n`;
+
+  const ok = proved(repo, ['--hook', 'pre-push', '--remote', 'origin'], tagLine('light') + tagLine('annotated'));
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, new RegExp(`^pre-push: already proved — tag light points at ${pushed.slice(0, 7)}, already on origin/main; tag annotated points at ${pushed.slice(0, 7)}, already on origin/main: nothing new to test$`, 'm'));
+
+  const toBranch = proved(repo, ['--hook', 'pre-push', '--remote', 'origin'], `refs/tags/light ${pushed} refs/heads/light ${ZERO}\n`);
+  assert.equal(toBranch.code, 1, toBranch.out);
+
+  fs.writeFileSync(path.join(repo, 'feature.txt'), 'v2\n');
+  commitAll(repo, 'not pushed');
+  sh(repo, 'git', ['tag', '-a', 'unpushed', '-m', 'release']);
+  const fresh = proved(repo, ['--hook', 'pre-push', '--remote', 'origin'], tagLine('unpushed'));
+  assert.equal(fresh.code, 1, fresh.out);
+  assert.match(fresh.out, /not proved yet \(a pushed commit is not HEAD\)/);
+
+  const mixed = proved(repo, ['--hook', 'pre-push', '--remote', 'origin'], tagLine('light') + pushLine(repo));
+  assert.equal(mixed.code, 1, mixed.out);
+  assert.match(mixed.out, /not proved yet \(a pushed commit is not HEAD\)/);
+
+  const bogus = proved(repo, ['--hook', 'pre-push', '--remote', 'origin'], `refs/tags/x ${'f'.repeat(40)} refs/tags/x ${ZERO}\n`);
+  assert.equal(bogus.code, 1, bogus.out);
+});
+
+// Without the remote's name the tag path is not taken: a branch fetched from a
+// colleague's remote shows someone pushed the commit, not that this suite tested
+// it. With `--remote origin`, only origin's branches count, matched exactly.
+test('proved --hook pre-push: a tag on a commit only a fetched remote holds is not proved; --remote names whose branches count', (t) => {
+  const { base, repo } = repoFixture(t);
+  sh(base, 'git', ['init', '--bare', '-q', 'origin.git']);
+  sh(repo, 'git', ['remote', 'add', 'origin', path.join(base, 'origin.git')]);
+  sh(repo, 'git', ['push', '-q', '--no-verify', 'origin', 'HEAD:refs/heads/main']);
+  const onOrigin = head(repo);
+
+  // A colleague's clone pushes a commit to their own remote; this repo fetches it.
+  const colleague = path.join(base, 'colleague');
+  sh(base, 'git', ['clone', '-q', '-b', 'main', path.join(base, 'origin.git'), colleague]);
+  sh(colleague, 'git', ['config', 'user.email', 'c@example.com']);
+  sh(colleague, 'git', ['config', 'user.name', 'C']);
+  fs.writeFileSync(path.join(colleague, 'feature.txt'), 'theirs\n');
+  sh(colleague, 'git', ['commit', '-q', '-a', '-m', 'wip']);
+  sh(base, 'git', ['init', '--bare', '-q', 'colleague.git']);
+  sh(colleague, 'git', ['push', '-q', '--no-verify', path.join(base, 'colleague.git'), 'HEAD:refs/heads/wip']);
+  sh(repo, 'git', ['remote', 'add', 'colleague', path.join(base, 'colleague.git')]);
+  sh(repo, 'git', ['fetch', '-q', 'colleague']);
+  sh(repo, 'git', ['tag', 'v9', 'colleague/wip']);
+  sh(repo, 'git', ['tag', 'v1', onOrigin]);
+  const tagLine = (name) => `refs/tags/${name} ${sh(repo, 'git', ['rev-parse', name]).trim()} refs/tags/${name} ${ZERO}\n`;
+
+  for (const args of [['--hook', 'pre-push'], ['--hook', 'pre-push', '--remote', 'origin'], ['--hook', 'pre-push', '--remote=origin']]) {
+    const res = proved(repo, args, tagLine('v9'));
+    assert.equal(res.code, 1, `${JSON.stringify(args)}: ${res.out}`);
+    assert.doesNotMatch(res.out, /already proved/, JSON.stringify(args));
+  }
+  const noRemote = proved(repo, ['--hook', 'pre-push'], tagLine('v1'));
+  assert.equal(noRemote.code, 1, `no --remote, no tag path: ${noRemote.out}`);
+  const url = proved(repo, ['--hook', 'pre-push', '--remote', path.join(base, 'origin.git')], tagLine('v1'));
+  assert.equal(url.code, 1, `a URL names no remote-tracking branch: ${url.out}`);
+
+  // origin/HEAD is ignored and the real branch is named.
+  sh(repo, 'git', ['remote', 'set-head', 'origin', 'main']);
+  const ok = proved(repo, ['--hook', 'pre-push', '--remote', 'origin'], tagLine('v1'));
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, new RegExp(`tag v1 points at ${onOrigin.slice(0, 7)}, already on origin/main: nothing new to test$`, 'm'));
+
+  // Remote `o` does not count the branches of remote `o/x` (refs/remotes/o/x/…).
+  sh(base, 'git', ['init', '--bare', '-q', 'ox.git']);
+  sh(base, 'git', ['init', '--bare', '-q', 'o.git']);
+  sh(repo, 'git', ['remote', 'add', 'o/x', path.join(base, 'ox.git')]);
+  // Recent git refuses `git remote add o` next to `o/x`; an older git, or a
+  // hand-edited config, still holds both, so write `o` into the config.
+  sh(repo, 'git', ['config', 'remote.o.url', path.join(base, 'o.git')]);
+  sh(repo, 'git', ['config', 'remote.o.fetch', '+refs/heads/*:refs/remotes/o/*']);
+  sh(repo, 'git', ['push', '-q', '--no-verify', 'o/x', `${onOrigin}:refs/heads/main`]);
+  assert.equal(proved(repo, ['--hook', 'pre-push', '--remote', 'o/x'], tagLine('v1')).code, 0);
+  const prefix = proved(repo, ['--hook', 'pre-push', '--remote', 'o'], tagLine('v1'));
+  assert.equal(prefix.code, 1, `o/x's branches are not o's: ${prefix.out}`);
+});
+
+test('proved --remote with no value (last, before another flag, or empty) is refused with exit 1', (t) => {
+  const { repo } = repoFixture(t);
+  for (const args of [['--hook', 'pre-push', '--remote'], ['--remote', '--hook', 'pre-push'], ['--hook', 'pre-push', '--remote', ''], ['--hook', 'pre-push', '--remote=']]) {
+    const res = proved(repo, args, '');
+    assert.equal(res.code, 1, `${JSON.stringify(args)}: ${res.out}`);
+    assert.match(res.out, /--remote needs a value/, JSON.stringify(args));
+  }
 });

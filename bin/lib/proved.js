@@ -4,7 +4,8 @@
 // 19-11's `scripts/tree-proved.js`, now a thin wrapper over this module): was the
 // tree a git hook is about to push or commit already proved green by `verify`?
 // Exit 0 when it was, 1 otherwise — so a project hook reads
-// `ai-flow proved --hook pre-push || npm test` and the suite runs once per tree.
+// `ai-flow proved --hook pre-push --remote "$1" || npm test` and the suite runs
+// once per tree.
 // Prints why either way. Read-only, and with --hook it never writes the git
 // index (without --hook, `git stash create` refreshes it); a check that cannot
 // read fails closed.
@@ -12,6 +13,9 @@
 // - pre-push: every pushed commit (the pre-push lines on stdin, `<local ref>
 //   <local sha> <remote ref> <remote sha>`) is HEAD, the working tree is clean,
 //   and the last verify of this tree token under this policy fingerprint is green.
+//   Or, given the remote's name (`--remote "$1"`), the push holds only tags,
+//   each on a commit a remote-tracking branch of that remote already holds:
+//   nothing new to test (a release's tag push).
 // - pre-commit: nothing tracked is left unstaged, and the tree the index would
 //   commit has the token of the last green verify under this policy.
 // - no --hook: the working tree as it stands.
@@ -82,13 +86,69 @@ function judgeToken(root, tree) {
   return { proved: true, reason: `tree ${tree.slice(0, 12)} by ${proof.file || proof.id}` };
 }
 
-// pre-push: the verdict on `root` for the pre-push lines in `input`.
-function judgeTree(root, input) {
-  const head = git(root, ["rev-parse", "HEAD"]);
-  const pushed = input
+// A push of tags only, each on a commit a remote-tracking branch of `remote`
+// already holds, adds no code: that commit was pushed (and tested) before. The
+// verdict, or null when the push is not that (a branch in it, a tag on a commit
+// no branch of that remote holds, a tag that is not on a commit, no remote
+// name, any git error): the branch rules below then decide. The working tree
+// does not count: a tag pins a commit, not the tree. `remote` is the pre-push
+// hook's first argument (`--remote "$1"`); without it the tag path is not taken,
+// since a branch only fetched from another remote shows someone pushed the
+// commit, not that this suite tested it.
+function judgeTagPush(root, lines, remote) {
+  if (!remote) {
+    return null;
+  }
+  const pushed = lines.filter((line) => line.localSha && !ZERO.test(line.localSha));
+  const isTag = (ref) => typeof ref === "string" && ref.startsWith("refs/tags/");
+  if (pushed.length === 0 || !pushed.every((line) => isTag(line.localRef) && isTag(line.remoteRef))) {
+    return null;
+  }
+  try {
+    const remotes = git(root, ["remote"]).split(/\r?\n/).map((name) => name.trim()).filter(Boolean);
+    if (!remotes.includes(remote)) {
+      return null;
+    }
+    // Exactly this remote's branches: `refs/remotes/<remote>/…`, minus its HEAD
+    // symref and minus the branches of a remote whose name extends it (`o/x`
+    // keeps its branches under `refs/remotes/o/x/`, inside `o`'s prefix).
+    const prefix = `refs/remotes/${remote}/`;
+    const nested = remotes.filter((name) => name.startsWith(`${remote}/`)).map((name) => `refs/remotes/${name}/`);
+    const found = pushed.map((line) => {
+      const commit = git(root, ["rev-parse", "--verify", "--quiet", `${line.localSha}^{commit}`]);
+      const branch = git(root, ["for-each-ref", "--contains", commit, "--format=%(refname)", prefix])
+        .split(/\r?\n/)
+        .map((name) => name.trim())
+        .filter((name) => name.startsWith(prefix) && name !== `${prefix}HEAD` && !nested.some((other) => name.startsWith(other)))
+        .sort()[0];
+      return branch
+        ? `tag ${line.localRef.slice("refs/tags/".length)} points at ${commit.slice(0, 7)}, already on ${branch.slice("refs/remotes/".length)}`
+        : null;
+    });
+    if (found.some((reason) => !reason)) {
+      return null;
+    }
+    return { proved: true, reason: `${found.join("; ")}: nothing new to test` };
+  } catch {
+    return null;
+  }
+}
+
+// pre-push: the verdict on `root` for the pre-push lines in `input`, pushed to
+// `remote` (the hook's first argument, null when unknown: no tag path).
+function judgeTree(root, input, remote = null) {
+  const lines = input
     .split(/\r?\n/)
-    .map((line) => line.trim().split(/\s+/)[1])
-    .filter((sha) => sha && !ZERO.test(sha));
+    .map((line) => line.trim().split(/\s+/))
+    .filter((fields) => fields[0])
+    .map(([localRef, localSha, remoteRef, remoteSha]) => ({ localRef, localSha, remoteRef, remoteSha }));
+  const tags = judgeTagPush(root, lines, remote);
+  if (tags) {
+    return tags;
+  }
+
+  const head = git(root, ["rev-parse", "HEAD"]);
+  const pushed = lines.map((line) => line.localSha).filter((sha) => sha && !ZERO.test(sha));
 
   if (pushed.some((sha) => sha !== head)) {
     return { proved: false, reason: "a pushed commit is not HEAD" };
@@ -134,7 +194,7 @@ function readHookInput() {
 
 // `{ proved, reason, label }` for `hook` (null: the working tree) run from `cwd`.
 // Never throws: a check that cannot read is no proof (story 36-01).
-function provedVerdict(cwd, hook, readInput = readHookInput) {
+function provedVerdict(cwd, hook, readInput = readHookInput, remote = null) {
   const label = hook || "proved";
   let root;
   try {
@@ -144,7 +204,7 @@ function provedVerdict(cwd, hook, readInput = readHookInput) {
   }
   try {
     const verdict =
-      hook === "pre-push" ? judgeTree(root, readInput()) : hook === "pre-commit" ? judgeIndex(root) : judgeToken(root, currentTreeToken(root));
+      hook === "pre-push" ? judgeTree(root, readInput(), remote) : hook === "pre-commit" ? judgeIndex(root) : judgeToken(root, currentTreeToken(root));
     return { ...verdict, label };
   } catch (err) {
     return { proved: false, reason: `the proof check failed: ${err.message}`, label };
@@ -159,6 +219,7 @@ function describe({ proved, reason, label }) {
 // refused (exit 1 too, so `proved --hook typo || npm test` still runs the suite).
 // So is a `--hook` with no value (last, before another flag, or an empty
 // `$HOOK`): falling back to the working tree would skip the hook's own rules.
+// `--remote` (pre-push's "$1") with no value is refused the same way.
 function provedCommand({ cwd, getFlagValue, flags, log, fail }) {
   const given = flags.has("--hook") || [...flags].some((flag) => flag.startsWith("--hook="));
   const hook = getFlagValue("--hook", null);
@@ -168,7 +229,12 @@ function provedCommand({ cwd, getFlagValue, flags, log, fail }) {
   if (hook !== null && !HOOKS.includes(hook)) {
     fail(`--hook must be one of ${HOOKS.join(", ")} — got "${hook}".`);
   }
-  const verdict = provedVerdict(cwd, hook);
+  const remoteGiven = flags.has("--remote") || [...flags].some((flag) => flag.startsWith("--remote="));
+  const remote = getFlagValue("--remote", null);
+  if (remoteGiven && !remote) {
+    fail("--remote needs a value: the remote's name, git's first argument to pre-push (`--remote \"$1\"`).");
+  }
+  const verdict = provedVerdict(cwd, hook, undefined, remote);
   if (flags.has("--json")) {
     log(JSON.stringify({ proved: verdict.proved, hook, reason: verdict.reason }, null, 2));
   } else {

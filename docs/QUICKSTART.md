@@ -130,14 +130,16 @@ already proved. Put `ai-flow proved` in front of the test command:
 # .githooks/pre-commit (or .git/hooks/pre-commit)
 ai-flow proved --hook pre-commit || npm test
 
-# .githooks/pre-push (or .git/hooks/pre-push)
-ai-flow proved --hook pre-push || npm test
+# .githooks/pre-push (or .git/hooks/pre-push); "$1" is the remote git pushes to
+ai-flow proved --hook pre-push --remote "$1" || npm test
 ```
 
 `proved` exits 0 only when the last `verify` of exactly that tree, under the same
 policy, is green. For pre-commit, that tree is the staged tree, and nothing tracked
 may be left unstaged. For pre-push, every pushed commit must be HEAD and the working
-tree must be clean. Otherwise it exits 1, says why, and your test command runs as
+tree must be clean; a push of tags alone, each on a commit a branch of that remote
+already holds (a release's `git push origin v1.2.0`), adds no code and passes too.
+Otherwise it exits 1, says why, and your test command runs as
 before. `ai-flow doctor` warns about a hook that runs the test command without it.
 
 ## When the tool is the problem

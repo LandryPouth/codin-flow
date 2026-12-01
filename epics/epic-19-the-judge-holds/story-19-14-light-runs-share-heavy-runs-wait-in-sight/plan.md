@@ -40,6 +40,9 @@
   global rule `~/.claude/rules/heavy.md` (its heavy/light table is the
   two-lane rule in prose). When 19-03, 19-13 and 19-14 ship, both are removed
   by the maintainer, outside this repository.
+- 2026-12-01: the global rule also forbids servers idling while a run waits
+  (start them inside the `heavy` command, stop them at once). That part is
+  story 19-16, not this one: this story keeps its 9 criteria.
 
 ## Decisions
 

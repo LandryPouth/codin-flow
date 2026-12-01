@@ -122,3 +122,6 @@ without any setting.
   19-13 (split 2026-12-01).
 - Worker caps per lane, `ai-flow test`, load attribution and the ETA: story
   19-14 (split 2026-12-01).
+- An optional favorite project (weighted, a few slots in a row, a long wait
+  wins): story 19-15 (2026-12-01). Servers started only once the slot is
+  granted: story 19-16 (2026-12-01).
