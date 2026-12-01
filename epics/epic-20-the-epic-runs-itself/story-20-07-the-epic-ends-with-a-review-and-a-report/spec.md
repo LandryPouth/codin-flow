@@ -54,6 +54,10 @@ story.
       silently" section names the stories not started and why.
 - [ ] Given a configured vault, then the report is mirrored; given none, the
       run still succeeds.
+- [ ] Given no vault is configured, when the run ends, then it behaves as
+      without the mirror: `REPORT.md` is written in the repository, no file
+      outside it, no warning, and the same exit code and output
+      ([design decision 19](../../../docs/design-decisions.md#19-the-vault-is-optional)).
 
 ## Edge Cases
 

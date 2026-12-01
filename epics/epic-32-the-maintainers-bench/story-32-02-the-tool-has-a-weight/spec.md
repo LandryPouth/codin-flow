@@ -45,6 +45,11 @@ repository's CI. Weight becomes a gate, like coverage.
 - [ ] Given a load above the CPU count, then the latency measures are marked
       unreliable and do not fail `--check`.
 - [ ] CI runs `weight.js --check` on the Ubuntu job only.
+- [ ] Given no vault is configured (as in CI), when `weight.js` runs, then it
+      behaves as with one: it never reads or writes the vault, no warning, and
+      the same exit code and output; copying the values into the vault's bench
+      note stays a manual step
+      ([design decision 19](../../../docs/design-decisions.md#19-the-vault-is-optional)).
 
 ## Edge Cases
 

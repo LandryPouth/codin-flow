@@ -59,6 +59,12 @@ how runs are driven shows up as a number, not an impression.
 - [ ] Given `save`, then the vault gets a JSON and a Markdown note with
       frontmatter and no absolute path, and a commit. Given `--dry-run`, then
       nothing is written.
+- [ ] Given no vault is configured (vault-only, maintainer tooling), when
+      `snapshot` and `compare` run, then they print the same output and exit
+      code; `save` finds the vault through 21-02's on/off (`AI_FLOW_VAULT`,
+      the user config), never a fixed path, and without one says so in one
+      line, writes nothing outside the repository and exits 0
+      ([design decision 19](../../../docs/design-decisions.md#19-the-vault-is-optional)).
 - [ ] Given a missing source (no OpenCode database, `node:sqlite` unavailable,
       no transcripts), then the snapshot says which source is missing and
       exits 0.

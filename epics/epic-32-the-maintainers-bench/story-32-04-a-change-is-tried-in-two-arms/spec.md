@@ -51,6 +51,11 @@ A gain that was not measured is not claimed.
 - [ ] The first real experiment (`resumed-implementer` vs `fresh-implementer`,
       tasks 01, 04 and 05, 3 repetitions) has run within its budget, and its
       vault note exists. The numbers are recorded in the Result.
+- [ ] Given no vault is configured (vault-only, maintainer tooling), when
+      `experiment` runs, then the arms run and the result JSON is the same;
+      only the vault note is skipped, with one line, nothing is written
+      outside the repository and the exit code is unchanged
+      ([design decision 19](../../../docs/design-decisions.md#19-the-vault-is-optional)).
 
 ## Edge Cases
 

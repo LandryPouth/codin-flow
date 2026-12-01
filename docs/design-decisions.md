@@ -700,3 +700,32 @@ plain `git checkout` of a commit on the default branch, so a clone must fetch
 that branch first), a `--force` past the gate (none found a real case),
 editing documents that link into an archived epic (they are listed as "still
 links here", never rewritten), and archiving several epics in one call.
+
+## 19. The vault is optional
+
+**Decided 2026-12-01 by the maintainer.** Many users want only the machinery
+(verify, worktrees, the guard, the review) and will never keep a vault. Story
+21-02 already ships the vault off by default and silent until `ai-flow vault
+init` (or `AI_FLOW_VAULT=<path>`) provides one, and `AI_FLOW_VAULT=0` turns it
+off again (`bin/lib/vault.js`, `bin/lib/machine-config.js`). The risk is the
+planned stories that build on it.
+
+- **Without a vault, every feature works the same.** No write outside the
+  repository, no warning, no extra output, and no prompt to set one up beyond
+  the docs. A command the user did not aim at the vault prints the same thing
+  and exits with the same code whether a vault is on or off.
+- **What a feature needs to work lives in the repository or the user config.**
+  The vault only receives a copy (a mirror of a report, a proposal, a
+  playbook, a landed row) or adds cross-project reach (insights across
+  projects, a personal taste offered to each project).
+- **A story that cannot work without a vault says so and is opt-in as a
+  whole.** Without a vault it is inert and silent: it runs only when invoked
+  by name, then says in one line that no vault is on and exits 0, and
+  `doctor` says nothing about it.
+- **Supersedes** epic 21's "absent vault is not an error … skipped with one
+  line saying how to set it": skipped, but with no line.
+
+Enforced by one acceptance criterion in each planned story that touches the
+vault (*Given no vault is configured …*), added on 2026-12-01; each story's
+own test proves it when the story is built. Epic 32 (the maintainer's bench)
+is not part of the tool and is vault-only as a whole.

@@ -33,6 +33,11 @@ by the tool instead of re-found in every review.
       exists and nothing else in the repo changed.
 - [ ] Given the convention line added by a commit, then `ladder` shows rung
       `convention` and an event records the promotion.
+- [ ] Given no vault is configured, when `ladder` or `ladder propose` runs,
+      then it behaves as without the mirror: the proposal is written under
+      `.coding-flow/proposals/`, no file outside the repository, no warning,
+      and the same exit code and output
+      ([design decision 19](../../../docs/design-decisions.md#19-the-vault-is-optional)).
 
 ## Edge Cases
 

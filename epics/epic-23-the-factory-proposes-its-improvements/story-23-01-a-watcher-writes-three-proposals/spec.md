@@ -26,7 +26,8 @@ by hand, from memory, when someone noticed).
 - `ai-flow proposal list [--status]`; `ai-flow proposal accept|refuse <id>
   [--why]` (human), events `proposal.*`.
 - The watcher's own cost recorded (`watcher.end` with `total_cost_usd`).
-- No vault: proposals go to `.coding-flow/proposals/` with the hint line.
+- No vault: proposals go to `.coding-flow/proposals/`, silently (design
+  decision 19: no hint line).
 
 ## Acceptance Criteria
 
@@ -36,6 +37,11 @@ by hand, from memory, when someone noticed).
 - [ ] Given a written proposal, then `proposal list` shows it with status and
       evidence summary.
 - [ ] Given `events sample`, then no field outside the vault allowlist appears.
+- [ ] Given no vault is configured, when `proposal write`, `proposal list` and
+      `proposal accept|refuse` run, then they behave as with one, on
+      `.coding-flow/proposals/`: no file outside the repository, no warning,
+      and the same exit code and output
+      ([design decision 19](../../../docs/design-decisions.md#19-the-vault-is-optional)).
 - [ ] Given the skill, then its prose forbids reading transcripts, it stays
       under 500 lines and an eval checks it produces ≤ 3 valid proposals from
       a fixture insights file.

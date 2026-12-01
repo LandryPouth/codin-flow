@@ -58,6 +58,11 @@ and lets each project overrule them.
       neither file changes.
 - [ ] Given no vault configured, when `preferences propose` runs, then it
       exits 0 with the one-line hint.
+- [ ] Given no vault is configured (vault-only story), then it is inert and
+      silent: no other command (`init`, `bootstrap`, `/flow-plan`, `doctor`)
+      mentions preferences or the vault, nothing is written, and `doctor`
+      says nothing about it
+      ([design decision 19](../../../docs/design-decisions.md#19-the-vault-is-optional)).
 - [ ] Given the maintainer's vault and bethl (manual, recorded in
       `## Result`), when the flow runs, then the accepted and declined rules
       are listed.
