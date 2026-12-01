@@ -24,6 +24,16 @@
 - The interim stand-in is the maintainer run's scratchpad `heavy.sh`
   (`flock` on slot files, 1 slot since 2026-11-30). This story replaces it;
   the run switches to `ai-flow heavy` once it lands.
+- Since 2026-11-30 the stand-in is machine-wide: `~/.local/bin/heavy` (one
+  slot, every project and session) plus the maintainer's global rule
+  `~/.claude/rules/heavy.md` (what is heavy, what is light). On shipping,
+  this story with 19-13 and 19-14 replaces both; removing them is the
+  maintainer's job, outside this repository.
+- 2026-12-01: load 11–14 on 8 cores with the slot empty — agents ran
+  `pnpm test -- <file>` (Jest dropped the filter and ran the whole suite with
+  7 workers) and `tsc --noEmit -p .` (~320 % CPU) without the wrapper. A slot
+  only some commands ask for does not hold the machine: 19-13 makes the guard
+  steer heavy commands into it, 19-14 caps the workers per lane.
 - 2026-11-30 measures on the maintainer's WSL machine (8 cores, 13 GB): one
   suite alone 13–19 min; two at once under load ~28 both passed 20 min.
   `node --test` runs a worker per core, so one suite already uses the
@@ -41,6 +51,9 @@
   wrong on every machine but the one it was tuned on. `maxConcurrent` is a
   ceiling; memory (measured peak) and load decide below it.
 - **Tickets for fairness**: polling alone lets one checkout starve another.
+- **Split, not grown** (2026-12-01): this story keeps its 11 criteria; the
+  2026-12-01 lessons (guard steering, one proof per tree) are 19-13, and the
+  lanes, load attribution and ETA are 19-14, so each stays one outcome.
 - **No pausing of others**: an agent that writes code barely loads the
   machine; the suites, builds and dev servers do. Making those wait is the
   pause the maintainer did by hand.

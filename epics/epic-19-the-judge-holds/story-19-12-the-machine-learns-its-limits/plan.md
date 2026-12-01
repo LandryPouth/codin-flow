@@ -26,6 +26,14 @@
   share.
 - Two Claude Code sessions share the account's usage limit: that is the
   second reason for a machine-wide agent budget, besides memory.
+- The interim stand-in is the maintainer's `~/.local/bin/heavy` plus their
+  global rule `~/.claude/rules/heavy.md` (which also caps agents at 4 per
+  session by hand). On shipping, this story with 19-03, 19-13 and 19-14
+  replaces both; removing them is the maintainer's job, outside this
+  repository.
+- 2026-12-01: load 11–14 on 8 cores with the heavy slot empty, from Jest and
+  `tsc` runs started outside it. The reserve this story adds is what 19-14's
+  heavy lane leaves free (its worker cap is CPUs − `machine.reserve.cores`).
 
 ## Decisions
 
@@ -34,6 +42,8 @@
 - **Never revoke**: shares converge as agents finish; killing work to
   rebalance would waste tokens and break the "never touch another
   session's processes" rule.
+- **Split, not grown** (2026-12-01): this story keeps its 8 criteria; the two
+  lanes, the load attribution and the queue ETA are 19-14.
 - **Cooperative**: the tool cannot stop Claude Code spawning a subagent;
   the orchestrator asks first. Documented, not claimed as enforcement.
 

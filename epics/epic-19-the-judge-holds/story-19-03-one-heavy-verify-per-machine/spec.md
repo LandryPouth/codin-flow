@@ -117,3 +117,8 @@ without any setting.
   only wait at their next heavy start.
 - Learning the limits from history and sharing agents between sessions:
   story 19-12.
+- The guard refusing heavy commands run outside the slot, and one proof per
+  tree (equal requests joined, a superseded queued verify dropped): story
+  19-13 (split 2026-12-01).
+- Worker caps per lane, `ai-flow test`, load attribution and the ETA: story
+  19-14 (split 2026-12-01).

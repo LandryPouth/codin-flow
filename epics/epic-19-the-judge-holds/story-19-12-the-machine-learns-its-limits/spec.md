@@ -111,3 +111,7 @@ projects when a suite needs the machine. After this story:
 - A daemon (design-decisions entry 2): every decision is taken by the
   process that asks, from the files.
 - Predicting the account's usage limit; a hit is 20-03's signal.
+- Two lanes with worker caps (`ai-flow heavy` gets the machine minus the
+  reserve, `ai-flow test <files…>` runs light beside it), load attributed per
+  project and worktree in `ai-flow machine`, and the queue position with an
+  ETA: story 19-14 (split 2026-12-01; it uses this story's reserve).
