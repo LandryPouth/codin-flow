@@ -64,7 +64,8 @@ s1
 └── s2
 
 s3
-└── s4
+├── s4
+└── s12
 
 s5
 └── s6
@@ -73,14 +74,14 @@ s7
 ```
 
 s2 needs s1's parsed test names to recognise the same test failing then
-passing. s4's detached job goes through s3's queue. s6 extends the
+passing. s4's detached job goes through s3's queue; s12 learns its limits from s3's measures and adds the agent budget to s3's slots. s6 extends the
 `validation` config shape s5 adds. s7 is the guard and `/flow-run` only.
 
 ## Stories
 
 1. [story-19-01-a-red-names-its-tests](story-19-01-a-red-names-its-tests/spec.md) *(STANDARD — walking skeleton: parsed failures and stop cause in evidence, the terminal and the journal)*
 2. [story-19-02-noise-is-told-apart](story-19-02-noise-is-told-apart/spec.md) *(STRICT — touches the path to a verdict)*
-3. [story-19-03-one-heavy-verify-per-machine](story-19-03-one-heavy-verify-per-machine/spec.md) *(STANDARD)*
+3. [story-19-03-one-heavy-verify-per-machine](story-19-03-one-heavy-verify-per-machine/spec.md) *(STANDARD — re-planned 2026-11-30: start on the machine's room, not a fixed count; `ai-flow heavy`, `ai-flow machine`, fair queue, every heavy run measured)*
 4. [story-19-04-a-long-verify-detaches](story-19-04-a-long-verify-detaches/spec.md) *(STANDARD)*
 5. [story-19-05-fixers-run-before-the-checks](story-19-05-fixers-run-before-the-checks/spec.md) *(STANDARD)*
 6. [story-19-06-the-risk-picks-the-tiers](story-19-06-the-risk-picks-the-tiers/spec.md) *(STRICT — changes which commands prove a story)*
@@ -89,6 +90,7 @@ passing. s4's detached job goes through s3's queue. s6 extends the
 9. [story-19-09-a-failed-review-is-cleared-by-a-review](story-19-09-a-failed-review-is-cleared-by-a-review/story.md) *(STANDARD — added 2026-11-24 at the maintainer's request: after a FAIL, a pass needs a new review round; STRICT needs two)*
 10. [story-19-10-the-fixers-test-holds-under-load](story-19-10-the-fixers-test-holds-under-load/story.md) *(QUICK — added 2026-11-25: the 19-05 fixers test failed under load; cause: the throwaway index copy lost git's racy-clean re-read)*
 11. [story-19-11-one-tree-is-proved-once](story-19-11-one-tree-is-proved-once/story.md) *(STANDARD — added 2026-11-25 from the unattended run: land skips its re-verify on a fast-forward to the proved tree; flow-run stops running the suite before verify)*
+12. [story-19-12-the-machine-learns-its-limits](story-19-12-the-machine-learns-its-limits/spec.md) *(STANDARD — added 2026-11-30 at the maintainer's request: limits learned from 19-03's measures, a reserve for the user, one agent budget shared by every run on the machine)*
 
 ### Follow-ups
 

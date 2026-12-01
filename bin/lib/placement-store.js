@@ -16,7 +16,7 @@ const { execFileSync } = require("child_process");
 const { readJson, writeJson } = require("./util");
 
 function gitCommonDir(cwd) {
-  const out = execFileSync("git", ["rev-parse", "--git-common-dir"], { cwd, encoding: "utf8" }).trim();
+  const out = execFileSync("git", ["rev-parse", "--git-common-dir"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   return path.resolve(cwd, out);
 }
 

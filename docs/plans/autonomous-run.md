@@ -17,14 +17,22 @@ The `epic-run` skill (`~/.claude/skills/epic-run/SKILL.md`), the manual
 stand-in for epic 20:
 
 1. Implementer agent in the story's worktree (`ai-flow worktree add --story`),
-   TDD, `verify` until green, stops at `in-progress`.
+   TDD, `verify` until green, stops at `in-progress`. `verify` is the suite: no
+   `npm test` right before it, only the affected test files while fixing, one
+   `verify` before reporting, and no merge of `develop` into the story branch
+   each time another story lands — landing brings the base in (a rebase) and
+   proves the result
+   (story 19-11; `worktree land` skips its re-verify when the fast-forwarded
+   tree is the one the story's verify proved).
 2. A fresh independent reviewer (never the implementer) writes its findings
    as checkbox lines under `## Review findings` in the story's `plan.md`; P0/P1
    go to a **fresh** implementer briefed with `ai-flow story brief <story-dir>`
    (since 31-01 — never resume the previous implementer: its context is every
    earlier round, ~220 k tokens per turn on this run), then a re-review by a
    **new** reviewer (never the one that found the defects) on the story's whole diff: blind first, then given
-   the earlier findings to confirm. Done when a fresh round finds no P0/P1;
+   the earlier findings to confirm. The reviewer starts from
+   `ai-flow review pack <story-dir> --blind` (since 31-02), reads more only where a
+   finding needs evidence, then confirms the earlier rounds with `--findings-only`. Done when a fresh round finds no P0/P1;
    STRICT needs two clean rounds in a row. At most 4 rounds, then split or
    park the story. A contested P1 goes to a fresh skeptic first. (Since
    2026-11-22: a same-reviewer re-review passed what the next one failed.)
@@ -161,6 +169,13 @@ These are the follow-ups of the review cap on 19-11, 29-01 and 29-09, and two de
 - [ ] 36-04 the fake gh answers like GitHub
 - [ ] 36-05 the suite holds under load
 
+### Wave 2e — the machine is shared (19-03, 19-12) · right after release 0.16.0, before the rest of epic 31 lands (maintainer, 2026-11-30)
+
+The maintainer pauses their other projects by hand when a suite needs the machine, and tells each session how many agents to use. 19-03 replaces the run's scratchpad `heavy.sh` with `ai-flow heavy` and `ai-flow machine` (start on the machine's room, fair queue, every heavy run measured); 19-12 learns the limits from those measures, keeps a reserve for the user, and shares one agent budget between every run on the machine (one project alone gets it all; a second one brings each to its share as agents finish). Epic 31's stories already in review go on in parallel; their verifies queue behind the heavy slot as today.
+
+- [ ] 19-03 one heavy verify per machine (re-planned 2026-11-30)
+- [ ] 19-12 the machine learns its limits (after 19-03)
+
 ### Wave 2a — the run spends its tokens on work (epic 31) · FIRST after wave 2, before 2b (maintainer, 2026-11-25) · *release 0.17.0* (epic 30 moves to 0.18.0)
 
 Measured on this run (148 agents): implementers 75 % of input tokens at ~220 k context per turn,
@@ -237,13 +252,13 @@ Lane B (the run's own friction first): 18-02 proof survives the land →
 18-07 worktrees are a setting → 18-03 notes-only edit keeps the proof →
 18-06 a ticked criterion names its proof.
 
-- [ ] 19-03 one heavy verify per machine — pulled forward 2026-11-24 (maintainer): slots for heavy runs, agents unlimited otherwise
+- [ ] 19-03 — moved to wave 2e (2026-11-30)
 - [ ] 18-01  - [ ] 19-01  - [ ] 29-02  - [ ] 19-07  - [ ] 20-01
 - [ ] 18-02  - [ ] 18-07  - [ ] 18-03  - [ ] 18-06
 
 ### Wave 4 — the rest of 18 → 19 → 20 · *release 0.18.0*
 
-- [ ] 18-04 ∥ 19-03 → 18-05 (after 18-02) ∥ 19-04
+- [ ] 18-04 → 18-05 (after 18-02) ∥ 19-04
 - [ ] 19-02 (after 19-01) ∥ 19-06 (after 19-05)
 - [ ] 20-02 → 20-03 → 20-04 → 20-05 → 20-06 → 20-07 (a chain)
 
@@ -396,3 +411,12 @@ Lane B (the run's own friction first): 18-02 proof survives the land →
   stopped on remove/land), 35-03 (opt-in `tailscale serve`, never Funnel).
   24-01, 24-02, 25-01 and the epic 25/26 dependency lines repointed. Queued in
   wave 2 as the next free slots, one at a time, after shipping 35-01.
+- 2026-11-30 — maintainer: two suites at once under load ~28 both passed the
+  20-minute timeout; `heavy.sh` is down to 1 slot and the maintainer paused
+  their other projects by hand. Decided: 19-03 re-planned (start on the
+  machine's room — measured peak memory and load — under an `auto` ceiling;
+  `ai-flow heavy` for hooks and other projects; `ai-flow machine`; fair
+  queue; every heavy run measured) and a new 19-12 (limits learned from those
+  measures, a reserve for the user, one agent budget shared by every run on
+  the machine with a work-conserving fair share). Both run as wave 2e, right
+  after release 0.16.0. Agents per session stay at 4 until 19-12 lands.

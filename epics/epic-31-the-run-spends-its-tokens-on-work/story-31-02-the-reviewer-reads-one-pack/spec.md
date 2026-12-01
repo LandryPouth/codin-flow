@@ -33,18 +33,18 @@ later turn.
 
 ## Acceptance Criteria
 
-- [ ] Given a story with merged-in base commits, then the pack's diff holds
+- [x] Given a story with merged-in base commits, then the pack's diff holds
       only the story's own changes, and lists the generated files and
       lockfiles it left out, by name.
-- [ ] Given a diff over the budget, then the pack stays within it. Every file
+- [x] Given a diff over the budget, then the pack stays within it. Every file
       cut keeps its hunk headers, and the pack names the `--file` command.
       `--file <path>` prints that file's full story diff.
-- [ ] Given `--blind`, then no earlier finding is printed. Given
+- [x] Given `--blind`, then no earlier finding is printed. Given
       `--findings-only`, then only the findings are printed.
-- [ ] Given a JavaScript file with changed functions, then the pack lists
+- [x] Given a JavaScript file with changed functions, then the pack lists
       their names. Given a file in another language, then it lists hunk
       headers only, and says so.
-- [ ] `flow-review` carries the paragraph above, `plugin sync` has been run,
+- [x] `flow-review` carries the paragraph above, `plugin sync` has been run,
       and its eval case covers starting from the pack.
 
 ## Edge Cases

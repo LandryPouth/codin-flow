@@ -43,6 +43,7 @@ const claim = lazy("./claim");
 const validationRun = lazy("./validation-run");
 const docsCheck = lazy("./docs-check");
 const openPromise = lazy("./open-promise");
+const serve = lazy("./serve");
 
 const RESOLVERS = {
   mode: (read) => harnessMode(read.harness),
@@ -64,6 +65,7 @@ const RESOLVERS = {
   "plan.openPromisePatterns.quantifiers": (read) => openPromise().openPromiseSettings(read.config).quantifiers,
   "plan.openPromisePatterns.classes": (read) => openPromise().openPromiseSettings(read.config).classes,
   "plan.openPromisePatterns.bounds": (read) => openPromise().openPromiseSettings(read.config).bounds,
+  "serve.ports": (read) => serve().servePortRange(read.config).text,
 };
 
 // Story 29-09: a key read through an older one when the project does not set

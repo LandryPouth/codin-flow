@@ -143,6 +143,9 @@ Daily (you run these):
                unchecked roadmap lines, deferred criteria, unconfirmed assumptions, Later items of
                landed epics and ideas.markers code lines; "idea plan|park <id>", "idea kill <id> \"why\""
                change one (--dry-run: show it). next shows three when nothing is left to run.
+  notify       Send one event (needs-you, blocked, paused, run.end, epic.landed, story.landed) to the
+               notify.command of your user config, JSON on stdin, 10 s bound. Read from the user
+               config only, never from a project's; worktree land sends story.landed itself.
   run          Verify a batch of stories (all, one --epic, or one --story) and emit one proof report.
   ship         Commit a dirty tree, push, and open/update one PR to the base (uses gh if available).
   protect      GitHub: require the CI checks seen on pull requests into the default branch and the base, so auto-merge
@@ -168,10 +171,16 @@ Machinery (usually run FOR you by the skills, CI, or the git hook):
   audit        Aggregate evidence into an append-only ledger; --export writes docs/AUDIT.md, --check is the CI gate.
                --decisions: cross-epic view of every story's recorded ## Decisions (--export writes docs/DECISIONS.md).
   review       capture: write a /flow-review verdict to .coding-flow/runs/ as durable evidence (status reads it back).
+               pack: the one bounded read a reviewer starts from — the story's contract (criteria, requirements,
+               decisions), risk, its own diff since the start commit (base merges, generated files, lockfiles
+               left out and named), the functions it changed, every round's findings; within --budget (40000),
+               the largest files cut to their hunk headers. --blind: no findings; --findings-only; --file <path>.
   trace        Show the story -> commits -> PR -> evidence -> tests chain and flag missing links.
   guard        PreToolUse hook: deny writes to blocked paths or secret content (wired into settings.json by init).
   hook         Install/remove an opt-in pre-push gate that runs audit --check before each push.
   ci           Scaffold a clean-room GitHub Actions workflow that replays run (per-story verify) + audit on every PR.
+  serve        Run a dev server on the checkout's own port (serve.ports, stable per worktree), on 127.0.0.1,
+               print its URL, and stop it on worktree remove/land. --list shows every recorded server.
   worktree     Manage Git worktrees for parallel work (add/list/remove/lock/unlock/land/place) with shared env/deps wiring.
 
 Meta:

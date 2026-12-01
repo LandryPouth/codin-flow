@@ -42,28 +42,28 @@ builds its browser tier on it.
 
 ## Acceptance Criteria
 
-- [ ] Given a fixture server command and a free range, when
+- [x] Given a fixture server command and a free range, when
       `ai-flow serve -- <cmd>` runs, then the child receives `PORT` and
       `HOST=127.0.0.1`, serve prints `http://127.0.0.1:<port>`, and the
       record names that pid and port.
-- [ ] Given the same worktree served twice in a row, when the first port of
+- [x] Given the same worktree served twice in a row, when the first port of
       its slot is free both times, then both runs get the same port.
-- [ ] Given another checkout's server on this worktree's first port, when
+- [x] Given another checkout's server on this worktree's first port, when
       serve runs, then the next free port in the range is used.
-- [ ] Given `{port}` and `{host}` in the command's arguments, when serve
+- [x] Given `{port}` and `{host}` in the command's arguments, when serve
       runs, then the child's argv holds the chosen port and `127.0.0.1`.
-- [ ] Given a fixture server that binds `0.0.0.0`, when it is ready, then
+- [x] Given a fixture server that binds `0.0.0.0`, when it is ready, then
       serve prints the local-network warning once.
-- [ ] Given a server started with `ai-flow serve` in a worktree, when the
+- [x] Given a server started with `ai-flow serve` in a worktree, when the
       worktree is removed or landed, then the process is stopped and
       reported.
-- [ ] Given a record whose pid now belongs to another process (different
+- [x] Given a record whose pid now belongs to another process (different
       start time or cwd), when the worktree is removed, then that process is
       not signalled.
-- [ ] Given two running servers in two worktrees, when
+- [x] Given two running servers in two worktrees, when
       `ai-flow serve --list --json` runs, then both appear with port, URL and
       `alive: true`.
-- [ ] Given SIGINT to serve, when the child exits, then the record is gone.
+- [x] Given SIGINT to serve, when the child exits, then the record is gone.
 
 ## Edge Cases
 
