@@ -1,0 +1,130 @@
+'use strict';
+
+// Shared by test/serve.test.js and test/worktree.test.js (story 35-02): a
+// fixture HTTP server and a way to start `ai-flow serve` and wait for its URL.
+// No .js extension: node --test would run it as a test file.
+
+const { spawn, execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const CLI = path.join(__dirname, '..', '..', 'bin', 'ai-flow.js');
+
+// Reads PORT/HOST (or --port/--host), writes what it received to FIXTURE_OUT.
+// --all binds 0.0.0.0; --ignore-term survives SIGTERM; --exit <n> exits at
+// once (a command that daemonizes); --no-listen never opens the port.
+const SERVER = `
+const http = require('http');
+const fs = require('fs');
+const argv = process.argv.slice(2);
+const flag = (name) => argv.includes(name);
+const value = (name) => (argv.indexOf(name) >= 0 ? argv[argv.indexOf(name) + 1] : undefined);
+if (process.env.FIXTURE_OUT) {
+  fs.writeFileSync(process.env.FIXTURE_OUT, JSON.stringify({
+    argv, pid: process.pid, PORT: process.env.PORT, HOST: process.env.HOST, HOSTNAME: process.env.HOSTNAME,
+  }));
+}
+if (value('--exit') !== undefined) process.exit(Number(value('--exit')));
+if (flag('--ignore-term')) process.on('SIGTERM', () => {});
+if (flag('--no-listen')) setInterval(() => {}, 1000);
+else {
+  const port = Number(value('--port') || process.env.PORT);
+  const host = flag('--all') ? '0.0.0.0' : value('--host') || process.env.HOST;
+  http.createServer((req, res) => res.end('ok')).listen(port, host);
+}
+`;
+
+function writeServer(dir) {
+  const file = path.join(dir, 'fixture-server.js');
+  fs.writeFileSync(file, SERVER);
+  return file;
+}
+
+function pidAlive(pid) {
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return !/^\S+ \(.*\) [ZX]/.test(stat);
+  } catch {
+    try {
+      process.kill(pid, 0);
+      return process.platform !== 'linux';
+    } catch {
+      return false;
+    }
+  }
+}
+
+async function waitFor(predicate, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return predicate();
+}
+
+// Starts `ai-flow serve <args>` in cwd. Resolves once the URL line is printed
+// (`url`, `port`), once serve exits before it (`code`), or after 15 s with
+// neither (`{ code: null, timedOut: true }`: a test fails, it never hangs).
+// `exited` resolves with the exit code; `stderr()` is what serve printed so far.
+function startServe(t, cwd, args, env = {}) {
+  const child = spawn(process.execPath, [CLI, 'serve', ...args], {
+    cwd,
+    env: { ...process.env, ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let err = '';
+  child.stderr.on('data', (chunk) => {
+    err += chunk;
+  });
+  child.stdout.on('data', () => {});
+  const exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve(code === null ? signal : code)));
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGINT');
+      await exited;
+    }
+  });
+  const ready = (async () => {
+    let done = false;
+    exited.then(() => {
+      done = true;
+    });
+    await waitFor(() => done || /serve: http:\/\/127\.0\.0\.1:\d+/.test(err));
+    const match = /serve: (http:\/\/127\.0\.0\.1:(\d+))/.exec(err);
+    if (match) return { url: match[1], port: Number(match[2]) };
+    return done ? { code: await exited } : { code: null, timedOut: true };
+  })();
+  return { child, exited, ready, stderr: () => err };
+}
+
+// The pid's start time (Linux /proc, `ps` elsewhere), or null when gone.
+function startTimeOf(pid) {
+  try {
+    const text = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return text.slice(text.lastIndexOf(')') + 2).split(' ')[19];
+  } catch {
+    if (process.platform === 'linux') return null;
+  }
+  try {
+    return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// Kills a recorded server's group if a test left it behind — only while its
+// leader is still the process seen now (a reused pid's group is never hit).
+function killGroup(t, pid) {
+  const started = startTimeOf(pid);
+  t.after(() => {
+    if (!started || startTimeOf(pid) !== started) return;
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      // already gone
+    }
+  });
+}
+
+module.exports = { CLI, writeServer, startServe, waitFor, pidAlive, killGroup, startTimeOf };

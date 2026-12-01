@@ -100,3 +100,21 @@ test('the catalog and its cases actually loaded — an empty run proves nothing'
   assert.equal(loadSkills().length, 8, 'eight skills are expected on disk');
   assert.equal(loadCases().length, 8, 'one eval case file per skill');
 });
+
+// Story 19-11: a case's `misses` each quote the rule in the skill body that names
+// the mistake; a quote the body no longer says is reported.
+test('a miss is guarded only while the skill body still says its rule', () => {
+  const skills = [{ dir: 'demo', content: 'Run verify.\nDo not run the test\ncommand right before it.' }];
+  const trigger = {
+    positive: [{ prompt: 'a' }, { prompt: 'b' }, { prompt: 'c' }],
+    negative: [{ prompt: 'd' }, { prompt: 'e' }],
+  };
+  const caseWith = (misses) => [{ name: 'demo.json', skill: 'demo', trigger, misses }];
+
+  assert.deepEqual(lintCases(skills, caseWith([{ doing: 'runs npm test before verify', rule: 'run the test command right before it' }])), []);
+  const [problem] = lintCases(skills, caseWith([{ doing: 'runs npm test before verify', rule: 'never run tests twice' }]));
+  assert.match(problem, /quotes a rule the skill body does not say/);
+  assert.match(lintCases(skills, caseWith([{ doing: 'x' }]))[0], /needs both/);
+  assert.match(lintCases(loadSkills(), loadCases()).join('\n') || 'none', /none/, 'the shipped cases quote their rules');
+  assert.ok(loadCases().find((entry) => entry.skill === 'flow-run').misses.some((miss) => /test command right before/.test(miss.rule)));
+});

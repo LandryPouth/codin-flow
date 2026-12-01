@@ -44,7 +44,9 @@ process.env.CLAUDECODE = "1";
 
 // Run from a Herdr pane, `worktree add` would open every fixture worktree in the
 // developer's real Herdr sidebar (herdr.js). The suite never talks to a real
-// Herdr; herdr.test.js hands its fake one an explicit env.
+// Herdr; herdr.test.js hands its fake one an explicit env. herdr.js also stays
+// off under `node --test` (NODE_TEST_CONTEXT), so a test file run without this
+// guard cannot reach it either.
 for (const name of Object.keys(process.env)) {
   if (name.startsWith("HERDR_")) delete process.env[name];
 }
@@ -54,3 +56,17 @@ for (const name of Object.keys(process.env)) {
 // ever write to — the developer's real one. An empty directory nobody creates;
 // tests of the global install pass their own HOME / XDG_CONFIG_HOME.
 process.env.XDG_CONFIG_HOME = require("path").join(require("os").tmpdir(), "coding-flow-test-no-xdg-config");
+
+// story-26-10: the notify log lives in $XDG_STATE_HOME/coding-flow (or
+// ~/.local/state). The suite never appends to the developer's real one, and
+// the notify timeout a test shortens never leaks in from the shell. The user
+// config above is already an empty directory, so no land in the suite calls the
+// developer's real notify.command.
+process.env.XDG_STATE_HOME = require("path").join(require("os").tmpdir(), "coding-flow-test-no-xdg-state");
+delete process.env.CODING_FLOW_NOTIFY_TIMEOUT_MS;
+
+// Story 21-02: the vault is opt-in. A developer who turned theirs on
+// (AI_FLOW_VAULT, or `vault.path` in the global config above, which is a temp
+// directory here) must never see a test land write into it. Vault tests pass an
+// explicit env naming a temp vault.
+delete process.env.AI_FLOW_VAULT;

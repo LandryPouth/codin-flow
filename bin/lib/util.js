@@ -162,11 +162,14 @@ function readJson(filePath, fallback = null) {
 // writer's tmp file its own, so `renameSync` always succeeds for its own
 // write; only the final rename can still race (last-writer-wins on the
 // target path), which is the narrower, already-accepted behavior.
-function writeJson(filePath, value) {
+// `mode`: the file's permission bits, set on the staging file before the
+// rename (otherwise the umask default).
+function writeJson(filePath, value, { mode } = {}) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmpPath = `${filePath}.${process.pid}.${require("crypto").randomBytes(6).toString("hex")}.tmp`;
   fs.writeFileSync(tmpPath, `${JSON.stringify(value, null, 2)}\n`);
   try {
+    if (mode !== undefined) fs.chmodSync(tmpPath, mode);
     fs.renameSync(tmpPath, filePath);
   } catch (error) {
     // A failed rename (the target is a directory) must not leave the staging file.
@@ -443,6 +446,44 @@ const NAMING_LINE = /^\s*(?:not ok\b|[✕✖✗✘]\s|test at \S+:\d+)/;
 const MAX_FAILURE_LINES = 12;
 const MAX_FAILURE_LINE_CHARS = 500;
 
+// A test marked `todo` or `skip` that fails never sets the exit code, but both
+// reporters print it like a failure: TAP as `not ok 12 - … # TODO reason` (a
+// `#` in a title is escaped `\#`), spec as `✖ … (4873ms) # reason`. Naming it
+// in a red verify sends the reader after a test that did not make it red
+// The spec reason runs to the end of the line with no parenthesis, so a failing
+// title holding `(5ms) # x` still ends in its own `(Nms)` and stays named.
+// (story 36-05: a todo was blamed three times for a verify it never failed).
+const EXCUSED_FAILURE = /^(\s*)(?:not ok \d+\b.*(?<!\\)# (?:TODO|SKIP)\b|✖ .*\(\d+(?:\.\d+)?ms\) # [^()\s][^()]*$)/i;
+
+const indentOf = (line) => line.match(/^\s*/)[0].length;
+
+// The lines left once each excused failure is gone with what belongs to it:
+// the lines indented under it (TAP's YAML block, spec's assertion dump) and
+// the `test at file:line` the spec summary prints just above it.
+function withoutExcusedFailures(lines) {
+  const kept = [];
+  let under = -1;
+
+  for (const line of lines) {
+    if (under >= 0 && (!line.trim() || indentOf(line) > under)) {
+      continue;
+    }
+    under = -1;
+    const excused = line.match(EXCUSED_FAILURE);
+    if (!excused) {
+      kept.push(line);
+      continue;
+    }
+    under = excused[1].length;
+    const above = kept.findLastIndex((held) => held.trim());
+    if (above >= 0 && /^\s*test at \S+:\d+/.test(kept[above])) {
+      kept.splice(above);
+    }
+  }
+
+  return kept;
+}
+
 function looksLikeFailure(line) {
   return NAMING_LINE.test(line) || (FAILURE_SIGNAL.test(line) && !PASSING_LINE.test(line) && !ZERO_COUNTER.test(line));
 }
@@ -457,7 +498,7 @@ function selectFailureLines(text, { limit = MAX_FAILURE_LINES } = {}) {
 
   const kept = [];
 
-  for (const line of String(text).split(/\r?\n/)) {
+  for (const line of withoutExcusedFailures(String(text).split(/\r?\n/))) {
     if (!line.trim() || !looksLikeFailure(line)) {
       continue;
     }
@@ -487,11 +528,16 @@ function selectFailureLines(text, { limit = MAX_FAILURE_LINES } = {}) {
 // The real path of `p`: git reports the real one, while a project can be reached
 // through a symlink (macOS: /var -> /private/var) or a Windows 8.3 short name
 // (RUNNER~1). Comparing two spellings of one directory must not fail.
+// A path that does not exist (yet) is its nearest existing parent made
+// canonical, plus the rest: on macOS a missing file under /var/… would
+// otherwise stay un-resolved beside a /private/var/… root (19-11, CI).
 function canonicalPath(p) {
   try {
     return fs.realpathSync.native(p);
   } catch {
-    return path.resolve(p);
+    const resolved = path.resolve(p);
+    const parent = path.dirname(resolved);
+    return parent === resolved ? resolved : path.join(canonicalPath(parent), path.basename(resolved));
   }
 }
 

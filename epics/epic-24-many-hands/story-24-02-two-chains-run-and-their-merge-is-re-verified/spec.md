@@ -33,7 +33,11 @@ nobody waits), two under WSL.
   no allow flag. Safety does not rest on this number: the memory gate
   (19-03) still guards every heavy verify, a usage limit pauses the run
   (20-03), and `doctor` / `status` print the effective value and where it
-  came from (`auto: WSL detected → 2`, `user config → 6`). A machine-wide
+  came from (`auto: WSL detected → 2`, `user config → 6`). **Since
+  2026-11-30 the budget and its slots are story 19-12's agent leases**
+  (`machine.maxAgents`, fair share between runs): this story takes a lease
+  per process instead of defining its own semaphore. The original design,
+  kept for its rules: a machine-wide
   semaphore — slot files under
   `$XDG_CACHE_HOME/coding-flow/agents/` (fallback `~/.cache/…`), each with
   pid, run id, epic, story, role, start time; a dead pid's slot is taken over
