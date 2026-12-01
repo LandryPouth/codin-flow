@@ -176,6 +176,17 @@ The maintainer pauses their other projects by hand when a suite needs the machin
 - [ ] 19-03 one heavy verify per machine (re-planned 2026-11-30)
 - [ ] 19-12 the machine learns its limits (after 19-03)
 
+### Wave 2f — the board follows the files (epic 38) · PAUSED: not before the end of the binah-shelf pause, and not before wave 2e (planned 2026-12-01)
+
+An optional Trello board as a projection of the project's files, absorbing the maintainer's `trello-flow` prototype. Off by default; nothing changes for a project that never runs `ai-flow board init`. Do not start it during the binah-shelf pause (from 2026-11-30); when the pause ends, the maintainer orders it against epics 32, 33, 30 and 37.
+
+Order: 38-01 (walking skeleton) → 38-02 → 38-03 → 38-06 (one chain: they share `board-sync.js`) ∥ 38-04 → 38-05 (after 38-01).
+
+- [ ] 38-01 one card follows one story
+- [ ] 38-02 every story sits in its column  - [ ] 38-04 a comment becomes feedback (STRICT)
+- [ ] 38-03 what waits for you shows its proof  - [ ] 38-05 next ranks what you said
+- [ ] 38-06 your prerequisites are the to-do list
+
 ### Wave 2a — the run spends its tokens on work (epic 31) · FIRST after wave 2, before 2b (maintainer, 2026-11-25) · *release 0.17.0* (epic 30 moves to 0.18.0)
 
 Measured on this run (148 agents): implementers 75 % of input tokens at ~220 k context per turn,
@@ -420,3 +431,8 @@ Lane B (the run's own friction first): 18-02 proof survives the land →
   measures, a reserve for the user, one agent budget shared by every run on
   the machine with a work-conserving fair share). Both run as wave 2e, right
   after release 0.16.0. Agents per session stay at 4 until 19-12 lands.
+- 2026-12-01 — epic 38 (the board follows the files) planned at the maintainer's
+  request: Trello as an opt-in projection of `status`, `ship`'s evidence and
+  `ai-flow todo`, human comments back as `## Human feedback`. Queued as wave 2f,
+  paused with the rest of the backlog during the binah-shelf pause; never
+  before wave 2e.
