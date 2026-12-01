@@ -123,3 +123,6 @@ Depends on 19-03 (slots, `history.jsonl`, `ai-flow machine`) and 19-12
 - Killing, renicing or pausing what runs outside the slot (19-03, 19-12).
 - Refusing commands: the guard's part is 19-13.
 - Predicting the account's usage limit.
+- Servers a heavy run needs, started after the grant and stopped after the
+  run, and the idle-server line in `ai-flow machine`: story 19-16
+  (2026-12-01).

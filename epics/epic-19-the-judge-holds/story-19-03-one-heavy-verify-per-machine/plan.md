@@ -34,6 +34,11 @@
   7 workers) and `tsc --noEmit -p .` (~320 % CPU) without the wrapper. A slot
   only some commands ask for does not hold the machine: 19-13 makes the guard
   steer heavy commands into it, 19-14 caps the workers per lane.
+- 2026-12-01: the interim `~/.local/bin/heavy` gained `--favorite <dir>|none`
+  (2 slots in a row, 20 min max wait) and the global rule now forbids servers
+  idling while a run waits. Accepted for the tool the same day: 19-15 (the
+  favorite) and 19-16 (servers after the grant) replace them, on top of this
+  story; this story keeps its 11 criteria.
 - 2026-11-30 measures on the maintainer's WSL machine (8 cores, 13 GB): one
   suite alone 13–19 min; two at once under load ~28 both passed 20 min.
   `node --test` runs a worker per core, so one suite already uses the

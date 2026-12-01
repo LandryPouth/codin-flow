@@ -67,7 +67,9 @@ s3
 ├── s4
 ├── s12
 │   └── s14
-└── s13
+├── s13
+├── s15
+└── s16
 
 s5
 └── s6
@@ -76,7 +78,7 @@ s7
 ```
 
 s2 needs s1's parsed test names to recognise the same test failing then
-passing. s4's detached job goes through s3's queue; s12 learns its limits from s3's measures and adds the agent budget to s3's slots. s13 makes the guard steer heavy commands into s3's slot and runs one proof per tree; s14 adds the two lanes (worker caps, `ai-flow test`), load attribution and the queue ETA on s3's slots and s12's reserve. s6 extends the
+passing. s4's detached job goes through s3's queue; s12 learns its limits from s3's measures and adds the agent budget to s3's slots. s13 makes the guard steer heavy commands into s3's slot and runs one proof per tree; s14 adds the two lanes (worker caps, `ai-flow test`), load attribution and the queue ETA on s3's slots and s12's reserve. s15 orders s3's queue with an optional favorite project; s16 starts a heavy run's declared servers (35-02's `ai-flow serve`) only once s3 grants the slot. s6 extends the
 `validation` config shape s5 adds. s7 is the guard and `/flow-run` only.
 
 ## Stories
@@ -95,6 +97,8 @@ passing. s4's detached job goes through s3's queue; s12 learns its limits from s
 12. [story-19-12-the-machine-learns-its-limits](story-19-12-the-machine-learns-its-limits/spec.md) *(STANDARD — added 2026-11-30 at the maintainer's request: limits learned from 19-03's measures, a reserve for the user, one agent budget shared by every run on the machine)*
 13. [story-19-13-heavy-work-goes-through-the-slot-once](story-19-13-heavy-work-goes-through-the-slot-once/spec.md) *(STRICT — added 2026-12-01 from a load of 11–14 with the slot empty: the guard steers heavy commands into `ai-flow heavy` and refuses Jest's `-- <file>` form; one proof per tree, a superseded queued verify dropped. After 19-03)*
 14. [story-19-14-light-runs-share-heavy-runs-wait-in-sight](story-19-14-light-runs-share-heavy-runs-wait-in-sight/spec.md) *(STANDARD — added 2026-12-01: heavy and light lanes with worker caps, `ai-flow test <files…>`, `ai-flow machine` attributes the load per project and worktree, queue position and ETA. After 19-03 and 19-12)*
+15. [story-19-15-a-favorite-project-goes-first-in-turn](story-19-15-a-favorite-project-goes-first-in-turn/spec.md) *(STANDARD — added 2026-12-01, maintainer-accepted vault proposal `heavy-favorite-project`: an optional favorite project, weighted (2 slots in a row), never exclusive (a 20-min wait wins), set by the human. After 19-03)*
+16. [story-19-16-no-server-idles-while-its-run-waits](story-19-16-no-server-idles-while-its-run-waits/spec.md) *(STANDARD — added 2026-12-01, maintainer-accepted vault proposal `no-idle-servers-while-queued`: `ai-flow heavy --serve` starts declared servers once the slot is granted and stops them after; `ai-flow machine` flags an idle one. After 19-03; uses 35-02)*
 
 ### Follow-ups
 
