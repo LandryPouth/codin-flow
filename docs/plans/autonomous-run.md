@@ -169,12 +169,21 @@ These are the follow-ups of the review cap on 19-11, 29-01 and 29-09, and two de
 - [ ] 36-04 the fake gh answers like GitHub
 - [x] 36-05 the suite holds under load — PR #90, merged
 
-### Wave 2e — the machine is shared (19-03, 19-12) · right after release 0.16.0, before the rest of epic 31 lands (maintainer, 2026-11-30)
+### Wave 2e — the machine is shared (19-03, 19-12, 19-13, 19-14) · right after release 0.16.0, before the rest of epic 31 lands (maintainer, 2026-11-30)
 
 The maintainer pauses their other projects by hand when a suite needs the machine, and tells each session how many agents to use. 19-03 replaces the run's scratchpad `heavy.sh` with `ai-flow heavy` and `ai-flow machine` (start on the machine's room, fair queue, every heavy run measured); 19-12 learns the limits from those measures, keeps a reserve for the user, and shares one agent budget between every run on the machine (one project alone gets it all; a second one brings each to its share as agents finish). Epic 31's stories already in review go on in parallel; their verifies queue behind the heavy slot as today.
 
 - [ ] 19-03 one heavy verify per machine (re-planned 2026-11-30)
 - [ ] 19-12 the machine learns its limits (after 19-03)
+- [ ] 19-13 heavy work goes through the slot, once (after 19-03; beside 19-12)
+- [ ] 19-14 light runs share, heavy runs wait in sight (after 19-12)
+
+19-13 and 19-14 (added 2026-12-01) close what the slot alone leaves open: the
+guard steers heavy commands into `ai-flow heavy`, one tree is proved once, light
+runs get their own capped lane, and `ai-flow machine` names who loads the
+machine. With 19-03 and 19-12 they replace the maintainer's `~/.local/bin/heavy`
+and global rule `~/.claude/rules/heavy.md` (removed by the maintainer, outside
+the repository).
 
 ### Wave 2f — the board follows the files (epic 38) · PAUSED: not before the end of the binah-shelf pause, and not before wave 2e (planned 2026-12-01)
 
@@ -452,6 +461,17 @@ Lane B (the run's own friction first): 18-02 proof survives the land →
     land, 2026-12-01); a re-run passed. If it recurs, make `verify` read a
     coverage-report failure apart from a red suite.
   - 36-04 the fake gh answers like GitHub — still open.
+- 2026-12-01 — load 11–14 on 8 cores with the heavy slot empty: agents ran
+  `pnpm test -- <file>` (the `--` reached Jest, which dropped the file and ran
+  the whole suite with 7 workers, twice) and `tsc --noEmit -p .` (~320 % CPU)
+  outside `heavy`; on 2026-11-29 five heavy runs queued for two slots, some
+  proving superseded trees or trees already proved. Planned (19-03 and 19-12
+  kept as they were, at 11 and 8 criteria): 19-13 (the guard steers heavy
+  commands into `ai-flow heavy` where its refusal is verified, refuses the
+  Jest `-- <file>` form; one proof per tree key, a superseded queued verify
+  dropped) and 19-14 (heavy and light lanes with worker caps, `ai-flow test`,
+  load attributed per project and worktree, queue position and ETA). Wave 2e
+  is now 19-03, 19-12, 19-13, 19-14.
 - 2026-12-01 — maintainer: the vault stays optional; criteria added to 12
   stories (20-07, 21-03, 22-03, 22-05, 22-06, 23-01, 23-04, 32-01, 32-02,
   32-03, 32-04, 37-05) and a rule line to the indexes of epics 21, 23 and 32
