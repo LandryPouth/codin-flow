@@ -7,6 +7,13 @@ machine: tokens, time, rounds, waits and the tool's own weight. Each change to
 the tool or to the way runs are driven is compared with a recorded baseline,
 and the bench proposes what to improve, with its evidence.
 
+**The vault is optional** ([design decision
+19](../../docs/design-decisions.md#19-the-vault-is-optional)): the bench is
+the maintainer's alone and opt-in as a whole; its snapshots, proposals and
+experiment notes need a vault (found through 21-02's on/off, never a fixed
+path), its weight check does not, and without one nothing is written outside
+the repository.
+
 **This is the maintainer's instrument, not part of the tool.** The maintainer
 decided this on 2026-11-25: "le bench reste pour moi et pas pour l'outil, on
 ne va pas le charger". It lives in `evals/bench/`, outside the npm package

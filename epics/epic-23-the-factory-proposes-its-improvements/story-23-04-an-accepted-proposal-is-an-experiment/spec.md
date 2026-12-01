@@ -34,6 +34,10 @@ the revert recorded so the watcher sees its own misses.
       `reverted` and the next watcher input includes it as a miss.
 - [ ] Given `evals/benchmark/run.js --flag`, then both arms run and the note
       receives their numbers.
+- [ ] Given no vault is configured, when `experiment start`, `check` and `end`
+      run, then they behave as with one, on `.coding-flow/experiments/`: no
+      file outside the repository, no warning, and the same exit code and
+      output ([design decision 19](../../../docs/design-decisions.md#19-the-vault-is-optional)).
 
 ## Edge Cases
 

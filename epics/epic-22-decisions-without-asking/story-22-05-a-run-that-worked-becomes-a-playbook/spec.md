@@ -29,6 +29,12 @@ checks that worked) for that type; once a human approves it, `/flow-plan` and
       accepted, it does.
 - [ ] Given `playbook accept`, then the vault copy exists when a vault is
       configured.
+- [ ] Given no vault is configured, when `playbook propose` and `playbook
+      accept` run, then they behave as without the mirror: the playbook is
+      accepted in `.coding-flow/playbooks/` and cited by `/flow-plan`, nothing
+      is written outside the repository or warned, and the exit code and
+      output are unchanged
+      ([design decision 19](../../../docs/design-decisions.md#19-the-vault-is-optional)).
 
 ## Edge Cases
 

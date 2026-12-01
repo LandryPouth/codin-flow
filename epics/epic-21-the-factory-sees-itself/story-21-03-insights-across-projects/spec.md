@@ -27,6 +27,11 @@ rather than a project problem.
       with links to both projects.
 - [ ] Given a second run, then the pattern note is updated, not duplicated.
 - [ ] Given a malformed project export, then it is skipped and named.
+- [ ] Given no vault is configured (vault-only story), then it is inert and
+      silent: `insights` without `--all` prints the same output and exit code,
+      `insights --all` says in one line that no vault is on, writes nothing and
+      exits 0, and `doctor` says nothing about it
+      ([design decision 19](../../../docs/design-decisions.md#19-the-vault-is-optional)).
 
 ## Edge Cases
 
