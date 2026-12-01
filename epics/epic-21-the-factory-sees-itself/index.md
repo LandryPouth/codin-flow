@@ -8,6 +8,12 @@ independent review catches, gate precision, autonomy, defects that escaped
 after land — for one project and, through a Markdown vault the maintainer
 owns, across every project the tool runs on.
 
+**The vault is optional** ([design decision
+19](../../docs/design-decisions.md#19-the-vault-is-optional)): without one,
+every story here works the same — no write outside the repository, no warning,
+no hint line (this replaces the "one line saying how to set it" below); 21-03
+is vault-only, inert and silent without one.
+
 ## Why
 
 - The baseline in `docs/plans/autonomous-factory.md` was computed on

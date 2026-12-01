@@ -452,3 +452,8 @@ Lane B (the run's own friction first): 18-02 proof survives the land →
     land, 2026-12-01); a re-run passed. If it recurs, make `verify` read a
     coverage-report failure apart from a red suite.
   - 36-04 the fake gh answers like GitHub — still open.
+- 2026-12-01 — maintainer: the vault stays optional; criteria added to 12
+  stories (20-07, 21-03, 22-03, 22-05, 22-06, 23-01, 23-04, 32-01, 32-02,
+  32-03, 32-04, 37-05) and a rule line to the indexes of epics 21, 23 and 32
+  ([design decision 19](../design-decisions.md#19-the-vault-is-optional)).
+  Planning only, no code; the run stays paused.

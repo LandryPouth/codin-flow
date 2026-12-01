@@ -10,6 +10,12 @@ The maintainer accepts or refuses. An accepted proposal runs as an experiment
 the revert is recorded so the watcher sees its own misses. The tool learns; it
 never edits itself.
 
+**The vault is optional** ([design decision
+19](../../docs/design-decisions.md#19-the-vault-is-optional)): without one,
+proposals and experiments live in `.coding-flow/proposals/` and
+`.coding-flow/experiments/` and every command works the same, silently; the
+vault only receives a copy.
+
 ## Why
 
 - The maintainer asked for a tool that learns from its runs across projects

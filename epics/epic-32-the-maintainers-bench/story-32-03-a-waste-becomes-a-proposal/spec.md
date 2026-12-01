@@ -49,6 +49,11 @@ lessons found by hand on 2026-11-25 become rules that run every time.
       implementer-context and orchestrator-context findings. The output is
       recorded in the Result.
 - [ ] Given `--dry-run`, then nothing is written.
+- [ ] Given no vault is configured (vault-only, maintainer tooling), when
+      `detect.js` runs, then it finds the vault through 21-02's on/off, never
+      a fixed path, prints its findings as with one, says in one line that no
+      proposal was written, writes nothing outside the repository and exits 0
+      ([design decision 19](../../../docs/design-decisions.md#19-the-vault-is-optional)).
 
 ## Edge Cases
 
