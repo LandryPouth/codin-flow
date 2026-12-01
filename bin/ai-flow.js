@@ -52,7 +52,9 @@ function getFlagValue(name, fallback = null) {
 
 // `<command> --help` answers from the usage table and exits before anything
 // else loads or runs: asking for help once ran the install it was asked about.
-if (command !== "help" && args.slice(1).some((arg) => arg === "--help" || arg === "-h")) {
+// What follows `--` belongs to another program (`serve -- next dev --help`).
+const ownArgs = args.indexOf("--") === -1 ? args.slice(1) : args.slice(1, args.indexOf("--"));
+if (command !== "help" && ownArgs.some((arg) => arg === "--help" || arg === "-h")) {
   const usage = require("./lib/usage").usageFor(command);
 
   if (usage) {
@@ -68,6 +70,17 @@ if (command !== "help" && args.slice(1).some((arg) => arg === "--help" || arg ==
 // than falling through to the dispatch chain below.
 if (command === "guard") {
   require("./lib/guard").guardCommand({ getFlagValue, flags });
+  return;
+}
+
+// `serve` runs another program in the foreground: its arguments are its own
+// (they are never read as ai-flow flags), and it exits with that program's code.
+if (command === "serve") {
+  require("./lib/serve")
+    .serveCli(commandArgs, { cwd: process.cwd(), projectRoot: require("./lib/context").cwd })
+    .then((code) => {
+      process.exitCode = code;
+    });
   return;
 }
 
@@ -90,7 +103,7 @@ const {
 const { doctor } = require("./lib/doctor");
 const { status } = require("./lib/status");
 const { nextCommand } = require("./lib/next");
-const { todoCommand } = require("./lib/todo");
+const { todoCommand, todoDoneCommand, todoDropCommand, printUncapturedTodos } = require("./lib/todo");
 const { bootstrapScan, scanProject, printProjectScanSummary } = require("./lib/bootstrap");
 const { recoverScan } = require("./lib/recover");
 const { harnessCommand, ensureHarnessConfig, registerStoryLocator } = require("./lib/harness");
@@ -110,7 +123,8 @@ const { traceCommand } = require("./lib/trace");
 const { archiveCommand } = require("./lib/archive");
 const { ciCommand } = require("./lib/ci");
 const { pluginCommand } = require("./lib/plugin");
-const { worktreeCommand, storyWorkElsewhere } = require("./lib/worktree");
+const { worktreeCommand, storyWorkElsewhere, sayDeployTodos } = require("./lib/worktree");
+const { vaultCommand } = require("./lib/vault-command");
 
 // `verify --story` run from a checkout that is not where the story's work is
 // would prove this checkout's copy — green on the wrong tree, recorded as
@@ -128,8 +142,9 @@ function refuseVerifyAwayFromStoryWork(story) {
       `  cd ${elsewhere.relative} && ai-flow verify --story ${story}`,
   );
 }
-const { decidePlacement, autoLandIfChainFinished } = require("./lib/worktree-plan");
+const { decidePlacement, autoLandIfChainFinished, chainStoryPaths } = require("./lib/worktree-plan");
 const { shipCommand } = require("./lib/ship");
+const { protectCommand, protectOnInit } = require("./lib/protect");
 const { runCommand } = require("./lib/run");
 const { hookCommand } = require("./lib/hook");
 const { reportCommand } = require("./lib/report");
@@ -385,6 +400,17 @@ function globalCommand(name) {
   log("Start in any project with `/flow-setup`; it scaffolds Coding Flow there. Update later with `ai-flow upgrade --global`.");
 }
 
+// Story 29-08: GitHub's auto-merge waits only on REQUIRED checks, so the base is
+// protected at install when it can be. Never fails init: a blocker is one line.
+function protectBranchesAtInit(dryRun) {
+  const skip = flags.has("--no-protect")
+    ? "--no-protect"
+    : readConfig(cwd).protectBranches === false
+      ? "protectBranches: false"
+      : null;
+  protectOnInit(cwd, { dryRun, skip }).forEach((line) => log(line));
+}
+
 const rejected = require("./lib/usage").unknownFlags(command, args.slice(1));
 
 if (rejected.length > 0) {
@@ -468,6 +494,7 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
     }
 
     wireOpenCode({ dryRun, targets: [minimalTarget] });
+    protectBranchesAtInit(dryRun);
 
     log("");
     log("Installed: the guard hook, the proof layer, and the friction log. No RULES.md, no epics/, no skills.");
@@ -716,6 +743,7 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
   if (convenience) {
     printConvenienceSummary(convenience, { dryRun: flags.has("--dry-run") });
   }
+  protectBranchesAtInit(flags.has("--dry-run"));
 
   // Name them. On a brownfield repo the collision is typically the project's own
   // docs/architecture.md, and "use --force to overwrite them" then reads as advice
@@ -874,13 +902,63 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
 } else if (command === "next") {
   nextCommand({ flags });
 } else if (command === "todo") {
-  const extra = commandArgs.filter((arg) => !arg.startsWith("-"));
+  // `--reason` takes a value: it is not a positional argument.
+  const reasonAt = commandArgs.indexOf("--reason");
+  const extra = commandArgs.filter((arg, index) => !arg.startsWith("-") && !(reasonAt !== -1 && index === reasonAt + 1));
+  const hasReason = commandArgs.some((arg) => arg === "--reason" || arg.startsWith("--reason="));
 
-  if (extra.length > 0) {
+  if (extra[0] === "done" || extra[0] === "drop") {
+    if (extra.length !== 2) {
+      fail(`"todo ${extra[0]}" takes one id: ai-flow todo ${extra[0]} <id>${extra[0] === "drop" ? ' --reason "…"' : ""} (ids are printed by "ai-flow todo").`);
+    }
+    if (extra[0] === "done" && hasReason) {
+      fail('--reason only applies to "todo drop".');
+    }
+
+    try {
+      const dryRun = flags.has("--dry-run");
+      if (extra[0] === "done") {
+        todoDoneCommand(extra[1], { dryRun });
+      } else {
+        todoDropCommand(extra[1], { reason: getFlagValue("--reason", null), dryRun });
+      }
+    } catch (error) {
+      fail(error.message);
+    }
+  } else if (extra.length > 0) {
     fail(`unexpected argument "${extra[0]}" for "todo". Run "ai-flow todo --help".`);
+  } else if (flags.has("--dry-run")) {
+    fail('--dry-run only applies to "todo done" and "todo drop": "ai-flow todo" writes nothing.');
+  } else if (hasReason) {
+    fail('--reason only applies to "todo drop".');
+  } else {
+    todoCommand({ json: flags.has("--json"), all: flags.has("--all") });
   }
-
-  todoCommand({ json: flags.has("--json") });
+} else if (command === "story") {
+  try {
+    require("./lib/story-brief").storyCommand({ root: cwd, commandArgs, getFlagValue, flags });
+  } catch (error) {
+    fail(error.message);
+  }
+} else if (command === "notify") {
+  // `--summary`, `--story`, `--next` and `--report` take a value: not positional.
+  const valueFlags = new Set(["--summary", "--story", "--next", "--report"]);
+  const positional = [];
+  for (let i = 0; i < commandArgs.length; i += 1) {
+    const arg = commandArgs[i];
+    if (arg.startsWith("-")) {
+      if (valueFlags.has(arg)) i += 1;
+      continue;
+    }
+    positional.push(arg);
+  }
+  require("./lib/notify").notifyCommand({ root: cwd, cwd: invocationDir, positional, getFlagValue, log, fail });
+} else if (command === "ideas" || command === "idea") {
+  try {
+    require("./lib/ideas").ideasCli(cwd, command, commandArgs);
+  } catch (error) {
+    fail(error.message);
+  }
 } else if (command === "bootstrap") {
   if (!flags.has("--scan")) {
     fail("bootstrap currently requires --scan");
@@ -903,14 +981,24 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
 } else if (command === "harness") {
   if (commandArgs[0] === "verify") refuseVerifyAwayFromStoryWork(getFlagValue("--story", null));
   harnessCommand({ commandArgs, getFlagValue, flags });
+
+  if (commandArgs[0] === "verify" && !flags.has("--json") && !flags.has("--dry-run")) {
+    printUncapturedTodos(cwd, getFlagValue("--story", null));
+  }
 } else if (command === "verify") {
   // Top-level alias of `harness verify`. The harness namespace earns itself for
   // preflight/check/evidence, which nobody types by hand; verify is the one a
   // user reaches for — re-proving a story that went `stale` after a small edit.
   refuseVerifyAwayFromStoryWork(getFlagValue("--story", null));
   harnessCommand({ commandArgs: ["verify"], getFlagValue, flags });
+
+  if (!flags.has("--json") && !flags.has("--dry-run")) {
+    printUncapturedTodos(cwd, getFlagValue("--story", null));
+  }
 } else if (command === "report") {
   reportCommand({ getFlagValue, flags });
+} else if (command === "scan") {
+  process.exitCode = require("./lib/scan").scanCommand({ root: cwd, commandArgs });
 } else if (command === "rules") {
   rulesCommand({ commandArgs, flags });
 } else if (command === "docs") {
@@ -1000,7 +1088,26 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
   if (flags.has("--json")) {
     log(JSON.stringify(result, null, 2));
   } else if (result.landed) {
+    if (result.output) log(result.output);
+    if (result.note) log(result.note);
     log(`Landed: chain ${result.chainId} ("${result.worktreeName}") merged and its worktree removed.`);
+    let stories = [story];
+    try {
+      stories = chainStoryPaths(cwd, epic, story);
+    } catch {
+      // best effort: the landed story alone is still said.
+    }
+    sayDeployTodos(cwd, { stories });
+  } else if (result.shipped) {
+    log(result.output);
+    log(`Shipped (ship: story): chain ${result.chainId} goes out through its own pull request — nothing was merged locally.`);
+    log(
+      result.held
+        ? `The PR is held — nothing will merge it yet: once the story it depends on is merged, run \`ai-flow ship\` again from ${result.held} to arm it.`
+        : `Once GitHub merged it, run \`ai-flow worktree land ${result.worktreeName}\` from the primary checkout (or autoland again).`,
+    );
+    if (result.rerun) log(`The PR is still open: ${result.rerun}.`);
+    if (result.note) log(result.note);
   } else if (result.reason === "chain-not-finished") {
     log(`Chain ${result.chainId} is not finished yet — nothing to land.`);
   } else if (reviewGateMessages[result.reason]) {
@@ -1016,14 +1123,21 @@ if (flags.has("--global") && ["init", "upgrade", "uninstall"].includes(command))
     story: getFlagValue("--story", null),
     dryRun: flags.has("--dry-run"),
     force: flags.has("--force"),
+    reverify: flags.has("--reverify"),
     cwd,
   });
+} else if (command === "vault") {
+  vaultCommand({ commandArgs, flags, cwd });
 } else if (command === "ship") {
   shipCommand({ getFlagValue, flags, cwd });
+} else if (command === "protect") {
+  protectCommand({ args: args.slice(1), flags, cwd });
 } else if (command === "run") {
   runCommand({ getFlagValue, flags });
 } else if (command === "hook") {
   hookCommand({ commandArgs, flags, cwd });
+} else if (command === "proved") {
+  require("./lib/proved").provedCommand({ cwd, getFlagValue, flags, log, fail });
 } else if (command === "commands") {
   printCommands({
     json: flags.has("--json"),

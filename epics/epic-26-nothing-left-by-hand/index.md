@@ -76,7 +76,8 @@ Freeze: within the factory exception (design-decisions entry 15).
 s1
 
 s2
-└── s7
+├── s7
+└── s10
 
 s3
 └── s4
@@ -90,8 +91,10 @@ s6
 s4's closure runs s3's docs check on the files the epic changed. s7 extends
 s2's to-do reader (`bin/lib/todo.js`) and is the only story touching
 `next.js`; it also adds one print to s4's closure, so whichever of s4 and s7
-lands second wires that line. The others touch disjoint modules (run state,
-notify, run watch, rules registry).
+lands second wires that line. s10 is the notify half of s2, split out
+(2026-11-28) so it no longer waits for 24-02: it touches `notify.js`,
+`machine-config.js` and the land's success path, none of s7's files. The
+others touch disjoint modules (run state, notify, run watch, rules registry).
 
 ## Stories
 
@@ -109,8 +112,11 @@ notify, run watch, rules registry).
 9. [story-26-09-a-moved-folder-is-checked-too](story-26-09-a-moved-folder-is-checked-too/story.md) *(STANDARD — split
    from 26-03 at its review cap: folder mentions under `--changed`, paths
    under a moved folder, branch names)*
+10. [story-26-10-notifications-reach-you-before-the-factory](story-26-10-notifications-reach-you-before-the-factory/spec.md) *(STANDARD — split
+   from 26-02: its notify half, with the user global config it waited for,
+   `ai-flow notify` and `story.landed`)*
 
-Seven stories were the cap; 26-08 is a split of 26-06 (its criterion 5) and 26-09 of 26-03,
+Seven stories were the cap; 26-08 is a split of 26-06 (its criterion 5), 26-09 of 26-03 and 26-10 of 26-02 (its notify half),
 not new scope. Anything more around the maintainer's attention is a
 follow-up epic.
 
@@ -136,15 +142,21 @@ follow-up epic.
 ## Dependencies outside this epic
 
 Epic 20 (driver, run state 20-06, reviews 20-04, report 20-07), epic 24 s1
-(`land --epic`, serve) and s7 (base queue), epic 18 (events).
+(`land --epic`), story 35-02 (serve) and s7 (base queue), epic 18 (events).
 
 ## Delivery order
 
 s3 and s6 need nothing from the factory and can ship early, alongside
 epics 18–19. s2's `ai-flow todo` reader and s7 need nothing from the factory
-either (only the notify half of s2 follows epic 20): s2's reader then s7 can
-ship early too, and bethl uses them at once. s1, s2 and s5 follow epic 20; s4 follows 24-07.
+either: s2's reader then s7 can ship early too, and bethl uses them at once.
+s2's notify half is now s10 (2026-11-28) and ships early as well: it creates
+the user global config itself instead of waiting for 24-02. s1, s2 and s5 follow epic 20; s4 follows 24-07.
 
 ## Readiness
 
 `ready`.
+
+## Follow-ups
+
+- (from 26-07 review round 3) The French action verbs in the uncaptured-to-do patterns have no left word boundary (`vider` in "provider", `lancer` in "relancer"), and a "nothing to do" line ("Rien à lancer en prod.") matches. No real Result hits either today; fix with a Unicode-aware boundary and a negation skip, each with a test.
+- (from 26-07 review round 1) The default `secretPatterns` (`bin/lib/harness-config.js`, shared with the guard) miss a credentialed URL (`postgres://user:pass@host`) and a JWT. Extending them changes what the guard refuses on every write, for every project (docs examples, test fixtures), so it was not done inside a to-do story: decide it as a guard change, with its own false-positive measurement.

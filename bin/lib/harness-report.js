@@ -11,7 +11,8 @@ const { coverageTier } = require("./coverage");
 const { log, normalizePortable, printablePath } = require("./util");
 const { resultStatus } = require("./validation-run");
 const { NO_CONTRARY } = require("./coverage-gate");
-const { describeGrowth } = require("./complexity");
+const { describeGrowth, describeUnsure } = require("./complexity");
+const { formatFinding, formatSuppressed, formatSkipped } = require("./scan");
 
 function printHarnessReport(report) {
   if (report.ok) {
@@ -123,6 +124,11 @@ function printComplexity(complexity) {
     log(`  Complexity not measured: ${verdict} — the lcov does not list ${complexity.unlisted.join(", ")} (no test loaded it).`);
   }
 
+  if (complexity && complexity.unsure && complexity.unsure.length > 0) {
+    log("  Complexity unsure: warning — the brace counter could not tell where these end; not judged as grown:");
+    complexity.unsure.forEach((item) => log(`    ${describeUnsure(item)}`));
+  }
+
   if (!complexity || complexity.items.length === 0) {
     return;
   }
@@ -203,7 +209,7 @@ function printRedAtBase(red) {
 // deserves a look (weakened tests, open criteria, warnings), and the claims.
 function printPassed(evidence, coverage, contrary) {
   const survivors = evidence.mutation && evidence.mutation.ran ? evidence.mutation.unexcused.length : 0;
-  const warnings = [describeNotExamined(evidence.results), describeContraryWarnings(contrary), describeGrew(evidence.complexity),
+  const warnings = [describeNotExamined(evidence.results), describeContraryWarnings(contrary), describeScanNotExamined(evidence.scan), describeGrew(evidence.complexity),
     survivors > 0 ? `${survivors} mutant(s) survived` : "", evidence.mutation && evidence.mutation.ran === false && !evidence.mutation.skipped ? "mutation not examined" : ""]
     .filter(Boolean).join(", ");
   log(warnings
@@ -242,6 +248,7 @@ function printPassed(evidence, coverage, contrary) {
   printMutation(evidence.mutation);
   printOpenCriteria(evidence);
   printContraryFailures(contrary);
+  printScan(evidence.scan);
   printClaimHeld(evidence.claim);
 }
 
@@ -287,6 +294,7 @@ function printVerify(evidence, outputPath) {
     // project's own strictness reading the story and the diff against the verdict.
     log(`Harness verify NOT PROVEN — ${evidence.results.length} command(s) passed, but the run contradicts itself.`);
     printContraryFailures(contrary);
+    printScan(evidence.scan);
     printTestDirection(coverage);
     printFailedProofs(evidence);
     printOpenCriteria(evidence);
@@ -302,9 +310,7 @@ function printVerify(evidence, outputPath) {
   // never found to whatever package.json happened to hold is exactly how a verify
   // ends up proving less than it claims; naming the source makes the drift visible
   // on the line above the results instead of only inside the JSON.
-  if (evidence.commandsFound > 0) {
-    log(`Commands from: ${evidence.commandSource}`);
-  }
+  if (evidence.commandsFound > 0) log(`Commands from: ${evidence.commandSource}`);
 
   // Which diff the coverage and risk verdicts above were measured on. "82 test
   // files" means one thing against the epic branch and another against main.
@@ -581,6 +587,25 @@ function printContraryFailures(contrary) {
   }
 }
 
+// What `ai-flow scan` found on the diff under proof, one line each, and what
+// the code suppressed with its reason. Listed on every verdict that reads it.
+function printScan(scan) {
+  if (!scan || scan.notExamined) {
+    if (scan) log(`  Scan: not examined — ${scan.notExamined}`);
+    return;
+  }
+
+  const n = scan.findings.length;
+  if (scan.base) log(`  Scan: ${n === 0 ? "no finding" : `${n} finding${n === 1 ? "" : "s"}`} on the diff since ${scan.base}`);
+  for (const finding of scan.findings) log(`  Scan: ${formatFinding(finding)}`);
+  for (const entry of scan.suppressed) log(`  Scan: ${formatSuppressed(entry)}`);
+  for (const entry of scan.skipped || []) log(`  Scan: ${formatSkipped(entry)}`);
+}
+
+function describeScanNotExamined(scan) {
+  return scan && scan.notExamined ? "scan not examined" : "";
+}
+
 // "3 deleted test files, 5 open criteria" — what a passing run still carries.
 // Only reached on a passing verdict, so these are the non-strict warnings.
 function describeNotExamined(results) {
@@ -592,9 +617,11 @@ function describeNotExamined(results) {
 function describeGrew(complexity) {
   const count = complexity ? complexity.items.length : 0;
   const unlisted = complexity && complexity.unlisted ? complexity.unlisted.length : 0;
+  const unsure = complexity && complexity.unsure ? complexity.unsure.length : 0;
 
   return [
     count > 0 ? `${count} function${count === 1 ? "" : "s"} grew (heuristic)` : "",
+    unsure > 0 ? `${unsure} function length${unsure === 1 ? "" : "s"} unsure` : "",
     unlisted > 0 ? `${unlisted} touched file${unlisted === 1 ? "" : "s"} not measured` : "",
     complexity && complexity.invalidMax !== undefined ? "functionSize.max ignored" : "",
   ].filter(Boolean).join(", ");
@@ -622,6 +649,10 @@ function describeContraryWarnings(contrary) {
 
   if (w && w.specInDiff) {
     parts.push("spec born in this diff");
+  }
+
+  if (w && w.scanFindings && w.scanFindings.length > 0) {
+    parts.push(`${w.scanFindings.length} scan finding${w.scanFindings.length === 1 ? "" : "s"}`);
   }
 
   if (w && w.policyChanged && w.policyChanged.length > 0) {

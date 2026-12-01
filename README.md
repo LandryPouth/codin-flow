@@ -66,7 +66,7 @@ Everything else is a layer you add when it pays for itself. A plain `init` (with
 | **Stories and epics** | `epics/` with vertical stories whose acceptance criteria and risk feed `verify` | A story format and scaffolding (`RULES.md`, `docs/`) to maintain | `ai-flow init`, then `/flow-plan` |
 | **Worktrees and placement** | One Git worktree per parallel chain of stories, placed and landed automatically | More checkouts on disk, and the rules that go with them | `ai-flow worktree add`; `/flow-run` places stories itself |
 | **Review evidence** | A findings-first pre-merge review attached to the proof | An extra pass over the diff; independent (a fresh agent) at STRICT | `/flow-review` or `ai-flow review` |
-| **Ship and auto-merge** | One PR per branch with the latest evidence in its body; optional merge once the epic is done | Pushes and PRs on your behalf; needs `gh` for the PR | `ai-flow ship`, `ai-flow ship --auto-merge` |
+| **Ship and auto-merge** | One PR per branch with the latest evidence in its body; optional merge once the epic is done, or each story through its own PR (`ship: "story"`) | Pushes and PRs on your behalf; needs `gh` for the PR | `ai-flow ship`, `ai-flow ship --auto-merge` |
 
 ## How It Works
 
@@ -297,7 +297,7 @@ When the boundary must hold, use `mode: strict` plus OS-level isolation — a co
 
 **Story status** — `ai-flow status` (add `--json`), or `/flow-status` without leaving Claude Code, lists epics/stories and their state, backed by executed proof, not prose: an explicit `## Status` override wins, otherwise the latest `verify` (green → `verified`, red → `blocked`, code changed since → `stale`), and only then a fallback heuristic. So `verified` means the machine actually ran the validation and it passed.
 
-**What to do next** — `status` describes state, `ai-flow next` (or `/flow-next`) decides: it ranks that same state (blocked stories first, then a "done" claim with no captured verify behind it, then stale proof, then a proven story with unshipped work, then a planned story with no worktree yet) and prints the one command worth running right now (`--all` for the whole ranked queue). It is read-only and scoped to the checkout it runs from — with several worktrees open in parallel, each terminal's `next` answers for *that* worktree, not a global view across all of them.
+**What to do next** — `status` describes state, `ai-flow next` (or `/flow-next`) decides: it ranks that same state (blocked stories first, then a "done" claim with no captured verify behind it, then stale proof, then a proven story with unshipped work, then a planned story with no worktree yet) and prints the one command worth running right now (`--all` for the whole ranked queue). It is read-only and scoped to the checkout it runs from — with several worktrees open in parallel, each terminal's `next` answers for *that* worktree, not a global view across all of them. When something only you can do is waiting — a `## Human to-do` item such as `- [ ] (before: deploy) Run the backfill in production`, a Needs you question — `next` prints it first, under **We need you**, `before: deploy` items on top; `ship` and `land` repeat the `before: deploy` ones, and `ai-flow todo done <id>` ticks one. `ai-flow todo` opens with the count per group (`Waiting on you: 8 before deploy, 14 to do later, 31 to check by hand`), prints the `before: deploy` items and summarises the rest (`--all` for every item with its id); `ai-flow todo drop <id> --reason "obsolete since epic 30"` sets aside one that no longer applies — the line is ticked and keeps the date and the reason (`- [x] (set aside 2026-11-25: obsolete since epic 30) …`); `--dry-run` shows it first. When nothing is left to run, `next` ends with **Ideas**: at most three things the repository itself names as next — an unchecked line of `docs/roadmap.md`, a deferred criterion, an unconfirmed assumption, a "Later" item of a landed epic, a code marker you declare in `ideas.markers` — each with its id, size and source. `ai-flow ideas scan` keeps them in `docs/ideas.md`; `ai-flow idea plan <id>` prints the `/flow-plan` prompt to paste, `idea park <id>` and `idea kill <id> "why"` put one aside for good.
 
 **Parallel work (worktrees)** — *optional* support to develop genuinely independent features in parallel, each in its own Git worktree, without any runtime dependency:
 
@@ -309,6 +309,20 @@ ai-flow worktree remove feat/payments     # removes the worktree, keeps the bran
 ```
 
 Worktrees are placed as **siblings** (`../<repo>-worktrees/<name>`), not inside the repo, so tools like `tsc`/eslint/jest and `git clean -fdx` can't reach them. With `--story`, the worktree↔story mapping is stateless (resolved by branch name). Worktree concepts and trade-offs: [`docs/git-worktree-bare.md`](docs/git-worktree-bare.md).
+
+**Inside [Herdr](https://herdr.dev)** (`HERDR_ENV=1`), `worktree add` and `place` also open the new worktree in Herdr's sidebar (`herdr worktree open --no-focus`, labelled with its story number), and `remove` / `land` close that workspace first — unless an agent runs in it or the command runs from it. A worktree removed another way (`git worktree remove`, a deleted folder) leaves the sidebar on the next `ai-flow` command that reads the worktrees (`worktree list`, `status`, `next`…), with the same exceptions. A worktree on a disk that is not mounted counts as gone too; `git worktree lock <path>` keeps its workspace open. Herdr is never required: outside it, without the `herdr` binary, or with `AI_FLOW_HERDR=0`, nothing changes, and a Herdr call that fails is ignored.
+
+**A story's app has an address** — `ai-flow serve -- pnpm dev` (or `-- next dev -p {port} -H {host}`) runs the dev server on a port that belongs to the checkout (`serve.ports`, default `3100-3199`; the same worktree keeps the same port), asks it to listen on `127.0.0.1` only (`PORT`, `HOST`, `HOSTNAME`), prints `serve: http://127.0.0.1:<port>` once it answers, and warns when it listens on every interface. `worktree remove` and `land` stop what it started — only that, checked by start time (and, on Linux, cwd); where the start time cannot be read, as on Windows, nothing is signalled — and `ai-flow serve --list` shows what runs where.
+
+**A vault that keeps what every project learned** (optional, off by default) — one Markdown folder you own, readable in Obsidian, outside every repository:
+
+```bash
+ai-flow vault init ~/notes/vault --adopt   # records the path in ~/.config/coding-flow/config.json
+ai-flow vault status                       # on or off, and which source decided
+ai-flow vault export                       # one row per done story not in the vault yet
+```
+
+Once a vault is provided, every `worktree land` (and `autoland`) appends a row to `coding-flow/projects/<alias>/landed/<yyyy-mm>.md` — rounds, verdicts, P0–P3 counts, PR, proof, duration — and a sanitized event to `events/<yyyy-mm>.jsonl`. Only `coding-flow/` is written; when the vault is its own git repository, those files alone are committed, never pushed. What leaves the project is an allowlist (slugs, counts, titles, repo-relative paths) checked by the secret detector; a vault failure never fails the land. `AI_FLOW_VAULT=<path>` names an initialized vault for one shell, `AI_FLOW_VAULT=0` turns it off; a project's own repository is never a vault, and a vault's git hooks never hold a land (every call is bounded). Limits: [`docs/rules-and-limits.md`](docs/rules-and-limits.md#vault-story-21-02-opt-in).
 
 **One PR per feature** — from a worktree or any feature branch, `ship` commits any
 dirty tree (behind the same secret scan as `harness check --quick`), pushes, and
@@ -322,16 +336,72 @@ ai-flow ship --all                 # commit the whole dirty tree, not only the s
 ai-flow ship --dry-run
 ```
 
-**Auto-merge** — off by default (`autoMergeEpic: false` in `.coding-flow/config.json`).
-When on, `ship` merges its PR itself via GitHub's native auto-merge, but only once
-every story in the current branch's epic has an actual captured green verify (a
-written `## Status: done` alone does not count — see Auto-Merge in the `/flow-ship`
-skill), and never on a draft PR or one that conflicts with the base:
+**Auto-merge** — the `ship` setting in `.coding-flow/config.json` says how a proven
+story reaches the base: `"manual"` (the default: `ship` is a step you run),
+`"epic"` or `"story"`. With `"epic"` (what `autoMergeEpic: true` still means),
+`ship` merges its PR itself via GitHub's native auto-merge, but only once every
+story in the current branch's epic has an actual captured green verify (a written
+`## Status: done` alone does not count — see Auto-Merge in the `/flow-ship`
+skill), and never on a draft PR or one that conflicts with the base. With
+`"story"`, each story ships itself: closing it (`ai-flow worktree autoland`) runs
+`ship` for its branch and arms auto-merge on that PR once the story is proven and
+every story it depends on (the epic's dependency tree; directory order without
+one) has shipped — `done` on `origin/<base>`, or its PR merged; anything unread
+holds it — never a local merge. On a base that cannot be protected (a private
+repository on GitHub Free, "Allow auto-merge" off), it watches the PR's own checks
+and merges only when every one is green, never a PR with no checks, then lands.
+Once GitHub merged it, `ai-flow worktree land` fast-forwards the base to the remote
+and removes the worktree and branch, with no second merge (`ai-flow next` says
+so); a PR `gh` cannot read is never landed by a local merge. With no GitHub origin
+no PR can exist, so the story lands locally and says why (`doctor` warns
+`ship_story_no_pr`). `ai-flow rules ship` shows the mode in force:
 
 ```bash
 ai-flow ship --auto-merge                          # force-enable for this run
 ai-flow ship --auto-merge --merge-method squash
 ```
+
+GitHub's auto-merge waits only on **required** status checks: on an unprotected
+base it merges at once, CI or not. So `ship` never arms it on a base with no
+required check — it protects the base first when it can, otherwise it opens the
+PR without auto-merge and says why. `init` protects the default branch and
+`baseBranch` the same way (`--no-protect`, or `protectBranches: false`, skips it),
+and `ai-flow protect` does it by hand:
+
+```bash
+ai-flow protect --dry-run          # what would change, nothing sent
+ai-flow protect --branch develop   # require the CI checks develop and its pull requests both report
+```
+
+`protect` requires the check runs GitHub reports both on the branch's latest
+commit and on the head commit of every one of the last 5 pull requests into it
+(`strict: false`, no reviews, no force push, no deletion): a check that runs only
+on push (deploy, release, pages), or only on some pull requests (forks only, a
+`paths:` filter on one workflow), would keep a pull request pending forever, so it
+is never required. When checks would be added and one of those pull requests ran
+no checks at all (a `paths:` filter on the whole CI), it exits 2 and sends nothing
+(a branch that already requires every check is left alone, exit 0, without
+reading the pull requests): an unprotected
+branch stays unprotected ("a recent pull request ran no checks (a `paths:` filter?) — requiring checks would block such pull requests forever"),
+and a branch already protected is left as is, nothing sent: "left as is (requires …) — a recent pull request ran no checks; requiring more would block such pull requests" (with no required check: "left as is (no required check; its other rules kept) — …"); GitHub refusing the added checks on an existing protection says "left as is — GitHub refused adding required check(s) …". No pull
+request into the branch yet: nothing is sent — open one first. It only adds: an
+existing protection keeps its reviews, restrictions and checks, and a second run
+sends nothing. No CI yet, no pull request yet, no `gh`, or no admin rights: nothing is sent, the reason
+and the next command are printed (exit 2), and `init` still succeeds. A private
+repository on GitHub Free has no branch protection at all: `protect`, `init`, `ship`
+and `doctor` say so, and auto-merge stays off — merge each pull request once its
+checks pass. `ship` also leaves auto-merge off, and writes nothing, when the
+repository has "Allow auto-merge" disabled, and when it cannot read the base's
+protection ("Auto-merge: not armed — "main"'s protection could not be read (…)")
+or the repository itself ("… `gh` cannot read this repository (…), so "main"'s
+protection could not be checked") — never that the base has no required checks.
+`protect` writes only to a branch it was given: `--branch` with no name, or a bare
+name (`ai-flow protect develop`), is refused (exit 1). `doctor` warns
+`auto_merge_base_missing` when `baseBranch` is not on GitHub.
+GitHub only, classic branch protection; a branch governed by a ruleset is reported
+and left alone — when that ruleset has no required status checks rule, `protect`
+exits 2 and `protect`, `ship` and `doctor` say "add a required status checks rule
+to the ruleset protecting <branch>".
 
 ## Context & Story Files
 
@@ -364,21 +434,25 @@ current machine.
 | `ai-flow upgrade` | Update installed files without overwriting local changes, for every recorded agent, and re-wire the guards to the current version. A `--minimal` install stays minimal. |
 | `ai-flow doctor` | Check files, skills, frontmatter, manifest. `--fix` restores missing files, `--strict` adds checks. |
 | `ai-flow status` | List epics/stories, inferred status, and the linked worktree. |
-| `ai-flow next` | Rank that state and print the one command worth running now (`--all` for the whole queue). |
+| `ai-flow next` | Rank that state and print the one command worth running now (`--all` for the whole queue), under a **We need you** block when an action only you can take is waiting (`## Human to-do`, Needs you questions). |
 | `ai-flow run [--epic\|--story <path>]` | Verify a batch of stories and emit one aggregated proof report. `--driver` is a reserved executor seam (only `none` today); `--dry-run` shows the plan. |
 | `ai-flow bootstrap --scan` | Scan an existing codebase into `docs/bootstrap-scan.md`. |
 | `ai-flow recover scan [--json]` | Read-only recovery scan: hotspots, test map, secrets in the tree and history (never the matched value), tracked sensitive and large files. `--history-limit N` bounds the history scan (default 2 000 commits). |
 | `ai-flow harness preflight\|check\|verify\|evidence --story <path>` | Estimate risk / scan secrets / run + capture validation / write evidence. |
 | `ai-flow guard` | PreToolUse hook: refuses (exit 2) writing a blocked path or secret, before the disk. Every refusal is recorded in `.coding-flow/denials.jsonl`. |
 | `ai-flow report` | Collect what went wrong into one file you can send: guard denials, verify failures, risk/coverage distribution, install health. Redacted by default (`--raw` keeps absolute paths, `--json`, `--out FILE`). |
+| `ai-flow scan [--changed\|--staged\|--diff <range>]` | Read-only: the defects a green suite and a linter both let through, on the lines a diff added only — a not-implemented placeholder, an import of a package that exists nowhere, a relative import to no file, a `.only`. One line per finding with its fix; `--json`, `--explain <rule>`. Exit 0 clean, 1 findings, 2 usage, 3 could not run. `verify` runs it on the diff under proof (`scan-finding`). |
 | `ai-flow audit [--export\|--check\|--decisions]` | Aggregate the append-only ledger; export `docs/AUDIT.md`; CI gate on the latest verify; `--decisions` is the cross-epic `## Decisions` view instead (`--export` → `docs/DECISIONS.md`). |
 | `ai-flow trace [--story <path>]` | Story → commits → PR → evidence → tests chain, with missing links. |
 | `ai-flow archive <epic-dir \| NN> [--dry-run]` | A finished, merged epic leaves the checkout: staged `git rm` plus an `epics/INDEX.md` entry with its stories' proof state and the `git checkout` that brings it back. That commit is on the default branch, so fetch it first. Markdown links into the epic are listed as "still links here", and files that only name it are listed under "also named in". |
+| `ai-flow archive --stories [<epic-dir \| NN>] [--dry-run]` | Finished, merged stories leave the checkout while their epic stays, under the same per-story gate (done, verified or stale, and not contradicted by its proof — a written `done` whose last verify failed or that has none is refused, and its reason names the `ai-flow verify --story <dir>` to run on this checkout: evidence stays in the checkout where verify ran, so a story verified only in a since-removed worktree has none here; no linked worktree; a clean directory identical on the default branch). A finished story the gate refuses is named with its reason; the others proceed. Each story directory is `git rm`-ed (staged), its `## Stories` line is rewritten as archived with a link to its `epics/INDEX.md` record (proof state as it stood, commit, `ai-flow archive restore <dir>`), so numbering and the dependency tree still read: `status` counts it as `archived (N)`, `next`, `worktree place` and autoland read it as finished, and `nextStoryNumber` (`status --json`) never reuses its number. With no epic, every live epic. The epic's later archive absorbs the records. |
+| `ai-flow archive show <epic>/<NN> \| <NN-MM> \| <story-dir>` | Prints an archived story's files from its recorded commit, without restoring anything. |
+| `ai-flow archive restore <epic>/<NN> \| <NN-MM> \| <story-dir> [--dry-run]` | Brings an archived story back whole: its files from the recorded commit (staged), its `## Stories` entry linked to the story again with only the archived mark dropped (a note added to the line on another branch or after the archive is kept), its `epics/INDEX.md` record removed — `status`, `doctor` and `archive --stories` see a live story again. A story directory already on disk is refused, never overwritten. |
 | `ai-flow archive --refresh [--dry-run]` | Rewrites the live section of `epics/INDEX.md`: every epic on disk and every story's written status, between markers; text outside them is never touched. `doctor` warns `epic_index_stale` when it drifts, `doctor --fix` refreshes it. |
 | `ai-flow ci init` | Scaffold a clean-room GitHub Actions workflow (per-story `run` or `verify`, then `audit --check`). |
 | `ai-flow hook install\|uninstall\|status` | Opt-in local pre-push gate running `audit --check`. |
 | `ai-flow worktree add\|list\|remove` | Optional Git worktrees for parallel work. |
-| `ai-flow ship` | Commit a dirty tree, push, and open/update one PR against the base; can auto-merge when the epic is done (opt-in). |
+| `ai-flow ship` | Commit a dirty tree, push, and open/update one PR against the base; can auto-merge when the epic is done, or each story on its own (`ship` setting, opt-in). |
 | `ai-flow list-skills` / `commands` / `version` | Show skills / the useful project commands / the CLI version. |
 
 After `init`, shorter local scripts are available: `npm run flow:doctor`, `flow:check`, `flow:skills`, `flow:status`, `flow:next`, `flow:harness`, `flow:commands`, `flow:upgrade`, `flow:fix`, `flow:uninstall`. All accept `-- --json` for CI.

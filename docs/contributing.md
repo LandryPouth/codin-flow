@@ -52,7 +52,7 @@ modules in `bin/lib/`. **No runtime dependencies.**
 | --- | --- |
 | `lib/context.js` | Shared constants (root, templates, cwd, npm scripts) |
 | `lib/util.js` | Generic helpers (I/O, hash, JSON, paths, glob, file walking) |
-| `lib/config.js` | Project config `.coding-flow/config.json` (storage, branchPerEpic, autoMergeEpic, validation) |
+| `lib/config.js` | Project config `.coding-flow/config.json` (storage, branchPerEpic, ship, autoMergeEpic, protectBranches, validation) |
 | `lib/templates.js` | Installation, manifest, scripts, cheat-sheet, `upgrade` |
 | `lib/harness.js` | `harness` and `verify` entry points, story scope, the re-exported surface |
 | `lib/harness-config.js` | The policy file `.coding-flow/harness.json`: paths, defaults, read, create |
@@ -64,6 +64,7 @@ modules in `bin/lib/`. **No runtime dependencies.**
 | `lib/evidence.js` | Preflight, story evidence check, `verifyStoryOnce`, fingerprints, reuse, writing |
 | `lib/harness-report.js` | Printing the check report and the verify verdict |
 | `lib/identity.js` | Git provenance (commit, branch, author, dirty, PR) injected into every proof |
+| `lib/proved.js` | `proved`: was the tree a hook commits or pushes already proved green by `verify` (story 31-05; `scripts/tree-proved.js` wraps it for this repository's pre-push) |
 | `lib/guard.js` | Deterministic PreToolUse hook (refusal of blocked paths / secrets before write) |
 | `lib/settings.js` | Idempotent merge/upgrade of the `guard` hook into `.claude/settings.json` (resolved binary, npx fallback) |
 | `lib/audit.js` | Append-only ledger, `docs/AUDIT.md` export, `--check` gate, `--decisions` cross-epic ADR view (`docs/DECISIONS.md` export) |
@@ -81,6 +82,8 @@ modules in `bin/lib/`. **No runtime dependencies.**
 | `lib/uninstall.js` | Uninstall preserving `epics/` |
 | `lib/worktree.js` | Optional Git worktrees (parallel work) |
 | `lib/ship.js` | `ship`: push of the current branch + one PR, with the `verify` proof attached |
+| `lib/ship-story.js` | `ship: "story"`: dependency order, watch-and-merge on a base that cannot be protected, a PR merged on GitHub for `land` |
+| `lib/protect.js` | `protect`: GitHub branch protection with the CI checks as required checks (also run by `init`, `ship`, `doctor`) |
 | `lib/commands.js` | `help` and `commands` |
 
 The dependency graph is acyclic:
@@ -180,6 +183,7 @@ npm run release
 | [`plans/plugin-directory-submission.md`](plans/plugin-directory-submission.md) | Submitting to the official Claude Code plugin directory: the channel, the payload, the prepared security answers, and the pre-submission install check |
 | [`plans/multi-agent-install.md`](plans/multi-agent-install.md) | Per-agent install targeting, plus a verified capability table: what Claude Code, Codex and OpenCode can each actually enforce |
 | [`plans/storage-backends.md`](plans/storage-backends.md) | Storage seam, project config, branch policy (github backend deferred) |
+| [`plans/remote-agents.md`](plans/remote-agents.md) | The maintainer's remote setup (herdr TUI, herdr-mobile, Tailscale SSH, ntfy) and how Coding Flow plugs in: `notify` (26-10), `serve` (35-02), `--tailnet` (35-03) |
 | [`experiments/reliability-benchmark.md`](experiments/reliability-benchmark.md) | The benchmark validating the reliability claim |
 | [`../evals/benchmark/README.md`](../evals/benchmark/README.md) | The benchmark's fixture app and five tasks: what each one traps, how the grader works, and how the harness was validated |
 

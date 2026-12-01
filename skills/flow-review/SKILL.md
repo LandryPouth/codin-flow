@@ -69,7 +69,12 @@ A diff someone else wrote needs neither rule: your context there is fresh.
 - `P0`: production-breaking or unsafe — fix before continuing.
 - `P1`: fix before merge.
 - `P2`: fix soon, or document as a deliberate tradeoff.
-- `P3`: optional.
+- `P3`: a nit — fix it or decline it, never a reason for another round.
+
+The verdict depends only on P0, P1 and P2. A round whose findings are all P3 is a
+`pass`, with the P3 listed. A P2 recorded as a deliberate tradeoff in the story's
+`## Decisions` (what was chosen, and why) does not fail the round either; any other
+open P0, P1 or P2 is a `fail`.
 
 ## Workflow
 
@@ -77,7 +82,14 @@ A diff someone else wrote needs neither rule: your context there is fresh.
    read, diffed and verified there (`cd <path>`), and its `RULES.md`, docs and story
    files are read there too. Never conclude a story is unimplemented from this
    checkout's copy.
-2. Inspect the changed files and the code around them.
+2. Start from `ai-flow review pack <story-dir> --blind`: one bounded read (40,000
+   characters by default) holding the story's contract (criteria, requirements,
+   decisions), its risk, its own diff since its start commit (base merges, generated
+   files and lockfiles left out and named) and the functions it changed. Then read
+   more only where a finding needs evidence: the code around a hunk, a caller, or a
+   file the pack cut, with the `--file` command it names. Once you have hunted blind,
+   `ai-flow review pack <story-dir> --findings-only` gives the earlier rounds' findings
+   to confirm. With no story, inspect the changed files and the code around them.
 3. Check the diff against what was asked, before the dimensions below, so that
    well-written code cannot stand in for the right code. Quote the criterion or the
    request line in each finding, and tag it `[spec]`:
@@ -189,6 +201,24 @@ important failure path, stable selectors, behavior-level assertions. Check the
 persisted or user-visible result, not a click sequence. Commands and expected results
 go in `plan.md`.
 
+## Human To-Do
+
+An action only a human can take — run a backfill in production, set an
+environment variable, create an account, sign off the terms — that the review
+finds (described in prose, or not written at all) is written at once, as one
+checkbox line under `## Human to-do` in the story file (or the epic `index.md`),
+never as prose in `## Result` or a chat report:
+
+```markdown
+## Human to-do
+
+- [ ] (before: deploy) Run scripts/backfill-agent-handles.ts in production, then deploy
+```
+
+`when` is `deploy`, `next-story` or `later`. Name where a value lives, never the
+value. `ai-flow next` opens with these items, and `ship` and `land` repeat the
+`before: deploy` ones; only the maintainer ticks them.
+
 ## Common Rationalizations
 
 | Rationalization | Reality |
@@ -280,6 +310,27 @@ ai-flow review capture --story <story-dir> --verdict pass|fail \
   `self` (the default) otherwise.
 - A `pass` with an open P0 or P1 is refused unless `--accept "<reason>"` is given —
   only with the user's agreement, never on your own. It is stored as `acceptedRisk`.
+- A `pass` with P3 findings needs no new round. Capture it (`--p3 <n>`) once the
+  implementer has fixed or declined each P3 and run `verify` once on the fixed tree
+  (`/flow-run` → Review Before Done), so the review names that tree instead of going
+  stale. A fix that goes beyond what the P3 names, or touches behaviour, is reviewed
+  in a new round.
+
+Write a failed round's findings into the story, so the fix round starts from them
+instead of from your context: under `## Review findings` in its `plan.md` (`story.md`
+for a one-file story), one subsection per round, one checkbox line per finding — the
+format `ai-flow story brief` reads; prose or a plain bullet is not read:
+
+```md
+## Review findings
+
+### Round N — FAIL|PASS (<lens>)
+
+- [ ] P1 <file:line> — <what> — fix: <how>
+```
+
+The implementer ticks `[x]` a finding it fixed, or marks it `[~]` with the reason it
+declined it. Add a new round below the earlier ones; never rewrite an earlier round.
 
 After a `fail`, fix every finding, then review again: a failed review is cleared by
 a new review of the whole diff, never by a green verify or by the fixer's own word.

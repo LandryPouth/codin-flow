@@ -5,8 +5,19 @@
 # It only becomes active once per clone, after:
 #   git config core.hooksPath .githooks
 #
+# A pushed tree whose last `ai-flow verify` is green (same tree token, same
+# policy fingerprint, clean working tree, every pushed commit is HEAD) is not
+# tested again: verify ran the suite on exactly this tree (story 19-11).
+# scripts/tree-proved.js decides and says why; the refs git gives this hook on
+# stdin go to it. On any other tree the suite runs as before.
+#
 # To push urgently without running the tests:
 #   git push --no-verify
+
+if node "$(git rev-parse --show-toplevel)/scripts/tree-proved.js"; then
+  echo "✓ pre-push: already proved, npm test not rerun — push allowed."
+  exit 0
+fi
 
 echo "→ pre-push: npm test"
 

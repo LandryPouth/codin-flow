@@ -25,7 +25,7 @@ const {
 const { collectHarnessReport } = require("./harness");
 const { harnessConfigPath, EVIDENCE_BLOCKED_PATHS } = require("./harness-config");
 const { trackedOpenSecurityFindings } = require("./recover");
-const { readConfig, activeTargets } = require("./config");
+const { readConfig, activeTargets, shipMode, SHIP_MODES } = require("./config");
 const { CODEX_SKILLS_DIR } = require("./platforms/codex");
 const { COMMAND_PLATFORMS } = require("./platforms/registry");
 const { scanProject } = require("./bootstrap");
@@ -42,6 +42,7 @@ const { inspectOpenCodeInstructions, inspectGlobalCommands, globalOpenCodeDir } 
 const { storyLinkIssues, fixStoryLinks } = require("./story-links");
 const { indexFreshness, refreshIndex } = require("./archive");
 const { epicNumberCollisions } = require("./epic-numbers");
+const { archivedStories } = require("./epic-index");
 
 // Past this many stories, an epic is no longer one shippable capability (see
 // the WIP-limit heuristic in `/flow-plan`) — it also sits open longer before
@@ -204,9 +205,82 @@ function checkRecoveryExposure(warnings, notes) {
   }
 }
 
+// Story 29-08: auto-merge on a base with no required status checks merges at
+// once, CI or not. Read from GitHub only when `gh` is there and auto-merge is on;
+// a repository it cannot read says nothing. Each warning names the real
+// blocker and the step that clears it.
+function autoMergeGateWarning({ branch, kind, repo, error }, on = "autoMergeEpic is on but") {
+  const { PLAN_LIMIT, PLAN_NEXT, RULESET_UNGATED, rulesetNext } = require("./protect");
+  const warnings = {
+    disabled: {
+      code: "auto_merge_disabled",
+      message: `${on} the repository ${repo} has auto-merge disabled (allow_auto_merge: false), so GitHub refuses it — turn on "Allow auto-merge" in the repository's Settings → General`,
+    },
+    plan: { code: "auto_merge_plan_limit", message: `${on} "${branch}" cannot be protected — ${PLAN_LIMIT} — so GitHub would merge at once; ${PLAN_NEXT}` },
+    ruleset: { code: "auto_merge_ungated", message: `${on} "${branch}" is ${RULESET_UNGATED} — ${rulesetNext(branch)}` },
+    unread: {
+      code: "auto_merge_unread",
+      message: `${on} "${branch}"'s protection could not be read (${error}), so whether auto-merge waits for the checks is unknown — run \`ai-flow protect --dry-run --branch ${branch}\` to see what GitHub answers`,
+    },
+    missing: {
+      code: "auto_merge_base_missing",
+      message: `${on} "${branch}" does not exist on GitHub, so its protection cannot be checked — push it, then run \`ai-flow protect --branch ${branch}\``,
+    },
+    ungated: {
+      code: "auto_merge_ungated",
+      message: `${on} "${branch}" has no required status checks, so GitHub would merge at once — run \`ai-flow protect --branch ${branch}\``,
+    },
+  };
+  return warnings[kind];
+}
+
+// Story 29-09: auto-merge is on in `ship: "story"` and `"epic"` alike; the
+// warning names the key that turned it on.
+function checkAutoMergeGate(warnings) {
+  const config = readConfig(cwd);
+  const mode = shipMode(config);
+  if (mode === "manual" || !isCommandAvailable("gh")) return;
+
+  const on = SHIP_MODES.includes(config.ship) ? `ship is "${mode}" but` : "autoMergeEpic is on but";
+  const { ungatedBases } = require("./protect");
+  for (const problem of ungatedBases(cwd)) warnings.push(autoMergeGateWarning(problem, on));
+}
+
+// Story 29-09: `ship: "story"` ships through a GitHub PR read with gh. With no
+// GitHub origin, `autoland` lands locally; with no gh, `land` refuses (it
+// cannot tell whether GitHub merged the PR). Either way, no PR is managed.
+function checkShipStoryRemote(warnings) {
+  if (shipMode(readConfig(cwd)) !== "story") return;
+  const { originIsGitHub } = require("./ship-story");
+  const missing = !originIsGitHub(cwd) ? "origin is not a GitHub remote" : !isCommandAvailable("gh") ? "gh is not installed" : null;
+  if (!missing) return;
+  warnings.push({
+    code: "ship_story_no_pr",
+    file: ".coding-flow/config.json",
+    message:
+      `ship is "story" but ${missing}, so no pull request is managed — without a GitHub origin autoland lands locally; ` +
+      'without gh, land refuses until gh can read the PR. Add a GitHub origin and gh, or set "ship": "manual"',
+  });
+}
+
+// `autoMergeEpic: true` still reads as `ship: "epic"`; doctor names the key
+// that replaces it.
+function checkShipAlias(notes) {
+  const config = readConfig(cwd);
+  if (config.autoMergeEpic !== true || SHIP_MODES.includes(config.ship)) return;
+  notes.push({
+    code: "ship_alias",
+    message: '`autoMergeEpic: true` is read as `"ship": "epic"` — write `"ship": "epic"` in .coding-flow/config.json (or `"story"`: each story ships through its own auto-merged PR)',
+  });
+}
+
+// Both reports run these together, so neither report function grows.
 function checkEvidenceAndRecovery(warnings, notes) {
   checkEvidenceBlocked(warnings);
   checkRecoveryExposure(warnings, notes);
+  checkAutoMergeGate(warnings);
+  checkShipStoryRemote(warnings);
+  checkShipAlias(notes);
 }
 
 const GENERATED_DIR_NAMES = new Set(["generated", "__generated__", "gen"]);
@@ -269,6 +343,34 @@ function gitQuiet(args) {
 // "main", which is wrong on a repository whose trunk is called anything else (or
 // whose clone predates the ref). Only a remote named `origin` makes the ref
 // expected at all: `set-head origin` is what creates it.
+// story-26-10: `notify.*` is read from the user's global config only. A project
+// config declaring it is ignored — say so, naming the file — and a user config
+// that does not parse is reported (it is treated as empty, never a crash).
+function checkNotifyConfig(warnings) {
+  const { projectNotifyKeys } = require("./notify");
+  const { readMachineConfigReport } = require("./machine-config");
+  const projectFile = path.join(cwd, ".coding-flow", "config.json");
+  const keys = projectNotifyKeys(readJson(projectFile, null));
+  if (keys.length) {
+    const file = toPortable(path.relative(cwd, projectFile));
+    warnings.push({
+      code: "notify_in_project_config",
+      file,
+      message:
+        `${file} declares ${keys.join(", ")}, which is never read: a repository cannot make anyone run a command. ` +
+        "Move it to your user config ($XDG_CONFIG_HOME/coding-flow/config.json, else ~/.config/coding-flow/config.json).",
+    });
+  }
+  const user = readMachineConfigReport();
+  if (user.unreadable) {
+    warnings.push({
+      code: "machine_config_unreadable",
+      file: user.file,
+      message: `${user.file} cannot be read (${user.error}); it is treated as empty until you fix it.`,
+    });
+  }
+}
+
 function checkOriginHead(warnings) {
   const remotes = gitQuiet(["remote"]);
 
@@ -314,6 +416,115 @@ function checkReleaseTag(warnings) {
     file: "package.json",
     message: `version ${pkg.version} has no v${pkg.version} tag — after \`npm publish\`, run \`npm run release\``,
   });
+}
+
+// Story 31-05: a project hook that runs the suite verify already ran tests one
+// tree twice. Read the pre-commit and pre-push hooks git would run (core.hooksPath
+// or .git/hooks) and warn when one runs a validation command that `ai-flow proved`
+// does not gate. A warning only: the hook is the user's.
+//
+// Gated means the line reads `ai-flow proved --hook <this hook> || <command>`:
+// `proved; npm test` still runs the suite, a proved call with no --hook judges
+// the working tree only, and another hook's rules are not this hook's. This
+// repository's own pre-push (`scripts/tree-proved.js`, pre-push rules) counts
+// for pre-push only. Redirections on the proved call (`>/dev/null 2>&1`) do not
+// change that, and a line inside `if ! ai-flow proved --hook <this hook>; then`
+// … `fi` (before any `else`/`elif`) is gated the same way.
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const PROVED_CALL = String.raw`\b(?:ai-flow(?:\.js)?|coding-flow)["']?\s+proved\b`;
+const hookValue = (hook) => String.raw`--hook(?:\s+|=)(["']?)${escapeRegExp(hook)}\1(?=[\s|;&]|$)`;
+// `2>&1`, `>/dev/null`, `&>out`, `>> log`, `<in`: their `&` is not a separator.
+const withoutRedirections = (text) =>
+  text.replace(/(?:\d+|&)?(?:>>?|<)(?:&(?:\d+|-)|\s*[^\s|;&<>()]+)/g, " ");
+
+function gatedBy(hook, prefix) {
+  return new RegExp(String.raw`${PROVED_CALL}[^|;&]*${hookValue(hook)}[^|;&]*\|\|\s*[({]?\s*$`).test(
+    withoutRedirections(prefix),
+  );
+}
+
+// The indexes of the lines inside `if ! <proved --hook hook>; then` … `fi`,
+// up to an `else`/`elif` of that `if` (those branches run when the tree is proved).
+function linesGatedByIf(hook, lines) {
+  const opens = new RegExp(String.raw`^\s*if\s+!\s+[^|;&]*?${PROVED_CALL}[^|;&]*${hookValue(hook)}[^|;&]*;\s*then\s*$`);
+  const gated = new Set();
+  let depth = 0;
+  let inside = false;
+  lines.forEach((line, index) => {
+    if (depth === 0) {
+      if (opens.test(withoutRedirections(line))) {
+        depth = 1;
+        inside = true;
+      }
+      return;
+    }
+    if (/^\s*if\b/.test(line)) depth += 1;
+    else if (/^\s*fi\b/.test(line)) depth -= 1;
+    else if (depth === 1 && /^\s*(?:else|elif)\b/.test(line)) inside = false;
+    if (depth > 0 && inside) gated.add(index);
+  });
+  return gated;
+}
+
+function runsUngated(hook, text, line, command) {
+  if (hook === "pre-push" && /tree-proved/.test(text)) return false;
+  let from = 0;
+  for (let at = line.indexOf(command); at !== -1; at = line.indexOf(command, from)) {
+    if (!gatedBy(hook, line.slice(0, at))) return true;
+    from = at + command.length;
+  }
+  return false;
+}
+
+function hookCommandsOf() {
+  let commands = [];
+  try {
+    commands = require("./validation-run").resolveCheckCommands({}).commands || [];
+  } catch {
+    return [];
+  }
+  // `npm run test` and `npm test` are one command, whichever the hook spells.
+  const aliases = commands.flatMap((command) => {
+    const npm = /^npm (?:run )?test$/.test(command);
+    return npm ? ["npm run test", "npm test"] : [command];
+  });
+  return [...new Set(aliases)];
+}
+
+// The release tag and the git hooks are both read from git itself; one call keeps
+// both doctor paths in step.
+function checkGitSetup(warnings) {
+  checkReleaseTag(warnings);
+  checkHookReruns(warnings);
+}
+
+function checkHookReruns(warnings) {
+  const hooksDir = gitQuiet(["rev-parse", "--git-path", "hooks"]);
+  const commands = hooksDir ? hookCommandsOf() : [];
+  for (const hook of commands.length ? ["pre-commit", "pre-push"] : []) {
+    const file = path.resolve(cwd, hooksDir, hook);
+    let text;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    const lines = text.split(/\r?\n/).filter((line) => !/^\s*#/.test(line));
+    const gated = linesGatedByIf(hook, lines);
+    const runs = commands.find((command) =>
+      lines.some((line, index) => !gated.has(index) && runsUngated(hook, text, line, command)),
+    );
+    if (!runs) continue;
+    const shown = toPortable(path.relative(cwd, file));
+    warnings.push({
+      code: "hook_reruns_suite",
+      file: shown,
+      message:
+        `${shown} runs \`${runs}\` without \`ai-flow proved\` gating it, so a tree verify already proved is tested again — ` +
+        `write \`ai-flow proved --hook ${hook} || ${runs}\` in its place`,
+    });
+  }
 }
 
 // The epic/story number is picked from a local, unsynced scan of `epics/` at
@@ -368,8 +579,11 @@ function checkDuplicateNumbering(warnings) {
   for (const epic of epics) {
     const storiesByNumber = new Map();
 
-    for (const story of epic.stories) {
-      const match = story.name.match(/^story-\d+-(\d+)-/);
+    // An archived story keeps its number (story 31-04): a story written under
+    // it collides. Restored, it is both on disk and recorded: counted once.
+    const names = new Set([...epic.stories.map((story) => story.name), ...archivedDirsOf(epic.name)]);
+    for (const name of names) {
+      const match = name.match(/^story-\d+-(\d+)-/);
 
       if (!match) {
         continue;
@@ -381,7 +595,7 @@ function checkDuplicateNumbering(warnings) {
         storiesByNumber.set(number, []);
       }
 
-      storiesByNumber.get(number).push(story.name);
+      storiesByNumber.get(number).push(name);
     }
 
     for (const [number, names] of storiesByNumber) {
@@ -395,6 +609,16 @@ function checkDuplicateNumbering(warnings) {
         });
       }
     }
+  }
+}
+
+// The story directories `epics/INDEX.md` records as archived for one epic
+// (story 31-04). Best-effort: an unreadable index reads as none.
+function archivedDirsOf(epicName) {
+  try {
+    return new Set(archivedStories(cwd).filter((record) => record.epic === epicName).map((record) => record.dir));
+  } catch {
+    return new Set();
   }
 }
 
@@ -434,7 +658,7 @@ function checkStoryLinks(warnings) {
     if (!fs.existsSync(indexPath)) continue;
 
     const file = `${epic.path}/index.md`;
-    for (const issue of storyLinkIssues(epicDir, fs.readFileSync(indexPath, "utf8"))) {
+    for (const issue of storyLinkIssues(epicDir, fs.readFileSync(indexPath, "utf8"), archivedDirsOf(epic.name))) {
       warnings.push({ code: "story_entry_not_linked", file, line: issue.line, message: `${file}:${issue.line}: ${issue.message}` });
     }
   }
@@ -458,14 +682,108 @@ function checkEpicIndex(warnings) {
   });
 }
 
-// What `doctor` reads from the epics and docs on disk: size, numbering, story
-// links, the index, and the docs' stale references (story 26-03).
-function checkEpicFiles(warnings) {
+// story-26-07: `## Human to-do` items. A secret-looking value is an error (the
+// line is printed masked); a missing or unknown `when` and uncaptured prose in a
+// `## Result` are warnings.
+function checkHumanTodos(errors, warnings) {
+  let todo;
+  let payload;
+  try {
+    todo = require("./todo");
+    payload = todo.collectTodos(cwd, { headings: todo.todoHeadings(readConfig(cwd)) });
+  } catch {
+    return; // best-effort only — never block doctor on a storage read failure.
+  }
+
+  for (const item of payload.epics.flatMap((epic) => epic.items)) {
+    const where = item.line ? `${item.source}:${item.line}` : item.source;
+
+    if (item.secret && (item.kind === "human-todo" || item.kind === "maintainer")) {
+      errors.push({ code: "todo_secret", file: item.source, message: `${where}: a to-do holds a value matching the secret pattern "${item.secret}": ${item.text} — write where the value lives, never the value` });
+    }
+
+    if (item.whenIssue) {
+      warnings.push({ code: "todo_when", file: item.source, message: `${where}: (before: …) is ${item.whenIssue}, read as "later" — write one of ${todo.WHEN_VALUES.map((value) => `(before: ${value})`).join(", ")}` });
+    }
+  }
+
+  const config = readConfig(cwd);
+  for (const epic of listEpicsQuietly()) {
+    for (const story of epic.stories) {
+      for (const entry of todo.uncapturedTodoLines(cwd, path.join(cwd, story.path), config)) {
+        warnings.push({ code: "todo_uncaptured", file: entry.source, message: `${entry.source}:${entry.line}: the Result says something only a human can do, with no open \`## Human to-do\` item: "${entry.text}" — write \`- [ ] (before: deploy|next-story|later) …\` under \`## Human to-do\`` });
+      }
+    }
+  }
+}
+
+// Story 31-01: a fix round starts from `ai-flow story brief`, which reads the
+// latest round's findings as checkbox lines. An unfinished story whose latest
+// round holds findings only as prose (or plain `- P1 …` bullets) gives the
+// brief nothing to hand over. A finished story will not get another fix round,
+// so its older prose is left alone.
+function checkReviewFindings(warnings) {
+  const { FINISHED_STATUSES, storyPartPath } = require("./story");
+  const { readFindings, latestRound } = require("./story-brief");
+
+  for (const epic of listEpicsQuietly()) {
+    for (const story of epic.stories.filter((entry) => !FINISHED_STATUSES.has(entry.status))) {
+      const file = storyPartPath(path.join(cwd, story.path), "plan");
+      const round = fs.existsSync(file) ? latestRound(readFindings(fs.readFileSync(file, "utf8"))) : null;
+
+      if (round && round.findings.length === 0 && round.prose > 0) {
+        const rel = path.relative(cwd, file).split(path.sep).join("/");
+        warnings.push({
+          code: "review_findings_prose",
+          file: rel,
+          message: `${rel}: round ${round.number} of \`## Review findings\` has its findings as prose, so \`ai-flow story brief\` reads none — write each as a checkbox line, \`- [ ] P1 <file:line> — <what> — fix: <how>\``,
+        });
+      }
+    }
+  }
+}
+
+// Story 31-03: a STRICT story whose requirements or criteria promise over an
+// open input space ("any command", "every test file") and name no corpus or
+// base. A heuristic over words, and the warning says so: it never fails
+// doctor. A finished story is past planning, so it is left alone.
+function checkOpenPromises(warnings) {
+  const { FINISHED_STATUSES, storyPartPath } = require("./story");
+  const { storyOpenPromises, openPromiseSettings, openPromiseAdvice, indexEntryLine } = require("./open-promise");
+  const { readHarnessConfig } = require("./harness-config");
+  const settings = openPromiseSettings(readConfig(cwd));
+  const harness = readHarnessConfig(cwd).config;
+  const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
+
+  for (const epic of listEpicsQuietly()) {
+    const index = read(path.join(cwd, epic.path, "index.md"));
+    for (const story of epic.stories.filter((entry) => !FINISHED_STATUSES.has(entry.status))) {
+      const dir = path.join(cwd, story.path);
+      const planPath = storyPartPath(dir, "plan");
+      const paths = [...new Set([storyPartPath(dir, "spec"), planPath])].filter((file) => fs.existsSync(file));
+      const indexLine = indexEntryLine(index, path.basename(story.path));
+      const { strict, promises } = storyOpenPromises({ files: paths.map(read), plan: read(planPath), indexLine, harness, settings });
+      const [first] = promises;
+      if (!first) continue;
+      const rel = path.relative(cwd, paths[first.file]).split(path.sep).join("/");
+      const more = promises.length > 1 ? ` (+${promises.length - 1} more in this story)` : "";
+      warnings.push({ code: "open_promise", file: rel, line: first.line, message: `${rel}:${first.line}: ${openPromiseAdvice(first, strict)}${more}` });
+    }
+  }
+}
+
+// What `doctor` reads from the epics on disk: size, numbering, story links, the
+// index, the human to-dos, the review findings, the open promises (story
+// 31-03), and the docs' stale references (story 26-03).
+function checkEpicFiles(warnings, errors = []) {
   checkOversizedEpics(warnings);
   checkDuplicateNumbering(warnings);
   checkEpicNumberCollisions(warnings);
   checkStoryLinks(warnings);
   checkEpicIndex(warnings);
+  checkHumanTodos(errors, warnings);
+  checkReviewFindings(warnings);
+  checkOpenPromises(warnings);
   checkStaleDocs(warnings);
 }
 
@@ -493,7 +811,7 @@ function checkStaleDocs(warnings) {
 function fixAllStoryLinks() {
   let count = 0;
   for (const epic of listEpicsQuietly()) {
-    count += fixStoryLinks(path.join(cwd, epic.path));
+    count += fixStoryLinks(path.join(cwd, epic.path), archivedDirsOf(epic.name));
   }
   if (count > 0) log(`Rewrote ${count} \`## Stories\` entr${count === 1 ? "y" : "ies"} to link to the story spec.`);
 }
@@ -548,6 +866,12 @@ function checkGuardUnchecked(warnings) {
 // unprotected while every other signal still says "installed correctly", so it
 // is an error, not a warning. A stale command still enforces, just via the
 // slower fallback — that one stays a warning.
+// The guard's wiring, then the commands it cannot check: both reports run the pair.
+function checkGuard(errors, warnings) {
+  checkGuardWiring(errors, warnings);
+  checkGuardUnchecked(warnings);
+}
+
 function checkGuardWiring(errors, warnings) {
   // The Claude hook is Claude's guard; another platform's guard is judged by its
   // own check (a later story), and `.claude/settings.json` is not its business.
@@ -800,13 +1124,16 @@ function collectMinimalReport({ strict = false } = {}) {
   }
 
   checkEvidenceAndRecovery(warnings, notes);
-  checkGuardWiring(errors, warnings);
-  checkGuardUnchecked(warnings);
+  checkNotifyConfig(warnings);
+  checkGuard(errors, warnings);
   const codexProbe = checkCodexSandbox(errors, warnings);
   checkOpenCodeWiring(errors, warnings, notes);
-  checkReleaseTag(warnings);
+  checkGitSetup(warnings);
   checkStoryLinks(warnings);
   checkEpicIndex(warnings);
+  checkHumanTodos(errors, warnings);
+  checkReviewFindings(warnings);
+  checkOpenPromises(warnings);
   checkStaleDocs(warnings);
 
   return {
@@ -1030,13 +1357,13 @@ function collectDoctorReport({ strict = false } = {}) {
   // fire on the `doctor` a user actually runs. A warning, never an error —
   // unfinished onboarding is not a broken install.
   checkBrownfieldOnboarding(warnings);
-  checkEpicFiles(warnings);
+  checkEpicFiles(warnings, errors);
   checkGeneratedDirectories(warnings);
   checkOriginHead(warnings);
-  checkReleaseTag(warnings);
+  checkGitSetup(warnings);
   checkEvidenceAndRecovery(warnings, notes);
-  checkGuardWiring(errors, warnings);
-  checkGuardUnchecked(warnings);
+  checkNotifyConfig(warnings);
+  checkGuard(errors, warnings);
   const codexProbe = checkCodexSandbox(errors, warnings);
   checkOpenCodeWiring(errors, warnings, notes);
 

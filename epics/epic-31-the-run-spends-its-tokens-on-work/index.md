@@ -77,6 +77,7 @@ the others. Epic 32 measures this epic's gains.
 2. [story-31-02-the-reviewer-reads-one-pack](story-31-02-the-reviewer-reads-one-pack/spec.md) *(STANDARD)*
 3. [story-31-03-an-open-promise-is-split-before-code](story-31-03-an-open-promise-is-split-before-code/spec.md) *(STANDARD)*
 4. [story-31-04-a-finished-story-leaves-the-checkout](story-31-04-a-finished-story-leaves-the-checkout/story.md) *(STANDARD — finished stories leave the checkout before their epic does; maintainer, 2026-11-25)*
+5. [story-31-05-a-tree-is-tested-once-and-a-nit-costs-no-round](story-31-05-a-tree-is-tested-once-and-a-nit-costs-no-round/story.md) *(STANDARD — added 2026-11-30 from the binah-shelf run: `ai-flow proved` for a project's hooks, a P3-only round is a PASS)*
 
 ## Readiness
 

@@ -31,6 +31,19 @@ ai-flow next
 
 ## Behavior
 
+- **We need you** comes first: when anything waits on a human (`## Human to-do`
+  items, `## Needs you` questions, `Owner: human` stories), `next` prints that
+  block above the recommendation — `before: deploy` first, at most 5 lines plus a
+  count. Report it verbatim, before the recommendation. Never run
+  `ai-flow todo done` or `ai-flow todo drop` for the maintainer: only they tick,
+  or set aside, what only they can do.
+- **Ideas** come last, and only when no story has a command to run: at most
+  three lines the repository itself names (an unchecked roadmap line, a deferred
+  criterion, an unconfirmed assumption, a "Later" item of a landed epic, a
+  declared code marker), each with its id, size and kind, then
+  `ai-flow idea plan <id>`. Report them as they are, with their source; never
+  plan, park or kill one for the maintainer — `idea plan` hands the idea to
+  `/flow-plan`, which still asks.
 - Read-only: it never verifies, commits, ships or creates a worktree — it names the
   command that would.
 - Scoped to the checkout it runs from, like `git status`: with several worktrees
@@ -40,8 +53,12 @@ ai-flow next
 
 - [ ] `ai-flow next` ran: the recommendation is its output, not your reading of the
       project.
+- [ ] A We need you block, when printed, was reported verbatim before the
+      recommendation.
 - [ ] The tier and the reason it ranked there were reported, not only the command.
 - [ ] The recommended command was **not** run without asking first.
+- [ ] An Ideas block, when printed, was reported with each idea's source, and no
+      `ai-flow idea` command was run without asking.
 
 ## Output
 

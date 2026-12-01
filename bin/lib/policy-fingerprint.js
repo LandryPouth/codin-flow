@@ -6,9 +6,11 @@
 // says "the policy changed", and `status` / `audit` report them differently.
 
 const crypto = require("crypto");
+const path = require("path");
 
 const { readConfig } = require("./config");
 const { readHarnessConfig, SHOWN_HARNESS_DEFAULTS } = require("./harness-config");
+const { remember } = require("./read-memo");
 const packageJson = require("../../package.json");
 
 // Key order and whitespace must not matter: serialise with sorted keys.
@@ -47,13 +49,21 @@ function withoutShownDefaults(harness) {
   return policy;
 }
 
+// Read once per checkout while a read-only report is built (read-memo.js).
 function policyFingerprint(root, version = packageJson.version) {
+  return remember("policyFingerprint", `${path.resolve(root)}\0${version}`, () => computePolicyFingerprint(root, version));
+}
+
+function computePolicyFingerprint(root, version) {
   const config = readConfig(root);
   const policy = {
     harness: withoutShownDefaults(readHarnessConfig(root).config),
     validation: config.validation || null,
     baseBranch: config.baseBranch || null,
     version: majorMinor(version),
+    // Only when declared, like `validation.security`: a project without `scan`
+    // keeps every proof it had (story 29-01).
+    ...(config.scan !== undefined ? { scan: config.scan } : {}),
   };
 
   return crypto.createHash("sha1").update(canonicalJson(policy)).digest("hex");

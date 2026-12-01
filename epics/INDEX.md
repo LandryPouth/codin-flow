@@ -36,7 +36,8 @@ the proof-derived state comes from `ai-flow status`.
 - 19-08 · A reformatted test is not a stronger test · done
 - 19-09 · A failed review is cleared by a review · done
 - 19-10 · The fixers test holds under load · done
-- 19-11 · One tree is proved once · planned
+- 19-11 · One tree is proved once · in-progress
+- 19-12 · The machine learns its limits · —
 
 ### Epic 20 — The epic runs itself (`epics/epic-20-the-epic-runs-itself/`)
 
@@ -100,9 +101,10 @@ the proof-derived state comes from `ai-flow status`.
 - 26-04 · The epic closes itself · —
 - 26-05 · A run is watched live · —
 - 26-06 · The rules are printed with their source · done
-- 26-07 · We need you · —
+- 26-07 · We need you · done
 - 26-08 · Init shows the rules it applies · done
-- 26-09 · A moved folder is checked too · planned
+- 26-09 · A moved folder is checked too · in-progress
+- 26-10 · Notifications reach you before the factory · —
 
 ### Epic 27 — The run knows why it stopped (`epics/epic-27-the-run-knows-why-it-stopped/`)
 
@@ -116,17 +118,20 @@ the proof-derived state comes from `ai-flow status`.
 
 ### Epic 28 — What to build next (`epics/epic-28-what-to-build-next/`)
 
-- 28-01 · Ideas from the repo · planned
+- 28-01 · Ideas from the repo · in-progress
 - 28-02 · Ideas judged on demand · planned
 
 ### Epic 29 — What the agent cannot fake (`epics/epic-29-what-the-agent-cannot-fake/`)
 
-- 29-01 · The diff is scanned · planned
+- 29-01 · The diff is scanned · in-progress
 - 29-02 · A changed test runs, and a removed test is declared · planned
 - 29-03 · Destructive commands wait for the human · done
-- 29-04 · Commands built to evade the guard · planned
+- 29-04 · Commands built to evade the guard · in-progress
+- 29-05 · The guard holds on Windows · done
+- 29-06 · A long command cannot outrun the guard · planned
+- 29-07 · A removal is judged where it lands · planned
 - 29-08 · Auto-merge waits for the checks · in-progress
-- 29-09 · Each story ships itself · planned
+- 29-09 · Each story ships itself · in-progress
 
 ### Epic 30 — One workspace, several repositories (`epics/epic-30-one-workspace-several-repos/`)
 
@@ -139,8 +144,8 @@ the proof-derived state comes from `ai-flow status`.
 
 ### Epic 31 — The run spends its tokens on work (`epics/epic-31-the-run-spends-its-tokens-on-work/`)
 
-- 31-01 · A fix round starts from a brief · —
-- 31-02 · The reviewer reads one pack · —
+- 31-01 · A fix round starts from a brief · in-progress
+- 31-02 · The reviewer reads one pack · in-progress
 - 31-03 · An open promise is split before code · —
 - 31-04 · A finished story leaves the checkout · in-progress
 
@@ -155,6 +160,44 @@ the proof-derived state comes from `ai-flow status`.
 
 - 33-01 · The evidence has a type · planned
 - 33-02 · The guard and verify are typed · planned
+
+### Epic 34 — What waits for you reads at a glance (`epics/epic-34-what-waits-for-you-reads-at-a-glance/`)
+
+- 34-01 · The to-do list reads at a glance · in-progress
+- 34-02 · `next` answers in seconds · in-progress
+
+### Epic 35 — The tools already there (`epics/epic-35-the-tools-already-there/`)
+
+- 35-01 · Worktrees show in Herdr · done
+- 35-02 · A served app has an address · —
+- 35-03 · The address reaches your tailnet · —
+- 35-04 · A removed worktree leaves Herdr · in-progress
+
+### Epic 36 — What the cap left (`epics/epic-36-what-the-cap-left/`)
+
+- 36-01 · A proof check that cannot read fails closed · in-progress
+- 36-02 · A regex does not stretch a function · in-progress
+- 36-03 · The scan is quiet on ordinary code · in-progress
+- 36-04 · The fake gh answers like GitHub · in-progress
+- 36-05 · The suite holds under load · in-progress
+- 36-06 · A timed-out verify leaves nothing running · —
+
+### Epic 37 — The factory decides (`epics/epic-37-the-factory-decides/`)
+
+- 37-01 · A decision is written down · —
+- 37-02 · The policy says whose call it is · —
+- 37-03 · A parked story does not stop the run · —
+- 37-04 · The skills decide instead of asking · —
+- 37-05 · What was decided alone is read after · —
+
+### Epic 38 — The board follows the files (`epics/epic-38-the-board-follows-the-files/`)
+
+- 38-01 · One card follows one story · —
+- 38-02 · Every story sits in its column · —
+- 38-03 · What waits for you shows its proof · —
+- 38-04 · A comment becomes feedback · —
+- 38-05 · Next ranks what you said · —
+- 38-06 · Your prerequisites are the to-do list · —
 
 <!-- coding-flow:index:end -->
 

@@ -11,7 +11,7 @@ const { cwd } = require("./context");
 const { log, toPortable, relativePath, samePath } = require("./util");
 const { collectWorktrees, realDirtyLines, storyWorkElsewhere } = require("./worktree");
 const { inferStoryStatus } = require("./storage/local");
-const { latestVerifyByStoryDir, latestReviewByStoryDir, latestVerifyScopeByStoryDir, isStale, staleReason } = require("./audit");
+const { latestVerifyByStoryDir, latestLandByStoryDir, latestReviewByStoryDir, latestVerifyScopeByStoryDir, isStale, staleReason } = require("./audit");
 const { currentTreeToken } = require("./identity");
 const { policyFingerprint } = require("./policy-fingerprint");
 const { getStorage } = require("./storage");
@@ -28,6 +28,8 @@ const {
 } = require("./harness");
 const { collectRecovery } = require("./recover");
 const { epicNumbers } = require("./epic-numbers");
+const { archivedStories } = require("./epic-index");
+const { withReadMemo } = require("./read-memo");
 
 // Indexes the worktrees by branch name. The worktree<->story mapping is
 // stateless: `worktree add --story` names the branch after the story directory,
@@ -197,6 +199,24 @@ function statusInWorktree(config, wtRoot, story, verifyByRoot) {
   return status;
 }
 
+// Story 19-11: the evidence that proved the tree a land brought in, and how.
+function landedFields(record) {
+  const provedBy = record.provedBy || {};
+  return { at: record.generatedAt || null, evidence: provedBy.evidence || null, reused: provedBy.reused === true };
+}
+
+// Story 19-11: what proved each landed story's tree, from land's records in this
+// checkout — only for a story no worktree holds any more.
+function withLanded(epics) {
+  const landByStory = latestLandByStoryDir(cwd);
+  return epics.map((epic) => ({
+    ...epic,
+    stories: epic.stories.map((story) =>
+      !story.worktree && landByStory.has(story.path) ? { ...story, landed: landedFields(landByStory.get(story.path)) } : story,
+    ),
+  }));
+}
+
 const PLANS_DIR = "docs/plans";
 
 // A design doc under docs/plans/ that no epic's index.md references yet — a
@@ -242,91 +262,69 @@ function looseWorktreeList(entries, mappedBranches) {
     }));
 }
 
+// An epic's archived stories (story 31-04), from `epics/INDEX.md`, and the
+// number a new story of it takes: past every story on disk and every archived
+// one, so an archived number is never handed out again.
+function archivedOf(records, epicName) {
+  return records
+    .filter((record) => record.epic === epicName)
+    .map((record) => ({ name: record.dir, path: record.rel, status: record.status, commit: record.sha }));
+}
+
+function nextStoryNumber(names) {
+  const numbers = names.map((name) => (name.match(/^story-\d+-(\d+)-/) || [])[1]).filter(Boolean);
+  const width = numbers.reduce((max, number) => Math.max(max, number.length), 2);
+  const highest = numbers.reduce((max, number) => Math.max(max, Number(number)), 0);
+  return String(highest + 1).padStart(width, "0");
+}
+
+function readArchivedRecords() {
+  try {
+    return archivedStories(cwd);
+  } catch {
+    return []; // an unreadable index hides no live story
+  }
+}
+
+function withArchiveFields(epics) {
+  const records = readArchivedRecords();
+  return epics.map((epic) => {
+    const archived = archivedOf(records, epic.name);
+    return {
+      ...epic,
+      archivedStories: archived,
+      nextStoryNumber: nextStoryNumber([...epic.stories.map((story) => story.name), ...archived.map((story) => story.name)]),
+    };
+  });
+}
+
 // The read model behind `status` — epics/stories enriched with their linked
 // worktree, loose worktrees, and the branch policy. Extracted so other reporting
 // commands (`next`) can read the exact same state without re-deriving it.
+// Read-only: the checkout's facts (tree token, run files) are read once, not
+// once per story (story 34-02, read-memo.js).
 function buildStatusModel(config) {
+  return withReadMemo(() => readStatusModel(config));
+}
+
+function readStatusModel(config) {
   const storage = getStorage(cwd, config);
   const wt = buildWorktreeIndex();
   const mappedBranches = new Set();
-  // Shared across every story in this one model build — see `diffRiskForRoot`.
-  const diffRiskCache = new Map();
-  // One scan of the run files per worktree root, not one per story.
-  const scopeByRoot = new Map();
-  const verifyByRoot = new Map();
+  const shared = {
+    wt,
+    mappedBranches,
+    // Shared across every story in this one model build — see `diffRiskForRoot`.
+    diffRiskCache: new Map(),
+    // One scan of the run files per worktree root, not one per story.
+    scopeByRoot: new Map(),
+    verifyByRoot: new Map(),
+  };
 
-  const epics = storage.listEpics().map((epic) => ({
+  const epics = withLanded(withArchiveFields(storage.listEpics()).map((epic) => ({
     ...epic,
-    stories: epic.stories.map((listed) => {
-      const wtEntry = wt.byBranch.get(listed.name) || null;
-      const inWorktree = wtEntry && !samePath(wtEntry.fullPath, cwd) ? statusInWorktree(config, wtEntry.fullPath, listed, verifyByRoot) : null;
-      const story = inWorktree && inWorktree !== listed.status ? { ...listed, status: inWorktree, statusFrom: "worktree" } : listed;
-
-      if (wtEntry) {
-        mappedBranches.add(story.name);
-      }
-
-      const landReady = wtEntry ? computeLandReady(wtEntry.fullPath, story.path) : undefined;
-      const storyRoot = wtEntry ? wtEntry.fullPath : cwd;
-      const reviewEntry = latestReviewByStoryDir(storyRoot).get(story.path);
-      if (!scopeByRoot.has(storyRoot)) {
-        scopeByRoot.set(storyRoot, latestVerifyScopeByStoryDir(storyRoot));
-      }
-      const proof = scopeByRoot.get(storyRoot).get(story.path);
-      // Only a scope other than "story" is worth a word: it is the one that
-      // makes a coverage verdict mean something different.
-      const scope = proof && proof.scope && proof.scope !== "story" ? proof.scope : null;
-      // Only computed for a story claiming to be finished — the same subset
-      // `chainIsFinished`/`next`'s tier-4 check actually gate on; a
-      // planned/in-progress/blocked story can't be landed regardless, so
-      // there is nothing for this field to usefully say yet.
-      // Why a green proof went stale: the rules moved ("policy changed") or the code did.
-      let staleWhy = null;
-      if (story.status === "stale") {
-        if (!verifyByRoot.has(storyRoot)) {
-          verifyByRoot.set(storyRoot, latestVerifyByStoryDir(storyRoot));
-        }
-        staleWhy = staleReason(
-          verifyByRoot.get(storyRoot).get(story.path) || {},
-          currentTreeToken(storyRoot),
-          policyFingerprint(storyRoot),
-        );
-      }
-      const claimsDone = story.status === "done" || story.status === "verified";
-      // A written `done` stays the author's word, but status must not repeat it
-      // silently over a proof that says otherwise.
-      let contradicted = null;
-      if (story.status === "done") {
-        if (!verifyByRoot.has(storyRoot)) {
-          verifyByRoot.set(storyRoot, latestVerifyByStoryDir(storyRoot));
-        }
-        const entry = verifyByRoot.get(storyRoot).get(story.path);
-        if (entry && !entry.ok) {
-          contradicted = "written; last verify failed";
-        } else if (entry && isStale(entry, currentTreeToken(storyRoot), policyFingerprint(storyRoot))) {
-          contradicted = "written; proof is stale";
-        } else if (!entry) {
-          contradicted = "written; no verify captured";
-        }
-      }
-      const reviewRequired = claimsDone ? computeReviewRequired(storyRoot, story, diffRiskCache) : undefined;
-      const review = computeReviewStatus(storyRoot, story.path, { strict: reviewRequired === true });
-
-      return {
-        ...story,
-        worktree: wtEntry ? wtEntry.path : null,
-        ...(wtEntry ? { landReady } : {}),
-        review,
-        ...(proof && proof.tier ? { coverageTier: proof.tier } : {}),
-        ...(proof && proof.warnings && !(proof.treeToken && proof.treeToken !== currentTreeToken(storyRoot)) ? { warnings: proof.warnings } : {}),
-        ...(staleWhy ? { staleReason: staleWhy } : {}),
-        ...(contradicted ? { contradicted } : {}),
-        ...(review !== "none" && reviewEntry ? reviewFields(reviewEntry) : {}),
-        ...(scope ? { scope, coverage: proof.tier } : {}),
-        ...(claimsDone ? { reviewRequired } : {}),
-      };
-    }),
-  }));
+    stories: epic.stories.map((listed) => storyModel(config, listed, shared)),
+  })));
 
   const looseWorktrees = looseWorktreeList(wt.entries, mappedBranches);
 
@@ -335,6 +333,81 @@ function buildStatusModel(config) {
   const recovery = collectRecovery(cwd);
 
   return { epics, looseWorktrees, worktreesActive: wt.isRepo, policy, untrackedPlans, recovery };
+}
+
+// One story of the status model: its listed state enriched with its worktree,
+// proof, review and land readiness.
+function storyModel(config, listed, { wt, mappedBranches, diffRiskCache, scopeByRoot, verifyByRoot }) {
+  const wtEntry = wt.byBranch.get(listed.name) || null;
+  const inWorktree = wtEntry && !samePath(wtEntry.fullPath, cwd) ? statusInWorktree(config, wtEntry.fullPath, listed, verifyByRoot) : null;
+  const story = inWorktree && inWorktree !== listed.status ? { ...listed, status: inWorktree, statusFrom: "worktree" } : listed;
+
+  if (wtEntry) {
+    mappedBranches.add(story.name);
+  }
+
+  const landReady = wtEntry ? computeLandReady(wtEntry.fullPath, story.path) : undefined;
+  const storyRoot = wtEntry ? wtEntry.fullPath : cwd;
+  const reviewEntry = latestReviewByStoryDir(storyRoot).get(story.path);
+  if (!scopeByRoot.has(storyRoot)) {
+    scopeByRoot.set(storyRoot, latestVerifyScopeByStoryDir(storyRoot));
+  }
+  const proof = scopeByRoot.get(storyRoot).get(story.path);
+  // Only a scope other than "story" is worth a word: it is the one that
+  // makes a coverage verdict mean something different.
+  const scope = proof && proof.scope && proof.scope !== "story" ? proof.scope : null;
+  const { staleWhy, contradicted } = proofVerdicts(story, storyRoot, verifyByRoot);
+  // Only computed for a story claiming to be finished — the same subset
+  // `chainIsFinished`/`next`'s tier-4 check actually gate on; a
+  // planned/in-progress/blocked story can't be landed regardless, so
+  // there is nothing for this field to usefully say yet.
+  const claimsDone = story.status === "done" || story.status === "verified";
+  const reviewRequired = claimsDone ? computeReviewRequired(storyRoot, story, diffRiskCache) : undefined;
+  const review = computeReviewStatus(storyRoot, story.path, { strict: reviewRequired === true });
+
+  return {
+    ...story,
+    worktree: wtEntry ? wtEntry.path : null,
+    ...(wtEntry ? { landReady } : {}),
+    review,
+    ...(proof && proof.tier ? { coverageTier: proof.tier } : {}),
+    ...(proof && proof.warnings && !(proof.treeToken && proof.treeToken !== currentTreeToken(storyRoot)) ? { warnings: proof.warnings } : {}),
+    ...(staleWhy ? { staleReason: staleWhy } : {}),
+    ...(contradicted ? { contradicted } : {}),
+    ...(review !== "none" && reviewEntry ? reviewFields(reviewEntry) : {}),
+    ...(scope ? { scope, coverage: proof.tier } : {}),
+    ...(claimsDone ? { reviewRequired } : {}),
+  };
+}
+
+// What the proof says against the written status: why a green proof went
+// stale, and whether a written `done` is contradicted by it.
+function proofVerdicts(story, storyRoot, verifyByRoot) {
+  const verifyOf = () => {
+    if (!verifyByRoot.has(storyRoot)) {
+      verifyByRoot.set(storyRoot, latestVerifyByStoryDir(storyRoot));
+    }
+    return verifyByRoot.get(storyRoot);
+  };
+  // Why a green proof went stale: the rules moved ("policy changed") or the code did.
+  let staleWhy = null;
+  if (story.status === "stale") {
+    staleWhy = staleReason(verifyOf().get(story.path) || {}, currentTreeToken(storyRoot), policyFingerprint(storyRoot));
+  }
+  // A written `done` stays the author's word, but status must not repeat it
+  // silently over a proof that says otherwise.
+  let contradicted = null;
+  if (story.status === "done") {
+    const entry = verifyOf().get(story.path);
+    if (entry && !entry.ok) {
+      contradicted = "written; last verify failed";
+    } else if (entry && isStale(entry, currentTreeToken(storyRoot), policyFingerprint(storyRoot))) {
+      contradicted = "written; proof is stale";
+    } else if (!entry) {
+      contradicted = "written; no verify captured";
+    }
+  }
+  return { staleWhy, contradicted };
 }
 
 // The order states are listed in, so a dossier reads the same way twice.
@@ -435,6 +508,24 @@ function statusPayload(config, { epics, looseWorktrees, worktreesActive, policy,
   };
 }
 
+// story-26-07: one header line when anything waits on a human; the block
+// itself is `ai-flow next`'s. Best effort: a read failure never blocks status.
+function printNeedsYouHeader() {
+  let entries = [];
+
+  try {
+    entries = require("./todo").collectNeedsYou(cwd);
+  } catch {
+    return;
+  }
+
+  if (entries.length > 0) {
+    const deploy = entries.filter((entry) => entry.when === "deploy").length;
+    log(`We need you: ${entries.length} (${deploy} before deploy) — ai-flow next`);
+    log("");
+  }
+}
+
 function status({ json = false } = {}) {
   const config = readConfig(cwd);
   const { epics, looseWorktrees, worktreesActive, policy, untrackedPlans, recovery } = buildStatusModel(config);
@@ -444,11 +535,14 @@ function status({ json = false } = {}) {
     return;
   }
 
+  printNeedsYouHeader();
+
   if (epics.length === 0) {
     log("No epics found.");
   } else {
     for (const epic of epics) {
-      log(epic.name);
+      const archivedCount = epic.archivedStories ? epic.archivedStories.length : 0;
+      log(archivedCount > 0 ? `${epic.name}  archived (${archivedCount})` : epic.name);
 
       if (epic.stories.length === 0) {
         log("- no stories");
@@ -469,7 +563,10 @@ function status({ json = false } = {}) {
               story.warnings.openCriteria ? `${story.warnings.openCriteria} open criteria` : "",
             ].filter(Boolean).join(", ")}`
           : "";
-        log(`- ${story.name.padEnd(42)} ${story.status.padEnd(12)}${staleSuffix}${wtSuffix}${reviewSuffix}${scopeSuffix}${warningSuffix}`);
+        const landedSuffix = story.landed && story.landed.evidence
+          ? `  landed: proved by ${story.landed.evidence} (${story.landed.reused ? "story verify reused" : "re-verified"})`
+          : "";
+        log(`- ${story.name.padEnd(42)} ${story.status.padEnd(12)}${staleSuffix}${wtSuffix}${reviewSuffix}${scopeSuffix}${warningSuffix}${landedSuffix}`);
       }
       log("");
     }

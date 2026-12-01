@@ -17,7 +17,7 @@ const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
 
-const { readConfig } = require("./config");
+const { readConfig, shipMode } = require("./config");
 const { printablePath } = require("./util");
 const { getStorage } = require("./storage");
 const { collectHarnessReport } = require("./harness");
@@ -25,12 +25,17 @@ const { coverageTier } = require("./coverage");
 const { describeMutation } = require("./mutation");
 const { describeScope, resolveDiffBase } = require("./diff-base");
 const { latestVerifyByStoryDir } = require("./audit");
+const { ensureBaseGated } = require("./protect");
+const { openDeployTodos, printDeployTodos } = require("./todo");
+const { openSiblingsAhead, storyReadiness, dependencyHold, watchAndMerge, mergedPullRequest } = require("./ship-story");
 
 // Idempotent markers: the evidence section is replaced between them, never the
 // human text around it. Ship can thus refresh the proof without overwriting the
 // PR description.
 const EVIDENCE_START = "<!-- coding-flow:evidence:start -->";
 const EVIDENCE_END = "<!-- coding-flow:evidence:end -->";
+const DEPLOY_START = "<!-- coding-flow:before-deploy:start -->";
+const DEPLOY_END = "<!-- coding-flow:before-deploy:end -->";
 
 function log(message) {
   process.stdout.write(`${message}\n`);
@@ -309,6 +314,118 @@ function upsertEvidenceBlock(body, block) {
   return current.trim() ? `${current.trim()}\n\n${block}\n` : `${block}\n`;
 }
 
+// story-26-07: the open `before: deploy` items of the stories in the branch, as
+// a PR body section. Null when there are none: the section is then absent.
+function buildDeployBlock(entries) {
+  if (entries.length === 0) {
+    return null;
+  }
+
+  const lines = [DEPLOY_START, "### Before you deploy", ""];
+
+  for (const entry of entries) {
+    lines.push(`- [ ] ${entry.text} (\`${entry.story || entry.epic}\`, id \`${entry.id}\`)`);
+  }
+
+  lines.push("", "_Listed by `ai-flow ship` from the stories' `## Human to-do` sections; tick them there (`ai-flow todo done <id>`)._", DEPLOY_END);
+  return lines.join("\n");
+}
+
+// Puts the section in the body, replaces it, or removes it (block null); the
+// human text around it is never touched.
+function upsertDeployBlock(body, block) {
+  const current = body || "";
+  const startIndex = current.indexOf(DEPLOY_START);
+  const endIndex = current.indexOf(DEPLOY_END);
+
+  if (startIndex !== -1 && endIndex !== -1 && endIndex > startIndex) {
+    const before = current.slice(0, startIndex);
+    const after = current.slice(endIndex + DEPLOY_END.length);
+    if (block) {
+      return `${before}${block}${after}`;
+    }
+
+    const rest = `${before.trimEnd()}\n\n${after.trimStart()}`.trim();
+    return rest ? `${rest}\n` : "";
+  }
+
+  if (!block) {
+    return current;
+  }
+
+  return current.trim() ? `${current.trim()}\n\n${block}\n` : `${block}\n`;
+}
+
+// The story dirs this branch carries: the story named after the branch, and
+// every story whose files the branch changed since the base.
+function storiesInBranch(root, config, branch, baseRef) {
+  const dirs = new Set();
+  const own = findStoryAndEpic(root, config, branch);
+
+  if (own) {
+    dirs.add(own.story.path);
+  }
+
+  const changed = git(root, ["diff", "--name-only", `${baseRef}...HEAD`], { allowFail: true });
+  const files = changed.code === 0 ? changed.stdout.split(/\r?\n/).filter(Boolean) : [];
+
+  try {
+    for (const epic of getStorage(root, config).listEpics()) {
+      for (const story of epic.stories) {
+        if (files.some((file) => file.startsWith(`${story.path}/`))) {
+          dirs.add(story.path);
+        }
+      }
+    }
+  } catch {
+    // best effort, like findStoryAndEpic: never block ship on a storage read.
+  }
+
+  return [...dirs];
+}
+
+function deployTodosOf(root, config, branch, baseRef) {
+  try {
+    return openDeployTodos(root, storiesInBranch(root, config, branch, baseRef));
+  } catch {
+    return [];
+  }
+}
+
+// Writes the Before you deploy section into the PR body, or takes it out.
+function syncDeployIntoPr(root, branch, block) {
+  const view = gh(["pr", "view", branch, "--json", "body"], root);
+
+  if (view.code !== 0) {
+    return false;
+  }
+
+  let body = "";
+  try {
+    body = JSON.parse(view.stdout).body || "";
+  } catch {
+    return false;
+  }
+
+  const next = upsertDeployBlock(body, block);
+  return next === body || gh(["pr", "edit", branch, "--body", next], root).code === 0;
+}
+
+// Attaches/refreshes the verify proof in the PR body (idempotent), then the
+// Before you deploy section — which never blocks: a to-do is not a failure, it
+// only must not pass unseen.
+function attachToPr(root, branch, { includeEvidence, evidence, deployTodos }) {
+  if (includeEvidence && !evidence) {
+    log("Note: no verify evidence — run `ai-flow verify --story <dir>` before you ship to attach the proof.");
+  } else if (includeEvidence && syncEvidenceIntoPr(root, branch, buildEvidenceBlock(evidence))) {
+    log(`Verify evidence (${evidence.ok ? "passed" : "FAILED"}) attached to the PR body.`);
+  }
+
+  if (syncDeployIntoPr(root, branch, buildDeployBlock(deployTodos)) && deployTodos.length > 0) {
+    log(`Before you deploy: ${deployTodos.length} item(s) listed in the PR body.`);
+  }
+}
+
 // Refreshes the evidence section in the PR body (gh required).
 function syncEvidenceIntoPr(root, branch, block) {
   const view = gh(["pr", "view", branch, "--json", "body"], root);
@@ -572,24 +689,8 @@ function epicCompleteness(root, config, branch) {
   return { eligible: true, epicName: epic.name, epic };
 }
 
-// Story branches are cut independently from the base, not stacked on one
-// another — so nothing stops GitHub from merging story-02 before story-01 the
-// moment both happen to go green together. That is exactly the race Walking
-// Skeleton exists to prevent: a later story enriches a foundation the base does
-// not have yet. Pure and injectable (`isOpenPr`) so it is unit-testable without
-// a real `gh`. Sorted lexicographically: story dirs are zero-padded
-// (`story-NN-MM-name`), so name order is delivery order.
-function openSiblingsAhead(epic, branch, isOpenPr) {
-  const ordered = [...epic.stories].sort((a, b) => a.name.localeCompare(b.name));
-  const index = ordered.findIndex((s) => s.name === branch);
-
-  if (index <= 0) {
-    return [];
-  }
-
-  return ordered.slice(0, index).filter((s) => isOpenPr(s.name)).map((s) => s.name);
-}
-
+// `openSiblingsAhead` (the merge order within an epic) lives in ship-story.js
+// with the story mode's own order; still exported from here.
 function prIsOpen(root, branchName) {
   const view = gh(["pr", "view", branchName, "--json", "state"], root);
   if (view.code !== 0) {
@@ -602,54 +703,170 @@ function prIsOpen(root, branchName) {
   }
 }
 
-// Merges the PR on its own once its epic is fully done — via GitHub's native
-// auto-merge (`--auto`), so required checks still gate the actual merge. Never
-// attempted on a conflicting PR: conflicts are a human's call, not something
-// ship resolves for you. Nor ahead of an earlier sibling story still open —
-// see `openSiblingsAhead`.
+// The mode auto-merge runs in, or false (story 29-09). `--auto-merge` keeps a
+// configured "story" mode and otherwise means "epic", what it meant before;
+// `--no-auto-merge` turns it off; no flag follows the `ship` setting.
+function autoMergeMode(config, flag) {
+  const mode = shipMode(config);
+  if (flag === false) return false;
+  if (flag === true) return mode === "story" ? "story" : "epic";
+  return mode === "manual" ? false : mode;
+}
+
+// Whether the PR may be armed in this mode: `{ ready, done }` or `{ message }`.
+// "epic": every story of the epic proven, no earlier sibling's PR still open.
+// "story": this story proven, every story it depends on shipped (merged, or
+// done on the base) — fails closed on anything unread.
+function mergeReadiness(root, config, branch, mode, base) {
+  if (mode === "story") {
+    const found = findStoryAndEpic(root, config, branch);
+    return storyReadiness(root, found, (name) => dependencyHold(root, base, found.epic, name));
+  }
+  const isOpen = (name) => prIsOpen(root, name);
+
+  const completeness = epicCompleteness(root, config, branch);
+  if (!completeness.eligible) {
+    return { ready: false, message: `Auto-merge: ${completeness.reason} — skipped.` };
+  }
+  const blockers = openSiblingsAhead(completeness.epic, branch, isOpen);
+  if (blockers.length > 0) {
+    return {
+      ready: false,
+      message:
+        `Auto-merge: waiting for earlier ${blockers.length === 1 ? "story" : "stories"} in epic ` +
+        `"${completeness.epicName}" to merge first: ${blockers.join(", ")} — skipped.`,
+    };
+  }
+  return { ready: true, done: `epic "${completeness.epicName}" complete` };
+}
+
+function prConflicts(root, branch) {
+  const view = gh(["pr", "view", branch, "--json", "mergeable"], root);
+  if (view.code !== 0) return false;
+  try {
+    return JSON.parse(view.stdout).mergeable === "CONFLICTING";
+  } catch {
+    return false;
+  }
+}
+
+// Merges the PR on its own once it is ready (see `mergeReadiness`) — via
+// GitHub's native auto-merge (`--auto`), armed only on a base with required
+// checks, so they really gate the actual merge. Never attempted on a
+// conflicting PR: conflicts are a human's call, not something ship resolves
+// for you. In "story" mode, a base that cannot be gated falls back to watching
+// the PR's own checks and merging when every one is green (story 29-09).
 function maybeAutoMerge(root, config, branch, targetBase, { autoMerge, mergeMethod }) {
   if (!autoMerge) {
     return;
   }
 
-  const completeness = epicCompleteness(root, config, branch);
-  if (!completeness.eligible) {
-    log(`Auto-merge: ${completeness.reason} — skipped.`);
+  const readiness = mergeReadiness(root, config, branch, autoMerge, targetBase);
+  if (!readiness.ready) {
+    log(readiness.message);
+    return;
+  }
+  if (prConflicts(root, branch)) {
+    log(`Auto-merge: PR conflicts with "${targetBase}" — resolve them, then ship again.`);
     return;
   }
 
-  const blockers = openSiblingsAhead(completeness.epic, branch, (name) => prIsOpen(root, name));
-  if (blockers.length > 0) {
-    log(
-      `Auto-merge: waiting for earlier ${blockers.length === 1 ? "story" : "stories"} in epic ` +
-        `"${completeness.epicName}" to merge first: ${blockers.join(", ")} — skipped.`,
-    );
-    return;
+  // Story 29-08: `--auto` waits only on REQUIRED checks. On a base with none,
+  // GitHub merges at once, CI or not — so the base is protected first when it
+  // can be, and auto-merge stays off when it cannot.
+  const gate = ensureBaseGated(root, targetBase, { protectBranches: config.protectBranches !== false });
+  if (gate.protected) {
+    log(`Branch protection: ${gate.protected}`);
   }
-
-  const view = gh(["pr", "view", branch, "--json", "mergeable"], root);
-  if (view.code === 0) {
-    let mergeable = "";
-    try {
-      mergeable = JSON.parse(view.stdout).mergeable || "";
-    } catch {
-      mergeable = "";
+  if (!gate.gated) {
+    const watch = autoMerge === "story" && !gate.unread;
+    const why = gate.why || `"${targetBase}" has no required status checks, so GitHub would merge at once (${gate.reason})`;
+    log(`Auto-merge: not armed — ${why}.${gate.next && !watch ? ` Next: ${gate.next}.` : ""}${gate.manual || watch ? "" : " Merge the PR once its checks pass."}`);
+    if (watch) {
+      const head = git(root, ["rev-parse", "HEAD"], { allowFail: true }).stdout.trim() || null;
+      watchAndMerge(root, branch, targetBase, { log, mergeMethod, head });
     }
-    if (mergeable === "CONFLICTING") {
-      log(`Auto-merge: PR conflicts with "${targetBase}" — resolve them, then ship again.`);
-      return;
-    }
+    return;
   }
 
   const merge = gh(["pr", "merge", branch, `--${mergeMethod}`, "--auto", "--delete-branch"], root);
   if (merge.code === 0) {
     log(
-      `Auto-merge: epic "${completeness.epicName}" complete — merge into "${targetBase}" enabled ` +
+      `Auto-merge: ${readiness.done} — merge into "${targetBase}" enabled ` +
         "(GitHub merges it once required checks pass).",
     );
   } else {
     log(`Auto-merge: could not enable — ${merge.stderr.trim() || "unknown gh error"}. Merge the PR manually.`);
   }
+}
+
+// Dry run: what the merge would do, and the protection the real run may write
+// first (story 29-08: auto-merge is armed only on a base with required checks).
+// Said only when the real run would write one: GitHub is read, nothing sent.
+function logDryRunMerge(root, autoMergeEnabled, config, targetBase) {
+  if (!autoMergeEnabled) {
+    log("  merge  : auto-merge off");
+    return;
+  }
+  log(
+    autoMergeEnabled === "story"
+      ? "  merge  : auto-merge on (ship: story) — armed once this story is proven, every story it depends on has shipped (done on origin/<base>, or its PR merged — anything unread holds it), and the PR is conflict-free; a base that cannot be protected is watched and merged only when every check is green"
+      : "  merge  : auto-merge on — merged once the epic is fully done and the PR is conflict-free",
+  );
+  if (config.protectBranches !== false && ensureBaseGated(root, targetBase, { dryRun: true }).wouldProtect) {
+    log(`  protect : the real run may first write a branch protection on "${targetBase}" (when it has no required checks) — \`ai-flow protect --dry-run\` shows it`);
+  }
+}
+
+// What `ship --dry-run` would do, said without pushing or writing anything.
+function logDryRun(root, { branch, targetBase, draft, commit, commitResult, dirty, github, canPr, includeEvidence, evidence, deployTodos, autoMergeEnabled, config }) {
+  log("Dry run — nothing is pushed.");
+  log(`  branch : ${branch}`);
+  log(`  base   : ${targetBase}`);
+  if (commitResult.dirty && commit && commitResult.include.length === 0) {
+    log(`  commit : nothing in this story's scope to commit`);
+    log(`  exclude: ${commitResult.exclude.join(", ")}  (--all to include)`);
+  } else if (commitResult.dirty && commit) {
+    if (commitResult.warning) log(`  warning: ${commitResult.warning}`);
+    log(`  commit : would commit as "${commitResult.message}"`);
+    log(`  include: ${commitResult.include.length ? commitResult.include.join(", ") : "(nothing)"}`);
+    if (commitResult.exclude.length > 0) {
+      log(`  exclude: ${commitResult.exclude.join(", ")}  (not in this story's scope; --all to include)`);
+    }
+  } else if (dirty) {
+    log("  note   : dirty working tree (uncommitted changes will not be pushed; --no-commit).");
+  }
+  log(`  push   : git push -u origin ${branch}`);
+  if (canPr) {
+    log(`  PR     : ${draft ? "draft " : ""}${targetBase} <- ${branch} (created if absent, otherwise updated)`);
+    logDryRunMerge(root, autoMergeEnabled, config, targetBase);
+  } else if (github) {
+    log("  PR     : gh absent — the compare URL will be printed.");
+  } else {
+    log("  PR     : non-GitHub remote — PR not managed, push only.");
+  }
+  if (includeEvidence && canPr) {
+    if (evidence) {
+      log(`  evidence: latest verify (${evidence.ok ? "passed" : "FAILED"}) will be attached to the PR body.`);
+    } else {
+      log("  evidence: none (run `ai-flow verify --story <dir>` before you ship to attach the proof).");
+    }
+  }
+  printDeployTodos(deployTodos, (line) => log(`  ${line}`));
+}
+
+// Story 29-09: under `ship: "story"`, a branch whose PR GitHub already merged
+// is not shipped again — nothing pushed, armed or watched; `land` is next. A PR
+// gh cannot read is left to the steps below, which report it.
+function stopsOnMergedPr(root, config, branch, remoteUrl) {
+  if (shipMode(config) !== "story" || !isGitHubRemote(remoteUrl) || !ghAvailable()) return false;
+  const { merged } = mergedPullRequest(root, branch);
+  if (!merged) return false;
+  log(
+    `PR #${merged.number} of "${branch}" was already merged into "${merged.base}" on GitHub — nothing pushed, armed or watched. ` +
+      `Next: \`ai-flow worktree land ${branch}\` from a checkout of "${merged.base}" (fast-forward, no second merge).`,
+  );
+  return true;
 }
 
 function ship({
@@ -674,13 +891,14 @@ function ship({
   }
 
   const config = readConfig(root);
-  const autoMergeEnabled = autoMerge === null ? !!config.autoMergeEpic : autoMerge;
+  const autoMergeEnabled = autoMergeMode(config, autoMerge);
 
   const originUrl = git(root, ["remote", "get-url", "origin"], { allowFail: true });
   if (originUrl.code !== 0) {
     fail("no 'origin' remote. Add it with: git remote add origin <url>.");
   }
   const remoteUrl = originUrl.stdout.trim();
+  if (stopsOnMergedPr(root, config, branch, remoteUrl)) return;
 
   const commitResult = commit ? autoCommitDirtyTree(root, config, branch, { dryRun, all }) : { committed: false, dirty: false };
 
@@ -696,49 +914,13 @@ function ship({
   }
 
   const dirty = git(root, ["status", "--porcelain"], { allowFail: true }).stdout.trim().length > 0;
+  const deployTodos = deployTodosOf(root, config, branch, baseRef);
   const github = isGitHubRemote(remoteUrl);
   const canPr = github && ghAvailable();
   const evidence = includeEvidence ? latestVerifyEvidence(root) : null;
 
   if (dryRun) {
-    log("Dry run — nothing is pushed.");
-    log(`  branch : ${branch}`);
-    log(`  base   : ${targetBase}`);
-    if (commitResult.dirty && commit && commitResult.include.length === 0) {
-      log(`  commit : nothing in this story's scope to commit`);
-      log(`  exclude: ${commitResult.exclude.join(", ")}  (--all to include)`);
-    } else if (commitResult.dirty && commit) {
-      if (commitResult.warning) log(`  warning: ${commitResult.warning}`);
-      log(`  commit : would commit as "${commitResult.message}"`);
-      log(`  include: ${commitResult.include.length ? commitResult.include.join(", ") : "(nothing)"}`);
-      if (commitResult.exclude.length > 0) {
-        log(`  exclude: ${commitResult.exclude.join(", ")}  (not in this story's scope; --all to include)`);
-      }
-    } else if (dirty) {
-      log("  note   : dirty working tree (uncommitted changes will not be pushed; --no-commit).");
-    }
-    log(`  push   : git push -u origin ${branch}`);
-    if (canPr) {
-      log(`  PR     : ${draft ? "draft " : ""}${targetBase} <- ${branch} (created if absent, otherwise updated)`);
-      log(
-        `  merge  : ${
-          autoMergeEnabled
-            ? "auto-merge on — merged once the epic is fully done and the PR is conflict-free"
-            : "auto-merge off"
-        }`,
-      );
-    } else if (github) {
-      log("  PR     : gh absent — the compare URL will be printed.");
-    } else {
-      log("  PR     : non-GitHub remote — PR not managed, push only.");
-    }
-    if (includeEvidence && canPr) {
-      if (evidence) {
-        log(`  evidence: latest verify (${evidence.ok ? "passed" : "FAILED"}) will be attached to the PR body.`);
-      } else {
-        log("  evidence: none (run `ai-flow verify --story <dir>` before you ship to attach the proof).");
-      }
-    }
+    logDryRun(root, { branch, targetBase, draft, commit, commitResult, dirty, github, canPr, includeEvidence, evidence, deployTodos, autoMergeEnabled, config });
     return;
   }
 
@@ -751,6 +933,7 @@ function ship({
     fail(`push failed: ${push.stderr.trim()}`);
   }
   log(`Pushed: origin/${branch}`);
+  printDeployTodos(deployTodos);
 
   if (!github) {
     log("Non-GitHub remote: branch pushed, PR not managed.");
@@ -764,20 +947,6 @@ function ship({
     return;
   }
 
-  // Attaches/refreshes the verify proof in the PR body (idempotent).
-  function attachEvidence() {
-    if (!includeEvidence) {
-      return;
-    }
-    if (!evidence) {
-      log("Note: no verify evidence — run `ai-flow verify --story <dir>` before you ship to attach the proof.");
-      return;
-    }
-    if (syncEvidenceIntoPr(root, branch, buildEvidenceBlock(evidence))) {
-      log(`Verify evidence (${evidence.ok ? "passed" : "FAILED"}) attached to the PR body.`);
-    }
-  }
-
   // gh present: existing PR? (idempotent — the push already updated it)
   const existing = gh(["pr", "view", branch, "--json", "url,state"], root);
   if (existing.code === 0) {
@@ -788,7 +957,7 @@ function ship({
       url = "";
     }
     log(`PR already open (updated by the push)${url ? `: ${url}` : "."}`);
-    attachEvidence();
+    attachToPr(root, branch, { includeEvidence, evidence, deployTodos });
     maybeAutoMerge(root, config, branch, targetBase, { autoMerge: autoMergeEnabled, mergeMethod });
     if (web && url) {
       gh(["pr", "view", branch, "--web"], root);
@@ -812,7 +981,7 @@ function ship({
   }
   const url = created.stdout.trim().split(/\s+/).find((token) => token.startsWith("http")) || created.stdout.trim();
   log(`PR ${draft ? "(draft) " : ""}created: ${url}`);
-  attachEvidence();
+  attachToPr(root, branch, { includeEvidence, evidence, deployTodos });
   if (!draft) {
     maybeAutoMerge(root, config, branch, targetBase, { autoMerge: autoMergeEnabled, mergeMethod });
   }
@@ -848,6 +1017,8 @@ module.exports = {
   shipCommand,
   buildEvidenceBlock,
   upsertEvidenceBlock,
+  buildDeployBlock,
+  upsertDeployBlock,
   latestVerifyEvidence,
   epicCompleteness,
   openSiblingsAhead,

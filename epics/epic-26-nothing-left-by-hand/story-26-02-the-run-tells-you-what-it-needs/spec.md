@@ -32,12 +32,13 @@ in epic indexes and agent memory and are recalled by hand.
 
 ## Acceptance Criteria
 
-- [~] Given `notify.command` set and a story parking on `Needs you`, then the
-      command runs once with the event JSON on stdin.
-- [~] Given a notify command that hangs, then it is killed at 10 s, logged,
-      and the run continues.
-- [~] Given a project `config.json` declaring `notify.command`, then it is
-      ignored and doctor warns.
+- [x] Given `notify.command` set and a story parking on `Needs you`, then the
+      command runs once with the event JSON on stdin. *(Delivered by 26-10:
+      `ai-flow notify needs-you`, until epic 20 emits it itself.)*
+- [x] Given a notify command that hangs, then it is killed at 10 s, logged,
+      and the run continues. *(Delivered by 26-10.)*
+- [x] Given a project `config.json` declaring `notify.command`, then it is
+      ignored and doctor warns. *(Delivered by 26-10.)*
 - [x] Given two epics with unchecked maintainer to-do items and a `Needs you`
       story, then `ai-flow todo` lists all three, grouped by epic.
 - [x] Given `todo.headings` set to a project's own heading (bethl: "À faire
@@ -45,10 +46,9 @@ in epic indexes and agent memory and are recalled by hand.
 
 ## Deferred Criteria
 
-- The three notify criteria (`[~]`) and the `run.end` todo count: they need the
-  user global config (`~/.config/coding-flow/config.json`), which 24-02 creates.
-  Owner: the notify half of this story, run after 24-02 lands (recorded in
-  plan.md, *Split*).
+- The `run.end` todo count: it needs the run engine (epic 20). The three notify
+  criteria were delivered by story 26-10 (split out 2026-11-28), which created
+  the user global config itself.
 - Open browser checks and open risks in `ai-flow todo`: they need 26-01's risk
   register. Owner: 26-07 (a task in its tasks.md).
 

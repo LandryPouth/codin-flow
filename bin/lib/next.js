@@ -18,6 +18,8 @@
 //   6. ready-to-ship — proven green, and its branch has commits or a dirty tree
 //                       ship would push.
 //   7. planned       — nothing started yet, no worktree.
+// With no command in any tier, an Ideas block (story 28-01) says what the
+// repository itself names as next: three sourced lines at most.
 // "in-progress" stories are not surfaced: they are not blocked on a command, they
 // are blocked on the work itself.
 
@@ -26,7 +28,8 @@ const { execFileSync } = require("child_process");
 
 const { cwd } = require("./context");
 const { log } = require("./util");
-const { readConfig } = require("./config");
+const { readConfig, shipMode } = require("./config");
+const { mergedPullRequest } = require("./ship-story");
 const { buildStatusModel, computeReviewStatus } = require("./status");
 const { latestVerifyByStoryDir, isStale } = require("./audit");
 const { currentTreeToken } = require("./identity");
@@ -34,6 +37,9 @@ const { policyFingerprint } = require("./policy-fingerprint");
 const { defaultOf } = require("./rules-registry");
 const { defaultBranch, currentBranch } = require("./policy");
 const { resolveDiffBase } = require("./diff-base");
+const { collectNeedsYou } = require("./todo");
+const { shownIdeas, printIdeasBlock } = require("./ideas");
+const { withReadMemo } = require("./read-memo");
 
 const TIER_LABELS = {
   1: "blocked",
@@ -155,94 +161,138 @@ function recoveryItems(model) {
   return items;
 }
 
-function buildQueue() {
-  const config = readConfig(cwd);
-  const model = buildStatusModel(config);
-  // Proof is read where the story's work is: a story with a linked worktree
-  // keeps its verify evidence there, not here.
+// Proof is read where the story's work is: a story with a linked worktree
+// keeps its verify evidence there, not here.
+function proofReader() {
   const verifyByRoot = new Map();
-  const proofOf = (story) => {
+  return (story) => {
     const root = story.worktree ? path.join(cwd, story.worktree) : cwd;
     if (!verifyByRoot.has(root)) verifyByRoot.set(root, latestVerifyByStoryDir(root));
     return storyProof(verifyByRoot.get(root), story, root);
   };
-  // A command for a story whose work is in another checkout runs there.
-  const there = (story, command) =>
-    story.worktree && path.join(cwd, story.worktree) !== cwd ? `cd ${story.worktree} && ${command}` : command;
+}
+
+// A command for a story whose work is in another checkout runs there.
+function runThere(story, command) {
+  return story.worktree && path.join(cwd, story.worktree) !== cwd ? `cd ${story.worktree} && ${command}` : command;
+}
+
+// A proven story: a STRICT review still owed, or work not shipped yet.
+function provenStoryItem(epic, story, { base, storyMode }) {
+  const location = storyLocation(story);
+  const reviewGap = location ? strictReviewGap(location, story) : null;
+
+  if (reviewGap) {
+    return {
+      tier: 5,
+      epic: epic.name,
+      story: story.name,
+      message: `"${story.name}" is STRICT-tier and ${reviewGap} — run /flow-review before landing/shipping`,
+      command: null,
+    };
+  }
+  return landOrShipItem(epic, story, location, { base, storyMode });
+}
+
+// A proven story's next step (tier 6). Under `ship: "story"`, once GitHub
+// merged its PR it is landed, not shipped again: the local base has not seen
+// that merge, so its work still reads as unshipped (story 29-09). A PR gh
+// cannot read falls back to the unshipped-work check.
+function landOrShipItem(epic, story, location, { base, storyMode }) {
+  const merged = storyMode && location ? mergedPullRequest(location, story.name).merged : null;
+  if (merged) {
+    return {
+      tier: 6,
+      epic: epic.name,
+      story: story.name,
+      message: `"${story.name}" was merged on GitHub (PR #${merged.number}) — land it: fast-forward "${merged.base}", remove its worktree and branch`,
+      command: `ai-flow worktree land ${story.worktree ? path.basename(story.worktree) : story.name}`,
+    };
+  }
+  if (!hasUnshippedWork(location, base, story.path)) return null;
+  return {
+    tier: 6,
+    epic: epic.name,
+    story: story.name,
+    message: `"${story.name}" is proven and has unshipped work`,
+    command: location === cwd ? "ai-flow ship" : `cd ${story.worktree} && ai-flow ship`,
+  };
+}
+
+// The one item a story ranks as, or null when there is nothing to do on it.
+function storyItem(epic, story, proof, { base, storyMode }) {
+  const claimsDone = story.status === "done" || story.status === "verified";
+
+  if (story.status === "blocked") {
+    return {
+      tier: 1,
+      epic: epic.name,
+      story: story.name,
+      message: `"${story.name}" is blocked`,
+      command: null,
+    };
+  }
+  if (claimsDone && proof !== "green") {
+    return {
+      tier: 3,
+      epic: epic.name,
+      story: story.name,
+      message:
+        proof === "red"
+          ? `"${story.name}" is marked ${story.status} but its last captured verify failed`
+          : proof === "stale"
+            ? `"${story.name}" is marked ${story.status} but the code moved since its last green verify`
+            : `"${story.name}" is marked ${story.status} but has no captured verify — a written status is not proof`,
+      command: runThere(story, `ai-flow verify --story ${story.path}`),
+    };
+  }
+  if (story.status === "stale") {
+    return {
+      tier: 4,
+      epic: epic.name,
+      story: story.name,
+      message: `"${story.name}" verify is stale — the code moved since the last green run`,
+      command: runThere(story, `ai-flow verify --story ${story.path}`),
+    };
+  }
+  if (claimsDone) return provenStoryItem(epic, story, { base, storyMode });
+  if (story.status === "planned" && !story.worktree) {
+    return {
+      tier: 7,
+      epic: epic.name,
+      story: story.name,
+      message: `"${story.name}" is planned and has no worktree yet`,
+      command: `ai-flow worktree place --epic ${epic.path} --story ${story.path}`,
+    };
+  }
+  return null;
+}
+
+// The ranked items, and the epics they were read from (the Ideas block reuses
+// them rather than listing the stories a second time).
+function rankQueue() {
+  const config = readConfig(cwd);
+  const model = buildStatusModel(config);
+  const proofOf = proofReader();
   const base = defaultBranch(cwd);
+  const storyMode = shipMode(config) === "story";
 
   const items = recoveryItems(model);
 
   for (const epic of model.epics) {
     for (const story of epic.stories) {
-      const claimsDone = story.status === "done" || story.status === "verified";
-      const proof = proofOf(story);
-
-      if (story.status === "blocked") {
-        items.push({
-          tier: 1,
-          epic: epic.name,
-          story: story.name,
-          message: `"${story.name}" is blocked`,
-          command: null,
-        });
-      } else if (claimsDone && proof !== "green") {
-        items.push({
-          tier: 3,
-          epic: epic.name,
-          story: story.name,
-          message:
-            proof === "red"
-              ? `"${story.name}" is marked ${story.status} but its last captured verify failed`
-              : proof === "stale"
-                ? `"${story.name}" is marked ${story.status} but the code moved since its last green verify`
-                : `"${story.name}" is marked ${story.status} but has no captured verify — a written status is not proof`,
-          command: there(story, `ai-flow verify --story ${story.path}`),
-        });
-      } else if (story.status === "stale") {
-        items.push({
-          tier: 4,
-          epic: epic.name,
-          story: story.name,
-          message: `"${story.name}" verify is stale — the code moved since the last green run`,
-          command: there(story, `ai-flow verify --story ${story.path}`),
-        });
-      } else if (claimsDone) {
-        const location = storyLocation(story);
-        const reviewGap = location ? strictReviewGap(location, story) : null;
-
-        if (reviewGap) {
-          items.push({
-            tier: 5,
-            epic: epic.name,
-            story: story.name,
-            message: `"${story.name}" is STRICT-tier and ${reviewGap} — run /flow-review before landing/shipping`,
-            command: null,
-          });
-        } else if (hasUnshippedWork(location, base, story.path)) {
-          const here = location === cwd;
-          items.push({
-            tier: 6,
-            epic: epic.name,
-            story: story.name,
-            message: `"${story.name}" is proven and has unshipped work`,
-            command: here ? "ai-flow ship" : `cd ${story.worktree} && ai-flow ship`,
-          });
-        }
-      } else if (story.status === "planned" && !story.worktree) {
-        items.push({
-          tier: 7,
-          epic: epic.name,
-          story: story.name,
-          message: `"${story.name}" is planned and has no worktree yet`,
-          command: `ai-flow worktree place --epic ${epic.path} --story ${story.path}`,
-        });
-      }
+      const item = storyItem(epic, story, proofOf(story), { base, storyMode });
+      if (item) items.push(item);
     }
   }
 
   items.sort((a, b) => a.tier - b.tier);
-  return items;
+  return { items, epics: model.epics };
+}
+
+// Read-only: shares one memo with the status model it builds (story 34-02).
+function buildQueue() {
+  return withReadMemo(rankQueue).items;
 }
 
 function printItem(item, index) {
@@ -254,17 +304,75 @@ function printItem(item, index) {
   }
 }
 
+// story-26-07: what waits on a human is printed apart, above the ranked
+// command — a to-do has no command to run, so it is not a tier. Read from every
+// epic of the checkout, landed ones included: a `before: deploy` item outlives
+// the land by design.
+const NEEDS_YOU_LINES = 5;
+const WHEN_LABELS = { deploy: "before: deploy", "next-story": "before: next-story" };
+const KIND_WORDS = { "needs-you": "needs you", "human-owner": "yours to do" };
+
+function needsYouLine(entry) {
+  const label = entry.kind === "human-todo" ? WHEN_LABELS[entry.when] : KIND_WORDS[entry.kind];
+  return `  - (${label}) ${entry.text} — ${entry.story || entry.epic} [${entry.id}]`;
+}
+
+// At most 5 lines (deploy first, then next-story and the questions), then one
+// count line for the rest; the full list is `ai-flow todo`. Past 5 (story
+// 34-01), only the `before: deploy` items are listed: the rest is the count,
+// one group at a time.
+function printNeedsYouLines(entries) {
+  const urgent = entries.filter((entry) => entry.when !== "later");
+  const later = entries.length - urgent.length;
+  const listed = (urgent.length > NEEDS_YOU_LINES ? urgent.filter((entry) => entry.when === "deploy") : urgent).slice(0, NEEDS_YOU_LINES);
+  const hidden = urgent.filter((entry) => !listed.includes(entry));
+  const count = (test) => hidden.filter(test).length;
+  // Each group the count line hides is named (round 1 of 34-01): a bare
+  // "+ N more" did not say whether N was deploy work, a chained story or a
+  // question waiting for an answer.
+  const parts = [
+    [count((entry) => entry.when === "deploy"), (n) => `${n} more before deploy`],
+    [count((entry) => entry.kind === "human-todo" && entry.when === "next-story"), (n) => `${n} before the next story`],
+    [count((entry) => entry.kind === "needs-you"), (n) => `${n} question${n === 1 ? "" : "s"}`],
+    [count((entry) => entry.kind === "human-owner"), (n) => `${n} yours to do`],
+    [later, (n) => `${n} later`],
+  ]
+    .filter(([n]) => n > 0)
+    .map(([n, word]) => word(n));
+
+  listed.forEach((entry) => log(needsYouLine(entry)));
+
+  if (parts.length > 0) {
+    log(`  + ${parts.join(", ")} — ai-flow todo`);
+  }
+}
+
 function next({ all = false, json = false } = {}) {
-  const items = buildQueue();
+  // One memo for both reads: the to-do scan lists the same epics again (story 34-02).
+  const { items, epics, needsYou } = withReadMemo(() => ({ ...rankQueue(), needsYou: collectNeedsYou(cwd) }));
+  // story-28-01: ideas only when no tier has a command — they never outrank work.
+  const ideas = items.length === 0 ? shownIdeas(cwd, { epics }) : [];
 
   if (json) {
-    log(JSON.stringify({ items: all ? items : items.slice(0, 1) }, null, 2));
+    log(JSON.stringify({ items: all ? items : items.slice(0, 1), needsYou, ideas }, null, 2));
     return;
   }
 
   if (items.length === 0) {
-    log("Nothing waiting on you — status is caught up.");
+    if (needsYou.length === 0) {
+      log("Nothing waiting on you — status is caught up.");
+    } else {
+      log("No command to run — but we need you:");
+      printNeedsYouLines(needsYou);
+    }
+    printIdeasBlock(ideas);
     return;
+  }
+
+  if (needsYou.length > 0) {
+    log(`We need you (${needsYou.length})`);
+    printNeedsYouLines(needsYou);
+    log("");
   }
 
   if (!all) {

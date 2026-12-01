@@ -179,7 +179,16 @@ function reviewCommand({ commandArgs, getFlagValue, flags }) {
     return;
   }
 
-  fail(`unknown "review" subcommand "${subcommand || ""}". Only "capture" exists.`);
+  if (subcommand === "pack") {
+    try {
+      require("./review-pack").reviewPackCommand({ root: cwd, commandArgs, getFlagValue, flags });
+    } catch (error) {
+      fail(error.message);
+    }
+    return;
+  }
+
+  fail(`unknown "review" subcommand "${subcommand || ""}". Use "capture" or "pack".`);
 }
 
 module.exports = { reviewCommand, reviewCapture, writeReviewEvidence };

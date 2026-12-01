@@ -16,11 +16,11 @@
 
 const fs = require("fs");
 const path = require("path");
-const { execFileSync } = require("child_process");
+const { execFileSync, spawnSync } = require("child_process");
 
 const { parseBackbone, labelForDir, dirForLabel } = require("./backbone");
 const { worktreeAdd, requireRepo } = require("./worktree");
-const { samePath } = require("./util");
+const { samePath, normalizePortable, relativePath } = require("./util");
 const {
   gitCommonDir,
   placementStatePath,
@@ -28,7 +28,8 @@ const {
   claimChainIfPossible,
 } = require("./placement-store");
 const { getStorage } = require("./storage");
-const { readConfig } = require("./config");
+const { readConfig, shipMode } = require("./config");
+const { mergedPullRequest, sleep } = require("./ship-story");
 const { latestVerifyByStoryDir, isStale } = require("./audit");
 const { currentTreeToken } = require("./identity");
 const { policyFingerprint } = require("./policy-fingerprint");
@@ -41,6 +42,7 @@ const {
   combineRisk,
 } = require("./harness");
 const { computeReviewStatus } = require("./status");
+const { archivedStories } = require("./epic-index");
 
 function epicNameFromPath(epicPath) {
   return path.basename(epicPath);
@@ -275,6 +277,11 @@ function chainIsFinished(cwd, epicPath, chainIdOf, storyDirs, chainId) {
   }
 
   const storyByName = new Map(epic.stories.map((story) => [story.name, story]));
+  let archived = null;
+  const archivedDirs = () => {
+    if (!archived) archived = new Set(archivedStories(cwd).filter((record) => record.epic === epicName).map((record) => record.dir));
+    return archived;
+  };
   const verifyByDir = latestVerifyByStoryDir(cwd);
   const { config: harnessConfig } = readHarnessConfig(cwd);
   const diffFiles = riskPathsInDiff(cwd);
@@ -289,7 +296,12 @@ function chainIsFinished(cwd, epicPath, chainIdOf, storyDirs, chainId) {
     // `chainIdOf` exists — a member with no matching story here would mean
     // `storage` and the backbone disagree about what's in `## Stories`,
     // not a real gap; treat as not-finished rather than guessing.
-    if (!story) return { finished: false, reason: "chain-not-finished" };
+    if (!story) {
+      // An archived member (story 31-04) passed the archive's gate — finished
+      // and merged — before it left the checkout: it never blocks its chain.
+      if (archivedDirs().has(dirName)) continue;
+      return { finished: false, reason: "chain-not-finished" };
+    }
 
     const claimsDone = story.status === "done" || story.status === "verified";
     if (!claimsDone) return { finished: false, reason: "chain-not-finished" };
@@ -309,6 +321,29 @@ function chainIsFinished(cwd, epicPath, chainIdOf, storyDirs, chainId) {
   }
 
   return { finished: true, reason: null };
+}
+
+// `worktree land` as its own process, from the main checkout (see above why
+// not in-process).
+function runLand(cliPath, worktreeName, mainRoot) {
+  const land = spawnSync(process.execPath, [cliPath, "worktree", "land", worktreeName], {
+    cwd: mainRoot,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (land.status !== 0) {
+    // Bubble land's own message up unchanged — nothing new invented on the
+    // failure path, per spec.md. `landCleanup` never ran, so the chain's
+    // placement entry, worktree, and branch are exactly as `land` itself
+    // already guarantees on a failed attempt.
+    const message = `${land.stdout || ""}${land.stderr || ""}`.trim() || (land.error ? land.error.message : `worktree land exited ${land.status}`);
+    throw new Error(message);
+  }
+  // Story 21-02: a vault write that failed is said, not swallowed with the
+  // child's output (it never fails the land).
+  for (const line of (land.stderr || "").split(/\r?\n/).filter((l) => l.startsWith("vault: "))) {
+    process.stderr.write(`${line}\n`);
+  }
 }
 
 // After a story reaches the derived "verified" state, decide whether that
@@ -487,25 +522,97 @@ function autoLandIfChainFinished({ cwd, epicPath, storyPath }) {
     }
   }
 
-  try {
-    execFileSync(process.execPath, [cliPath, "worktree", "land", worktreeName], {
-      cwd: mainRoot,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } catch (err) {
-    // Bubble land's own message up unchanged — nothing new invented on the
-    // failure path, per spec.md. `landCleanup` never ran, so the chain's
-    // placement entry, worktree, and branch are exactly as `land` itself
-    // already guarantees on a failed attempt.
-    const message = `${err.stdout || ""}${err.stderr || ""}`.trim() || err.message;
-    throw new Error(message);
+  return landOrShipChain({ cliPath, mainRoot, here, worktreeName, chainId });
+}
+
+// Story 29-09: under `ship: "story"` a finished chain goes out through its own
+// pull request (`ai-flow ship`, from the chain's worktree) — never a local
+// merge; once GitHub merged it (before, or by the watch just now), `land` only
+// fast-forwards and cleans up. A PR gh cannot read is shipped, not landed. With
+// no GitHub origin no PR can exist: it lands locally and says why. Otherwise
+// (`manual`, `epic`) it lands locally, as it always has.
+function landOrShipChain({ cliPath, mainRoot, here, worktreeName, chainId }) {
+  if (shipMode(readConfig(here)) !== "story") return landChain({ cliPath, mainRoot, worktreeName, chainId });
+
+  const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: here, encoding: "utf8" }).trim();
+  const read = mergedPullRequest(here, branch);
+  if (read.local) {
+    const note = `ship: story needs a GitHub origin and gh (${read.local}) — landed locally: no pull request exists that could be merged twice.`;
+    return { ...landChain({ cliPath, mainRoot, worktreeName, chainId }), note };
   }
+  if (read.merged) return landChain({ cliPath, mainRoot, worktreeName, chainId });
+
+  const shipped = shipChain({ cliPath, here, worktreeName, chainId });
+  if (!shipped.mergedByWatch) return shipped;
+  if (!readsMergedAfterWatch(here, branch)) {
+    const note =
+      `GitHub still reports the pull request of "${branch}" open after the watch merged it — nothing was merged locally; ` +
+      `run \`ai-flow worktree land ${worktreeName}\` again from the primary checkout in a moment.`;
+    return { ...shipped, note };
+  }
+  return { ...landChain({ cliPath, mainRoot, worktreeName, chainId }), output: shipped.output };
+}
+
+// Right after the watch merged the PR, GitHub's read can lag and still say
+// OPEN: read again briefly. `land` itself refuses an open PR, so a read that
+// never catches up stops the autoland rather than merging locally.
+function readsMergedAfterWatch(here, branch) {
+  const parsed = Number.parseInt(process.env.CODING_FLOW_MERGED_RETRY_MS || "", 10);
+  const waitMs = Number.isInteger(parsed) && parsed >= 0 ? parsed : 2000;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (attempt > 0) sleep(waitMs);
+    if (mergedPullRequest(here, branch).merged) return true;
+  }
+  return false;
+}
+
+// `ai-flow worktree land` from the primary checkout: a local merge, or — for
+// a PR GitHub merged — a fast-forward and cleanup.
+function landChain({ cliPath, mainRoot, worktreeName, chainId }) {
+  runLand(cliPath, worktreeName, mainRoot);
 
   return { landed: true, chainId, worktreeName };
 }
 
+// `ai-flow ship` from the chain's worktree: pushes, opens or updates its PR
+// with the proof, arms auto-merge (or watches and merges). Nothing is merged
+// locally; the worktree stays until the PR is merged and `land` runs. A watch
+// that stopped early (time limit, killed) can be resumed: `ship` is idempotent.
+// `held`: a story it depends on has not shipped, so nothing will merge it
+// until `ship` runs again; `mergedByWatch`: the watch merged it on GitHub.
+function shipChain({ cliPath, here, worktreeName, chainId }) {
+  const rerun = `\`ai-flow ship\` can be run again from ${here} — it updates the same PR and resumes the watch`;
+  try {
+    const output = execFileSync(process.execPath, [cliPath, "ship"], { cwd: here, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const leftOpen = /Watch and merge: .*The PR is left open/.test(output);
+    const held = /Auto-merge: not armed — waiting for /.test(output);
+    const mergedByWatch = /Watch and merge: all \d+ check\(s\) green — merged into /.test(output);
+    return {
+      landed: false, shipped: true, reason: "shipped", ship: "story", chainId, worktreeName, output: output.trim(),
+      ...(leftOpen ? { rerun } : {}), ...(held ? { held: here } : {}), ...(mergedByWatch ? { mergedByWatch } : {}),
+    };
+  } catch (err) {
+    const message = `${err.stdout || ""}${err.stderr || ""}`.trim() || err.message;
+    const how = err.signal ? `ship was interrupted (${err.signal})` : "ship failed";
+    throw new Error(`worktree autoland (ship: story): ${how} — ${message}\nThe PR is not merged: ${rerun}.`);
+  }
+}
+
+// Every story of the chain `storyPath` belongs to, as paths relative to `cwd`
+// (what autoland names when it says the landed chain's before-deploy items).
+function chainStoryPaths(cwd, epicPath, storyPath) {
+  // Canonical on both sides: an epic path reached through a symlink (macOS
+  // /var -> /private/var) must not climb out of the checkout and back.
+  const epicDir = relativePath(cwd, path.resolve(cwd, epicPath));
+  const { storyDirs, chainIdOf, chainId } = resolveStoryChain(cwd, epicDir, storyPath);
+
+  return storyDirs
+    .filter((_, index) => chainIdOf.get(`s${index + 1}`) === chainId)
+    .map((dir) => normalizePortable(path.join(epicDir, dir)));
+}
+
 module.exports = {
+  chainStoryPaths,
   gitCommonDir,
   placementStatePath,
   readPlacementState,

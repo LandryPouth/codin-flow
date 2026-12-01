@@ -17,6 +17,8 @@ with minimal ambiguity. Dense artifacts, no ceremony, no document no agent will 
   `epics/epic-NN-name/story-NN-MM-name/`.
 - A new epic's `NN` is `nextEpicNumber` from `ai-flow status --json`, never the
   highest directory you can list: it also counts archived epics and other branches.
+- A new story's `MM` is its epic's `nextStoryNumber` from `ai-flow status --json`:
+  it also counts the epic's archived stories.
 - A story is a vertical product outcome, not a technical layer.
 - `docs/project-context.md` is the durable current-state map, updated only when that
   state changes — never a decisions log. Story decisions go in the story's
@@ -52,6 +54,15 @@ with minimal ambiguity. Dense artifacts, no ceremony, no document no agent will 
   corpus runs, red where unhandled" — and later stories turn rows green. Written
   last, the spec is discovered one missing case per review pass (epic 05: 10–12
   passes per story).
+- **A STRICT promise over an open input space names its corpus and its base, or is
+  split.** "Any shell command", "every test file", "a reformat never…" cannot be
+  proven: each review finds one more input. Write it as a monotonic claim, "never
+  weaker than <base> on <corpus>" (a commit, and a fixture file or a list of real
+  inputs), or split it into a bounded first story and a follow-up. The five stories
+  of the 2026-11 run that took 6–8 review rounds all made such a promise and passed
+  only once re-scoped this way. `doctor` warns `open_promise` (a heuristic) on the
+  ones it can read; a false positive is named in `## Decisions` (`open-promise:
+  <reason>`), which silences it.
 
 ## Intent (in `index.md`)
 
@@ -212,6 +223,24 @@ rediscovering the project. Mark `scout pre-step: yes` only for broad, cross-modu
 high-risk discovery. Name security and permissions when behavior is privileged, data
 ownership and migration when persistence changes. No micro-stories ("create DTO").
 
+## Human To-Do
+
+An action only a human can take — run a backfill in production, set an
+environment variable, create an account, sign off the terms — that the plan
+already knows of (a planned step no agent can do) is written when the story is
+planned, as one checkbox line under `## Human to-do` in the story file (or the
+epic `index.md`), never as prose in `## Result` or a chat report:
+
+```markdown
+## Human to-do
+
+- [ ] (before: deploy) Run scripts/backfill-agent-handles.ts in production, then deploy
+```
+
+`when` is `deploy`, `next-story` or `later`. Name where a value lives, never the
+value. `ai-flow next` opens with these items, and `ship` and `land` repeat the
+`before: deploy` ones; only the maintainer ticks them.
+
 ## Clarify First (opt-in)
 
 When ambiguity could cause rework, pressure-test the request before writing stories:
@@ -358,8 +387,12 @@ Before reporting the plan as done:
 - [ ] Story 01 is a walking skeleton: end-to-end value on its own, not one layer.
 - [ ] Every acceptance criterion is a `- [ ]` item in Given/When/Then form — prose
       criteria are invisible to `verify`.
-- [ ] `ai-flow doctor` ran and reports no duplicate story numbering and no
-      oversized epic.
+- [ ] `ai-flow doctor` ran and reports no duplicate story numbering, no
+      oversized epic, and no `open_promise` left unanswered: each one is bounded,
+      split, or a false positive named in the plan's `## Decisions` (`story.md`'s
+      for a one-file story) as a line starting `open-promise:` with the reason
+      (`- open-promise: "no file changed" is a result, not an input class`) —
+      `doctor` then stays quiet for that story.
 - [ ] Every `## Stories` entry is `N. [story-…](story-…/spec.md)` (`story.md` for a
       single-file story) and the target exists — `doctor` reports no
       `story_entry_not_linked`.

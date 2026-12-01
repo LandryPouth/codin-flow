@@ -40,6 +40,10 @@ One file per skill, `evals/cases/<skill-name>.json`:
   win. Minimum 2. Always name the `owner`: without it the assertion passes vacuously
   whenever the prompt matches nothing. With it, the runner also asserts the owner
   outranks this skill.
+- `misses` (optional) — a mistake an agent makes with this skill loaded (`doing`),
+  paired with the sentence of the skill body that rules it out (`rule`, quoted;
+  whitespace is folded). Tier 1 fails when the body no longer says the rule: the
+  miss would be guarded by nothing.
 
 **Do not paraphrase the description into a prompt.** That is writing the eval around
 the answer. Write how a user talks; if a realistic prompt cannot rank, that is a

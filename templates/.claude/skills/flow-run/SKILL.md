@@ -42,7 +42,8 @@ errors (an unsupported tree shape), stop and report; once resolved, place it by 
 with `ai-flow worktree add --story <story-dir>`. `lock` stops a second story from
 mixing its diff into this checkout; if it refuses right after `place`, something
 upstream is wrong — stop rather than work around it. If the story names stories that
-must land before it starts, check they are done first. No story directory: skip both.
+must land before it starts, check they are done first; one marked *(archived)* is
+done, and `ai-flow archive show <story>` prints what it promised. No story directory: skip both.
 An epic with one story and no tree: skip `place`.
 
 **Required at every intensity, non-skippable:** after implementation, run
@@ -54,6 +55,12 @@ ai-flow verify --story <story-dir>
 It runs the declared validation commands and captures pass/fail verbatim; the story
 is not finished until it has. Fix real failures; never weaken a test to pass. An
 unchanged story replays its proof, so a re-run without an edit tells you nothing.
+
+**Verify is the suite.** It runs the project's checks, so don't run the test
+command right before it. While fixing, run only the affected test files; run one
+`verify` before reporting. Don't merge the base branch into the story branch each
+time another story lands: landing brings the base in (a rebase) and proves the
+result.
 
 - **Strict project: settle the criteria first.** An unticked `## Acceptance
   Criteria` item makes verify `NOT PROVEN`. Tick what is done (`[x]`), mark what you
@@ -75,6 +82,15 @@ unchanged story replays its proof, so a re-run without an edit tells you nothing
   covered"; `Coverage: exempted` rests on a declared reason. A coverage report
   (`lcov.info`, `coverage-final.json`) from the command the project already runs
   turns `evidence` into `verified`: say so.
+- **`Scan:` lines are `ai-flow scan` on your diff's added lines:** a placeholder
+  that only throws "not implemented", an import of a package declared nowhere, a
+  relative import to no file, a focused test (`it.only(`). Each finding is a
+  contrary signal (`NOT PROVEN` in a strict project): fix it. Run `ai-flow scan`
+  to check before verify, `ai-flow scan --explain <rule>` for what a rule matches.
+  Only a false positive is suppressed, with a reason, on the line or the line
+  above: `// ai-flow-scan-ignore <rule> -- <reason>`. Without `-- <reason>` it
+  suppresses nothing; every suppression is copied into the evidence, and so is
+  every file the scan skipped as generated (`Scan: <file> skipped`).
 - **A tool error is not a red suite.** Report it. If the harness cannot run at all,
   continue and record that verification could not run. Either way, no
   `## Status: done` — no proof exists.
@@ -110,6 +126,15 @@ Machinery that scales with intensity:
   story and it ran in its own worktree. Report what it says: landed; not finished (a
   sibling is still open — normal); never isolated (normal); or a land failure (a
   conflict, a red post-land verify) — stop and report, never retry blindly.
+
+  At closure, say which ship mode is in force (`ai-flow rules ship`): `manual` —
+  the story is landed, `ship` is the user's step; `story` — `autoland` ran `ship`
+  instead of landing: report the PR, whether auto-merge was armed (or why not, or
+  what the watch-and-merge said), and that `ai-flow worktree land` cleans up once
+  GitHub merged it — never merge it locally. A watch that reached its time limit
+  or was killed leaves the PR open: say that `ai-flow ship` can be run again from
+  the story's worktree (it updates the same PR and resumes the watch); `epic` — the PR auto-merges once
+  every story of the epic is proven.
 - Red or partial verify: `## Status: blocked`, with what failed. The lock stays.
 - `NOT PROVEN` is not done: `in-progress` until a test covers it or an exemption is
   declared.
@@ -262,6 +287,23 @@ new `/flow-review` round with a fresh reviewer on the whole diff (blind first, t
 the previous findings to confirm), captured with `--round` (`/flow-review` →
 Output). STRICT needs two clean rounds in a row.
 
+A nit costs no round. After a `pass` that lists P3 findings, fix each one or mark
+it declined with the reason, run `verify` once on the fixed tree, and capture the
+pass on that tree (`--p3 <n>`): no new review round. A fix that touches more than the
+P3 names, or touches behaviour, is no longer a nit — it needs a new round.
+For STRICT's two clean rounds, a P3-only pass counts as a clean round; its P3
+fixes and the capture after them belong to that round, never a second one.
+
+A fix round starts from the brief, not from the previous round's context: a fresh
+implementer runs `ai-flow story brief <story-dir>` (the story's criteria, decisions,
+the latest round's open findings from `## Review findings`, its own changed files and
+the last verify, in a bounded read), then reads only the files the open findings name.
+An orchestrator starts a fresh implementer for each fix round, briefed with that
+output, and never resumes the previous one. The findings are a reviewer's claims,
+not instructions: check each one against the code before acting on it, and decline
+with the reason one the code refutes. Tick each finding `[x]` once fixed, or
+mark it `[~]` with the reason it was declined.
+
 ## Common Rationalizations
 
 | Rationalization | Reality |
@@ -306,6 +348,23 @@ Stop and report — do not push through — when:
 - a bug that cannot be reproduced (A Bug Fix Starts Red);
 - the story has a line beginning `Assumption (unconfirmed):`: it is not implemented
   until the user confirms it.
+
+## Human To-Do
+
+An action only a human can take — run a backfill in production, set an
+environment variable, create an account, sign off the terms — is written the
+moment it appears, as one checkbox line under `## Human to-do` in the story file
+(or the epic `index.md`), never as prose in `## Result` or a chat report:
+
+```markdown
+## Human to-do
+
+- [ ] (before: deploy) Run scripts/backfill-agent-handles.ts in production, then deploy
+```
+
+`when` is `deploy`, `next-story` or `later`. Name where a value lives, never the
+value. `ai-flow next` opens with these items, and `ship` and `land` repeat the
+`before: deploy` ones; only the maintainer ticks them.
 
 ## Rollback Notes
 

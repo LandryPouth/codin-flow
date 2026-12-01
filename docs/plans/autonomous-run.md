@@ -17,11 +17,22 @@ The `epic-run` skill (`~/.claude/skills/epic-run/SKILL.md`), the manual
 stand-in for epic 20:
 
 1. Implementer agent in the story's worktree (`ai-flow worktree add --story`),
-   TDD, `verify` until green, stops at `in-progress`.
-2. A fresh independent reviewer (never the implementer); P0/P1 go back to the
-   same implementer, then a re-review by a **new** reviewer (never the one
-   that found the defects) on the story's whole diff: blind first, then given
-   the earlier findings to confirm. Done when a fresh round finds no P0/P1;
+   TDD, `verify` until green, stops at `in-progress`. `verify` is the suite: no
+   `npm test` right before it, only the affected test files while fixing, one
+   `verify` before reporting, and no merge of `develop` into the story branch
+   each time another story lands — landing brings the base in (a rebase) and
+   proves the result
+   (story 19-11; `worktree land` skips its re-verify when the fast-forwarded
+   tree is the one the story's verify proved).
+2. A fresh independent reviewer (never the implementer) writes its findings
+   as checkbox lines under `## Review findings` in the story's `plan.md`; P0/P1
+   go to a **fresh** implementer briefed with `ai-flow story brief <story-dir>`
+   (since 31-01 — never resume the previous implementer: its context is every
+   earlier round, ~220 k tokens per turn on this run), then a re-review by a
+   **new** reviewer (never the one that found the defects) on the story's whole diff: blind first, then given
+   the earlier findings to confirm. The reviewer starts from
+   `ai-flow review pack <story-dir> --blind` (since 31-02), reads more only where a
+   finding needs evidence, then confirms the earlier rounds with `--findings-only`. Done when a fresh round finds no P0/P1;
    STRICT needs two clean rounds in a row. At most 4 rounds, then split or
    park the story. A contested P1 goes to a fresh skeptic first. (Since
    2026-11-22: a same-reviewer re-review passed what the next one failed.)
@@ -29,13 +40,37 @@ stand-in for epic 20:
    checkout with `ai-flow worktree land --story` (dry-run first); re-verify
    on `develop` with `--base <pre-land tip>` and re-capture the review (the
    land deletes the worktree's `runs/` until story 18-02 ships).
+   **Since 2026-11-25 (maintainer): one PR per story, auto-merged on green.**
+   `main` and `develop` are protected (the 5 CI test jobs are required), so
+   instead of the local land: merge `origin/develop` into the story branch,
+   verify only if the tree changed, push the branch, `ai-flow ship` (PR to
+   `develop` with the proof), `gh pr merge --auto --merge`. After the merge,
+   fast-forward the primary checkout's `develop` (`git merge --ff-only
+   origin/develop`) and remove the worktree. A red CI is fixed on the same
+   branch like a red verify. Never `--auto` on a base without required checks
+   (check `gh api …/branches/<base>/protection/required_status_checks` first):
+   GitHub would merge at once. Release PRs (develop → main) at wave ends use
+   the same rule.
 4. Tick the story below, commit.
 
 ## Rules
 
-- At most 2 agents at once since 2026-11-25 (the maintainer works on bethl on
-  the same machine; was 4 from 2026-11-24), implementers and reviewers together; two stories run in
+- At most 2 agents at once from 2026-11-26 (the maintainer works on another
+  project on the same machine; running agents finish, none is stopped),
+  implementers and reviewers together; two stories run in
   parallel only when their files are disjoint.
+- **Notifications (once 26-10 has landed)**: the maintainer's user config
+  points `notify.command` at their notifier (ntfy on the phone). `worktree
+  land` sends `story.landed` by itself. The run also sends, with
+  `ai-flow notify <event> --summary "<one line>" [--story <dir>]`:
+  `needs-you` when a story is parked on a question or at its review cap,
+  `blocked` when the circuit breaker stops launching, and `run.end` at every
+  wave end and long stop. One line of summary, never output, code or paths
+  outside the repository. Before 26-10 lands, nothing is sent.
+- **After the maintainer's move to native Ubuntu**: the cap stays 2 agents
+  while the maintainer works on another project, 4 when they say the machine
+  is free (no WSL limit any more); 24-02's `run.maxAgents: auto` is not used
+  to raise it without their word.
 - TMPDIR under the session scratchpad, never inside a repository.
 - Every review brief says: experiments only in a throwaway repo, as
   `set -euo pipefail; D=$(mktemp -d) && cd "$D" && …` — never `;` after a
@@ -98,21 +133,59 @@ Lane B: 19-05 fixers before the checks → 26-02 `ai-flow todo` (reader half) �
 
 - [x] 26-06 `ai-flow rules` — split at the cap (series 1: 4 rounds, P1 2/1/1/2; init change → new 26-08); series 2: P1 1/0; landed, re-proved, review captured
 - [x] 26-03 `docs check` — 4 rounds (P1 1/2/3/1), split at the cap → 26-09 (folder mentions under --changed); landed, re-proved
-- [ ] 26-07
-- [ ] 26-09 a moved folder is checked too (split from 26-03)
+- [x] 26-07 — PR #64, auto-merged 2026-11-25 (macOS symlinked tmp fix on the way)
+- [x] 26-09 a moved folder is checked too (split from 26-03) — PR #69, auto-merged
 - [x] 26-08 init shows the rules it applies (split from 26-06) — STRICT, 2 rounds (P1 0/0), landed, re-proved, review captured
 - [x] 19-05 fixers run before the checks — re-scoped after 4 rounds; new series 4 rounds (P1 2/1/1/0), landed, re-proved, review captured
 - [x] 19-10 the fixers test holds under load (from the flaky harness-fixers runs: index copy newer than the index) — 2 rounds (P1 1/0), landed, re-proved, review captured
 - [x] 26-02 `ai-flow todo` (reader half; notify half after 24-02) — 4 rounds (P1 1/1/1/0), landed, re-proved, review captured
-   - [ ] 28-01
+   - [x] 28-01 — PR #73, merged
 - [x] 19-08 a reformatted test is not a stronger test — STRICT; series 1: 4 rounds (P1 every round) → re-scoped to a monotonic gate (efede92 verdict first); series 2: P1 1/1/0/0; landed, re-proved, review captured
 - [x] 19-09 a failed review is cleared by a review (maintainer request 2026-11-24) — 1 review round (0 P1, 8 P2 fixed), landed, re-proved, review captured
 - [x] 13-14 a deletion is a structural signal (QUICK; from 17-01's review) — landed, re-proved, review captured
 - [x] 13-13 the guard's long tail (STRICT; follow-up of 13-09) — 3 reviews, landed, re-proved, review captured
 - [x] 29-03 destructive commands wait for the human — claim re-scoped at the cap; 2 series × 4 rounds (new series P1 2/1/0/0, STRICT two clean), landed, re-proved, review captured
-- [ ] 19-11 one tree is proved once (from this run, 2026-11-25: land skips its re-verify on a fast-forward; flow-run stops running the suite before verify) — next free agent slot
-- [ ] 29-01 `ai-flow scan`
-- [ ] 29-04 commands built to evade the guard (after 29-03; from its reviews)
+- [x] 34-01 the to-do list reads at a glance (maintainer, 2026-11-25: 50 items on bethl in one block) — NEXT free agent slot, ahead of 19-11 — PR #65, auto-merged 2026-11-25
+- [x] 34-02 `next` answers in seconds (bethl: >110 s) — in parallel with 34-01 (disjoint files) — PR #68, auto-merged 2026-11-26 (bethl `next` 124 s → ~3 s)
+- [ ] **Remote work and notifications (maintainer, 2026-11-28): NEXT free agent slots, ahead of 19-11, one at a time** — the maintainer now drives agents from the herdr TUI on Linux and from herdr-mobile (Android) over Tailscale SSH, and wants unattended work to reach the phone. All three touch `bin/lib/worktree.js` (land/remove path): never in parallel with each other, nor with another story touching `releaseWorktree` or `worktreeLand`.
+   - [x] 35-01 worktrees show in Herdr — PR #70, auto-merged 2026-11-28 (5 fake-herdr tests skipped on Windows: the fake is a POSIX script)
+   - [x] 26-10 notifications reach you before the factory (STANDARD; split from 26-02, creates `machine-config.js`, `ai-flow notify`, `story.landed`) — PR #85, merged
+   - [x] 35-02 a served app has an address (STRICT; `ai-flow serve` pulled out of 24-01) — PR #89, merged
+   - [ ] 35-03 the address reaches your tailnet (after 26-10 and 35-02; opt-in, never Funnel)
+   - [x] 35-04 a removed worktree leaves Herdr — any route (`git worktree remove`, a deleted folder) — PR #83, merged
+- [x] 19-11 one tree is proved once (from this run, 2026-11-25: land skips its re-verify on a fast-forward; flow-run stops running the suite before verify) — PR #81, merged
+- [x] 29-01 `ai-flow scan` — PR #74, merged
+- [x] 29-04 commands built to evade the guard (after 29-03; from its reviews) — 5 series; claim narrowed in series 5 (pieces joined only when they are the code's only literals); PR auto-merge
+- [x] 29-08 auto-merge waits for the checks — PR #67, auto-merged; — the tool protects the base (maintainer, 2026-11-25); STRICT, in series 2
+- [x] 29-09 each story ships itself — `ship` setting, `"ship": "story"` here (after 29-08) — PR #79, merged
+
+### Wave 2c — what the cap left (epic 36) · alongside wave 2a, in the free slots (orchestrator, 2026-11-29)
+
+These are the follow-ups of the review cap on 19-11, 29-01 and 29-09, and two defects the wave hit. The files are disjoint, so the stories run in parallel, without taking the slot of a wave 2a story.
+
+- [x] 36-01 a proof check that cannot read fails closed (STRICT) — PR #91, merged
+- [x] 36-02 a regex does not stretch a function — PR #84, merged
+- [x] 36-03 the scan is quiet on ordinary code — PR #86, merged
+- [ ] 36-04 the fake gh answers like GitHub
+- [x] 36-05 the suite holds under load — PR #90, merged
+
+### Wave 2e — the machine is shared (19-03, 19-12) · right after release 0.16.0, before the rest of epic 31 lands (maintainer, 2026-11-30)
+
+The maintainer pauses their other projects by hand when a suite needs the machine, and tells each session how many agents to use. 19-03 replaces the run's scratchpad `heavy.sh` with `ai-flow heavy` and `ai-flow machine` (start on the machine's room, fair queue, every heavy run measured); 19-12 learns the limits from those measures, keeps a reserve for the user, and shares one agent budget between every run on the machine (one project alone gets it all; a second one brings each to its share as agents finish). Epic 31's stories already in review go on in parallel; their verifies queue behind the heavy slot as today.
+
+- [ ] 19-03 one heavy verify per machine (re-planned 2026-11-30)
+- [ ] 19-12 the machine learns its limits (after 19-03)
+
+### Wave 2f — the board follows the files (epic 38) · PAUSED: not before the end of the binah-shelf pause, and not before wave 2e (planned 2026-12-01)
+
+An optional Trello board as a projection of the project's files, absorbing the maintainer's `trello-flow` prototype. Off by default; nothing changes for a project that never runs `ai-flow board init`. Do not start it during the binah-shelf pause (from 2026-11-30); when the pause ends, the maintainer orders it against epics 32, 33, 30 and 37.
+
+Order: 38-01 (walking skeleton) → 38-02 → 38-03 → 38-06 (one chain: they share `board-sync.js`) ∥ 38-04 → 38-05 (after 38-01).
+
+- [ ] 38-01 one card follows one story
+- [ ] 38-02 every story sits in its column  - [ ] 38-04 a comment becomes feedback (STRICT)
+- [ ] 38-03 what waits for you shows its proof  - [ ] 38-05 next ranks what you said
+- [ ] 38-06 your prerequisites are the to-do list
 
 ### Wave 2a — the run spends its tokens on work (epic 31) · FIRST after wave 2, before 2b (maintainer, 2026-11-25) · *release 0.17.0* (epic 30 moves to 0.18.0)
 
@@ -123,10 +196,11 @@ briefed from the story files (findings as checkbox lines under `## Review findin
 
 Order: 31-01 (walking skeleton) → 31-02 ‖ 31-03 ‖ 31-04 (disjoint files); the old 31-04 (cost report) moved to epic 32 (32-01), the number is reused for story archiving (maintainer, 2026-11-25)
 
-- [ ] 31-01 a fix round starts from a brief
-- [ ] 31-02 the reviewer reads one pack
-- [ ] 31-04 a finished story leaves the checkout
-- [ ] 31-03 an open promise is split before code
+- [x] 31-01 a fix round starts from a brief — PR #93, merged
+- [x] 31-02 the reviewer reads one pack — PR #94, merged
+- [x] 31-04 a finished story leaves the checkout — PR #72, auto-merged 2026-11-29
+- [x] 31-03 an open promise is split before code — PR #95, merged
+- [x] 31-05 a tree is tested once, and a nit costs no round (added 2026-11-30 from the binah-shelf run) — PR #96, merged
 
 ### Wave 2a′ — the maintainer's bench (epic 32) · right after epic 31, before 2b (maintainer, 2026-11-25) · no npm release (evals/ only)
 
@@ -170,6 +244,17 @@ per-repository branches).
 - [ ] 30-04 the workspace guard holds in each repo  - [ ] 30-06 a workspace is installed in one command
 - [ ] 30-05 one PR per repo and a status that sees them
 
+### Wave 2d — the factory decides (epic 37) · before wave 3 and epic 20 (maintainer, 2026-11-30: "planifie l'epic et passe-la avant l'epic 20")
+
+The agent decides everything it can alone, writes each decision down and keeps going. Secrets, production, money, deleting data, publishing and irreversible product choices are the maintainer's, and park only the story that needs the answer. Epic 20 (20-05's `## Needs you`) consumes the shape this epic defines.
+
+Order: 37-01 (walking skeleton) → 37-02 ∥ 37-04 → 37-03 → 37-05 (after 37-01).
+
+- [ ] 37-01 a decision is written down
+- [ ] 37-02 the policy says whose call it is (STRICT)  - [ ] 37-04 the skills decide instead of asking
+- [ ] 37-03 a parked story does not stop the run
+- [ ] 37-05 what was decided alone is read after
+
 ### Wave 3 — first driven run (step 1) · two lanes
 
 Lane A (serial, the order the factory plan fixes): 18-01 journal → 19-01 a
@@ -179,13 +264,13 @@ Lane B (the run's own friction first): 18-02 proof survives the land →
 18-07 worktrees are a setting → 18-03 notes-only edit keeps the proof →
 18-06 a ticked criterion names its proof.
 
-- [ ] 19-03 one heavy verify per machine — pulled forward 2026-11-24 (maintainer): slots for heavy runs, agents unlimited otherwise
+- [ ] 19-03 — moved to wave 2e (2026-11-30)
 - [ ] 18-01  - [ ] 19-01  - [ ] 29-02  - [ ] 19-07  - [ ] 20-01
 - [ ] 18-02  - [ ] 18-07  - [ ] 18-03  - [ ] 18-06
 
 ### Wave 4 — the rest of 18 → 19 → 20 · *release 0.18.0*
 
-- [ ] 18-04 ∥ 19-03 → 18-05 (after 18-02) ∥ 19-04
+- [ ] 18-04 → 18-05 (after 18-02) ∥ 19-04
 - [ ] 19-02 (after 19-01) ∥ 19-06 (after 19-05)
 - [ ] 20-02 → 20-03 → 20-04 → 20-05 → 20-06 → 20-07 (a chain)
 
@@ -193,7 +278,7 @@ Lane B (the run's own friction first): 18-02 proof survives the land →
 
 - [ ] 27-01, then 27-02…27-07 two at a time
 - [ ] 26-01, 26-05
-- [ ] 24-01, 24-02 → 26-02 (notify half, needs 24-02's global config), 24-07 → 26-04 → epic 25
+- [ ] 24-01 (its *Servers* part moved to 35-02), 24-02 (adds `run.maxAgents` to 26-10's `machine-config.js`; 26-02's notify half is 26-10, already shipped), 24-07 → 26-04 → epic 25 (builds on 35-02's `serve`)
 
 ### Wave 6 — learning (step 4) · *release 0.20.0*
 
@@ -331,3 +416,39 @@ Lane B (the run's own friction first): 18-02 proof survives the land →
   post-land verify when develop's tree equals the proved story tree. A code conflict at land
   sends the story back for review. Review cap stays 4 rounds per series: a STRICT story that
   fails round 4 is parked with its findings, not given a third series.
+- 2026-11-28 — maintainer: remote setup decided (herdr TUI on Linux, herdr-mobile
+  on Android, Tailscale SSH, ntfy for pushes; all machines Linux). Planned:
+  26-10 (notify half of 26-02, split so it no longer waits for 24-02), 35-02
+  (`ai-flow serve` pulled out of 24-01: stable port per worktree, `127.0.0.1`,
+  stopped on remove/land), 35-03 (opt-in `tailscale serve`, never Funnel).
+  24-01, 24-02, 25-01 and the epic 25/26 dependency lines repointed. Queued in
+  wave 2 as the next free slots, one at a time, after shipping 35-01.
+- 2026-11-30 — maintainer: two suites at once under load ~28 both passed the
+  20-minute timeout; `heavy.sh` is down to 1 slot and the maintainer paused
+  their other projects by hand. Decided: 19-03 re-planned (start on the
+  machine's room — measured peak memory and load — under an `auto` ceiling;
+  `ai-flow heavy` for hooks and other projects; `ai-flow machine`; fair
+  queue; every heavy run measured) and a new 19-12 (limits learned from those
+  measures, a reserve for the user, one agent budget shared by every run on
+  the machine with a work-conserving fair share). Both run as wave 2e, right
+  after release 0.16.0. Agents per session stay at 4 until 19-12 lands.
+- 2026-12-01 — epic 38 (the board follows the files) planned at the maintainer's
+  request: Trello as an opt-in projection of `status`, `ship`'s evidence and
+  `ai-flow todo`, human comments back as `## Human feedback`. Queued as wave 2f,
+  paused with the rest of the backlog during the binah-shelf pause; never
+  before wave 2e.
+- 2026-12-01 — release 0.17.0 cut on develop (epic 31 + all of wave 2; 0.16.0
+  was never published on its own and sits inside 0.17.0's notes). The run is
+  PAUSED for the binah-shelf pause (from 2026-11-30, about two weeks): no new
+  story starts. Waiting on the maintainer: `npm publish` (0.17.0), then
+  `npm run release`. Resume with wave 2e (19-03, 19-12), then order 2f, 2a′,
+  2a″, 2b and 2d. Follow-ups noted at the pause:
+  - 19-11: the Windows run id carries a CRLF in one path (seen in CI, not
+    reproduced locally) — check `tree-proved` on Windows.
+  - 31-02 nits (plan.md, known limits of the per-hunk name reading) and 31-03
+    nits (verbs that run, escaped words, the finding-silencing line).
+  - A verify once failed with node's "Could not report code coverage.
+    SyntaxError: Unexpected end of JSON input" and 0 failing tests (31-02's
+    land, 2026-12-01); a re-run passed. If it recurs, make `verify` read a
+    coverage-report failure apart from a red suite.
+  - 36-04 the fake gh answers like GitHub — still open.
