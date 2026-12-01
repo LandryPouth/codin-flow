@@ -8,7 +8,8 @@
       { "prompt": "fix this copy typo on the pricing page", "top_k": 3 },
       { "prompt": "the export button crashes when the list is empty, fix it", "top_k": 2 },
       { "prompt": "the review failed: implement the fix round for this story, starting from the story brief", "top_k": 2 },
-      { "prompt": "verify flagged a placeholder in the code I just wrote, fix it or suppress the false positive with a reason", "top_k": 2 }
+      { "prompt": "verify flagged a placeholder in the code I just wrote, fix it or suppress the false positive with a reason", "top_k": 2 },
+      { "prompt": "the review passed with two P3 nits: fix them, verify once, no new review round", "top_k": 2 }
     ],
     "negative": [
       { "prompt": "grill me on this feature request before planning the epic", "owner": "flow-plan" },

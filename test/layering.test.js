@@ -16,7 +16,7 @@ const LIB = path.join(__dirname, '..', 'bin', 'lib');
 const CORE = [
   'archive-members', 'audit', 'claim', 'complexity', 'config', 'context', 'coverage', 'coverage-gate', 'destructive', 'destructive-29-03', 'destructive-judge-29-03', 'detect', 'diff-base',
   'diff-scope', 'epic-index', 'evidence', 'group-run', 'guard', 'harness', 'harness-config', 'harness-report',
-  'identity', 'mutation', 'policy', 'policy-drift', 'policy-fingerprint', 'read-memo', 'red-at-base', 'report', 'risk', 'rules-registry', 'scan', 'scan-imports',
+  'identity', 'mutation', 'policy', 'policy-drift', 'policy-fingerprint', 'proved', 'read-memo', 'red-at-base', 'report', 'risk', 'rules-registry', 'scan', 'scan-imports',
   'security-policy', 'shell-writes', 'shell-writes-29-03', 'spec-drift', 'story', 'test-tokens', 'util', 'validation-run',
 ];
 

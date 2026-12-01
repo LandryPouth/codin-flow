@@ -178,6 +178,9 @@ Machinery (usually run FOR you by the skills, CI, or the git hook):
   trace        Show the story -> commits -> PR -> evidence -> tests chain and flag missing links.
   guard        PreToolUse hook: deny writes to blocked paths or secret content (wired into settings.json by init).
   hook         Install/remove an opt-in pre-push gate that runs audit --check before each push.
+  proved       Exit 0 when the tree a git hook is about to push (--hook pre-push) or commit (--hook pre-commit)
+               was already proved green by verify, 1 otherwise, saying why. In your own hook:
+               ai-flow proved --hook pre-commit || npm test — the suite runs once per tree.
   ci           Scaffold a clean-room GitHub Actions workflow that replays run (per-story verify) + audit on every PR.
   serve        Run a dev server on the checkout's own port (serve.ports, stable per worktree), on 127.0.0.1,
                print its URL, and stop it on worktree remove/land. --list shows every recorded server.

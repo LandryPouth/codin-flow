@@ -418,6 +418,115 @@ function checkReleaseTag(warnings) {
   });
 }
 
+// Story 31-05: a project hook that runs the suite verify already ran tests one
+// tree twice. Read the pre-commit and pre-push hooks git would run (core.hooksPath
+// or .git/hooks) and warn when one runs a validation command that `ai-flow proved`
+// does not gate. A warning only: the hook is the user's.
+//
+// Gated means the line reads `ai-flow proved --hook <this hook> || <command>`:
+// `proved; npm test` still runs the suite, a proved call with no --hook judges
+// the working tree only, and another hook's rules are not this hook's. This
+// repository's own pre-push (`scripts/tree-proved.js`, pre-push rules) counts
+// for pre-push only. Redirections on the proved call (`>/dev/null 2>&1`) do not
+// change that, and a line inside `if ! ai-flow proved --hook <this hook>; then`
+// … `fi` (before any `else`/`elif`) is gated the same way.
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const PROVED_CALL = String.raw`\b(?:ai-flow(?:\.js)?|coding-flow)["']?\s+proved\b`;
+const hookValue = (hook) => String.raw`--hook(?:\s+|=)(["']?)${escapeRegExp(hook)}\1(?=[\s|;&]|$)`;
+// `2>&1`, `>/dev/null`, `&>out`, `>> log`, `<in`: their `&` is not a separator.
+const withoutRedirections = (text) =>
+  text.replace(/(?:\d+|&)?(?:>>?|<)(?:&(?:\d+|-)|\s*[^\s|;&<>()]+)/g, " ");
+
+function gatedBy(hook, prefix) {
+  return new RegExp(String.raw`${PROVED_CALL}[^|;&]*${hookValue(hook)}[^|;&]*\|\|\s*[({]?\s*$`).test(
+    withoutRedirections(prefix),
+  );
+}
+
+// The indexes of the lines inside `if ! <proved --hook hook>; then` … `fi`,
+// up to an `else`/`elif` of that `if` (those branches run when the tree is proved).
+function linesGatedByIf(hook, lines) {
+  const opens = new RegExp(String.raw`^\s*if\s+!\s+[^|;&]*?${PROVED_CALL}[^|;&]*${hookValue(hook)}[^|;&]*;\s*then\s*$`);
+  const gated = new Set();
+  let depth = 0;
+  let inside = false;
+  lines.forEach((line, index) => {
+    if (depth === 0) {
+      if (opens.test(withoutRedirections(line))) {
+        depth = 1;
+        inside = true;
+      }
+      return;
+    }
+    if (/^\s*if\b/.test(line)) depth += 1;
+    else if (/^\s*fi\b/.test(line)) depth -= 1;
+    else if (depth === 1 && /^\s*(?:else|elif)\b/.test(line)) inside = false;
+    if (depth > 0 && inside) gated.add(index);
+  });
+  return gated;
+}
+
+function runsUngated(hook, text, line, command) {
+  if (hook === "pre-push" && /tree-proved/.test(text)) return false;
+  let from = 0;
+  for (let at = line.indexOf(command); at !== -1; at = line.indexOf(command, from)) {
+    if (!gatedBy(hook, line.slice(0, at))) return true;
+    from = at + command.length;
+  }
+  return false;
+}
+
+function hookCommandsOf() {
+  let commands = [];
+  try {
+    commands = require("./validation-run").resolveCheckCommands({}).commands || [];
+  } catch {
+    return [];
+  }
+  // `npm run test` and `npm test` are one command, whichever the hook spells.
+  const aliases = commands.flatMap((command) => {
+    const npm = /^npm (?:run )?test$/.test(command);
+    return npm ? ["npm run test", "npm test"] : [command];
+  });
+  return [...new Set(aliases)];
+}
+
+// The release tag and the git hooks are both read from git itself; one call keeps
+// both doctor paths in step.
+function checkGitSetup(warnings) {
+  checkReleaseTag(warnings);
+  checkHookReruns(warnings);
+}
+
+function checkHookReruns(warnings) {
+  const hooksDir = gitQuiet(["rev-parse", "--git-path", "hooks"]);
+  const commands = hooksDir ? hookCommandsOf() : [];
+  for (const hook of commands.length ? ["pre-commit", "pre-push"] : []) {
+    const file = path.resolve(cwd, hooksDir, hook);
+    let text;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    const lines = text.split(/\r?\n/).filter((line) => !/^\s*#/.test(line));
+    const gated = linesGatedByIf(hook, lines);
+    const runs = commands.find((command) =>
+      lines.some((line, index) => !gated.has(index) && runsUngated(hook, text, line, command)),
+    );
+    if (!runs) continue;
+    const shown = toPortable(path.relative(cwd, file));
+    warnings.push({
+      code: "hook_reruns_suite",
+      file: shown,
+      message:
+        `${shown} runs \`${runs}\` without \`ai-flow proved\` gating it, so a tree verify already proved is tested again — ` +
+        `write \`ai-flow proved --hook ${hook} || ${runs}\` in its place`,
+    });
+  }
+}
+
 // The epic/story number is picked from a local, unsynced scan of `epics/` at
 // plan time. Two people branching from the same base can independently land
 // on `epic-05-` (or the same story number inside one epic) with different
@@ -1019,7 +1128,7 @@ function collectMinimalReport({ strict = false } = {}) {
   checkGuard(errors, warnings);
   const codexProbe = checkCodexSandbox(errors, warnings);
   checkOpenCodeWiring(errors, warnings, notes);
-  checkReleaseTag(warnings);
+  checkGitSetup(warnings);
   checkStoryLinks(warnings);
   checkEpicIndex(warnings);
   checkHumanTodos(errors, warnings);
@@ -1251,7 +1360,7 @@ function collectDoctorReport({ strict = false } = {}) {
   checkEpicFiles(warnings, errors);
   checkGeneratedDirectories(warnings);
   checkOriginHead(warnings);
-  checkReleaseTag(warnings);
+  checkGitSetup(warnings);
   checkEvidenceAndRecovery(warnings, notes);
   checkNotifyConfig(warnings);
   checkGuard(errors, warnings);

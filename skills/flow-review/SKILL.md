@@ -69,7 +69,12 @@ A diff someone else wrote needs neither rule: your context there is fresh.
 - `P0`: production-breaking or unsafe — fix before continuing.
 - `P1`: fix before merge.
 - `P2`: fix soon, or document as a deliberate tradeoff.
-- `P3`: optional.
+- `P3`: a nit — fix it or decline it, never a reason for another round.
+
+The verdict depends only on P0, P1 and P2. A round whose findings are all P3 is a
+`pass`, with the P3 listed. A P2 recorded as a deliberate tradeoff in the story's
+`## Decisions` (what was chosen, and why) does not fail the round either; any other
+open P0, P1 or P2 is a `fail`.
 
 ## Workflow
 
@@ -305,6 +310,11 @@ ai-flow review capture --story <story-dir> --verdict pass|fail \
   `self` (the default) otherwise.
 - A `pass` with an open P0 or P1 is refused unless `--accept "<reason>"` is given —
   only with the user's agreement, never on your own. It is stored as `acceptedRisk`.
+- A `pass` with P3 findings needs no new round. Capture it (`--p3 <n>`) once the
+  implementer has fixed or declined each P3 and run `verify` once on the fixed tree
+  (`/flow-run` → Review Before Done), so the review names that tree instead of going
+  stale. A fix that goes beyond what the P3 names, or touches behaviour, is reviewed
+  in a new round.
 
 Write a failed round's findings into the story, so the fix round starts from them
 instead of from your context: under `## Review findings` in its `plan.md` (`story.md`

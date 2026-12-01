@@ -287,6 +287,13 @@ new `/flow-review` round with a fresh reviewer on the whole diff (blind first, t
 the previous findings to confirm), captured with `--round` (`/flow-review` →
 Output). STRICT needs two clean rounds in a row.
 
+A nit costs no round. After a `pass` that lists P3 findings, fix each one or mark
+it declined with the reason, run `verify` once on the fixed tree, and capture the
+pass on that tree (`--p3 <n>`): no new review round. A fix that touches more than the
+P3 names, or touches behaviour, is no longer a nit — it needs a new round.
+For STRICT's two clean rounds, a P3-only pass counts as a clean round; its P3
+fixes and the capture after them belong to that round, never a second one.
+
 A fix round starts from the brief, not from the previous round's context: a fresh
 implementer runs `ai-flow story brief <story-dir>` (the story's criteria, decisions,
 the latest round's open findings from `## Review findings`, its own changed files and

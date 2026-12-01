@@ -123,6 +123,23 @@ ai-flow ci init       # a GitHub Actions gate: no merge without a green, fresh v
 ai-flow hook install  # a local pre-push gate that runs the same check
 ```
 
+Your own git hooks that run the suite should not run it again on a tree `verify`
+already proved. Put `ai-flow proved` in front of the test command:
+
+```sh
+# .githooks/pre-commit (or .git/hooks/pre-commit)
+ai-flow proved --hook pre-commit || npm test
+
+# .githooks/pre-push (or .git/hooks/pre-push)
+ai-flow proved --hook pre-push || npm test
+```
+
+`proved` exits 0 only when the last `verify` of exactly that tree, under the same
+policy, is green. For pre-commit, that tree is the staged tree, and nothing tracked
+may be left unstaged. For pre-push, every pushed commit must be HEAD and the working
+tree must be clean. Otherwise it exits 1, says why, and your test command runs as
+before. `ai-flow doctor` warns about a hook that runs the test command without it.
+
 ## When the tool is the problem
 
 Two things to reach for, and they are not the same.
