@@ -414,7 +414,10 @@ test('proved --hook pre-push: a tag on a commit only a fetched remote holds is n
   sh(base, 'git', ['init', '--bare', '-q', 'ox.git']);
   sh(base, 'git', ['init', '--bare', '-q', 'o.git']);
   sh(repo, 'git', ['remote', 'add', 'o/x', path.join(base, 'ox.git')]);
-  sh(repo, 'git', ['remote', 'add', 'o', path.join(base, 'o.git')]);
+  // Recent git refuses `git remote add o` next to `o/x`; an older git, or a
+  // hand-edited config, still holds both, so write `o` into the config.
+  sh(repo, 'git', ['config', 'remote.o.url', path.join(base, 'o.git')]);
+  sh(repo, 'git', ['config', 'remote.o.fetch', '+refs/heads/*:refs/remotes/o/*']);
   sh(repo, 'git', ['push', '-q', '--no-verify', 'o/x', `${onOrigin}:refs/heads/main`]);
   assert.equal(proved(repo, ['--hook', 'pre-push', '--remote', 'o/x'], tagLine('v1')).code, 0);
   const prefix = proved(repo, ['--hook', 'pre-push', '--remote', 'o'], tagLine('v1'));
