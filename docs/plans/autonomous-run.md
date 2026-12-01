@@ -185,6 +185,14 @@ machine. With 19-03 and 19-12 they replace the maintainer's `~/.local/bin/heavy`
 and global rule `~/.claude/rules/heavy.md` (removed by the maintainer, outside
 the repository).
 
+### Wave 2g — the field notes of 0.17 (epic 39) · FIRST when the binah-shelf pause ends (planned 2026-12-01)
+
+Three frictions binah-shelf hit on 0.17.0 the day it shipped (its `docs/DOGFOODING.md`): bugs and DX, inside the freeze. They make agents step around the tool on a live project, so they run before waves 2e and 2f. Not during the pause. The three stories touch disjoint files and run in parallel.
+
+- [ ] 39-01 removing a landed worktree keeps its proof
+- [ ] 39-02 the epic index follows the merges
+- [ ] 39-03 a read-only reviewer hands its findings
+
 ### Wave 2f — the board follows the files (epic 38) · PAUSED: not before the end of the binah-shelf pause, and not before wave 2e (planned 2026-12-01)
 
 An optional Trello board as a projection of the project's files, absorbing the maintainer's `trello-flow` prototype. Off by default; nothing changes for a project that never runs `ai-flow board init`. Do not start it during the binah-shelf pause (from 2026-11-30); when the pause ends, the maintainer orders it against epics 32, 33, 30 and 37.
