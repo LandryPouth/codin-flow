@@ -148,6 +148,7 @@ the proof-derived state comes from `ai-flow status`.
 - 31-02 · The reviewer reads one pack · in-progress
 - 31-03 · An open promise is split before code · —
 - 31-04 · A finished story leaves the checkout · in-progress
+- 31-05 · A tree is tested once, and a nit costs no round · in-progress
 
 ### Epic 32 — The maintainer's bench (`epics/epic-32-the-maintainers-bench/`)
 
