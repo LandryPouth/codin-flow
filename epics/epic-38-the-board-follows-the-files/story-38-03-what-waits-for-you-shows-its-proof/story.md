@@ -45,6 +45,20 @@ and the PR disagree.
 - [ ] Given any `board sync`, then no verify runs and no file under
       `.coding-flow/runs/` is created or read by it (the fixture's runs
       directory is unchanged and the sync works with it removed).
+- [ ] Given a story whose spec (or `story.md`) has acceptance criteria as
+      `- [ ]` / `- [x]` lines, when `board sync` runs, then the card holds one
+      checklist « Acceptance criteria » with one item per line, in the file's
+      order, each ticked exactly when the file ticks it; a criterion edited in
+      the file is updated on the card, never the other way (a human ticking an
+      item on the card changes nothing in the file and is reported once).
+- [ ] Given a card in To validate — you, and a story Result that has a
+      `### How to check` part (or, failing that, the Result's first paragraph)
+      and an optional `### Risks` part, then the card description carries
+      them under « How to check » and « Risks », copied as written and
+      bounded (2 000 characters each, cut with a `…` and a link to the file);
+      `/flow-run` writes `### How to check` for a reader who never opens the
+      code (one line added to the skill's Result template, its eval case
+      updated).
 
 ## Notes
 

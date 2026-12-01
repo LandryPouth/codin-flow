@@ -73,6 +73,13 @@ was written.
 - [ ] Given `board watch --dry-run`, then it prints the line it would write
       and the files, the state file and the fake Trello's writes are
       unchanged.
+- [ ] Given a recorded comment whose feedback line is still open (`- [ ]`),
+      when `board sync` runs, then the card carries a `feedback` label; given
+      the line is ticked in the file (the next implementer fixed it), when
+      `board sync` runs, then the label is removed and one reply
+      `🤖 Done: <the feedback line, one line>` is posted on the card, once
+      (a second sync posts nothing). The label and the reply are derived
+      from the file, never typed by the agent.
 
 ## Edge Cases
 

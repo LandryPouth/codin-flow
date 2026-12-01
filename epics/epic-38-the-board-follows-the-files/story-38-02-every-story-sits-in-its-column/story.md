@@ -62,6 +62,13 @@ once. The prototype moved each card because the orchestrator remembered to.
       no request is made.
 - [ ] Given `board sync --dry-run --json`, then it prints the whole desired
       board (every card with its column) and sends nothing.
+- [ ] Given a board made by the maintainer's prototype (`flow-trello`), whose
+      story cards are named `NN-MM · <title>` and its epic cards `ENN · <name>`,
+      once 38-07 has adopted it, when `board sync` runs, then those cards are
+      matched by their prefix and updated in place (column, description,
+      checklist), never duplicated; a prototype card outside the model (a
+      human action without an `ai-flow todo` id, an archived card) is left
+      untouched and reported once.
 
 ## Notes
 
