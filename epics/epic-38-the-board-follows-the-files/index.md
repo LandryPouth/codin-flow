@@ -64,11 +64,14 @@ changes for a project that never runs `ai-flow board init`.
 - Deleting or archiving any card (the prototype's `tidy`): follow-up.
 - Epic cards with a story checklist, acceptance criteria as card checklists,
   status labels other than the epic label and `blocked`: follow-up.
-- Migrating the maintainer's existing prototype boards: `flow-trello` keeps
-  running them until a project is moved by hand.
+- Moving the prototype boards' existing cards onto the story-id model:
+  `flow-trello` keeps running them until a project is moved by hand. Their
+  lists are adopted by `board init` (s7).
 - Any provider other than Trello (the command is named `board` so a second
   provider does not rename it, but none is planned).
-- A new skill. The agent route is documented in `docs/board.md`.
+- A skill, now or later (the maintainer, 2026-12-01: "on a peu de skills pour une
+  bonne raison"). The board is machinery (`ai-flow board`); the agent route is
+  documented in `docs/board.md`, and setup offers the board (s7).
 
 ## Backbone
 
@@ -80,14 +83,17 @@ proof → a human comments → the comment becomes feedback in the story file �
 ```text
 s1
 ├── s2 ── s3 ── s6
-└── s4 ── s5
+├── s4 ── s5
+└── s7
 ```
 
 s2, s3 and s6 all edit the sync module (`bin/lib/board-sync.js`): a chain,
 never in parallel. s4 and s5 touch the watch module, `story-brief.js` and
 `next.js`, none of the sync files: the s4 → s5 branch runs beside s2 once s1
 has landed. s3 reads the PR list s2 fetches; s6 runs last only because it
-shares s2's file.
+shares s2's file. s7 touches `init`, the `flow-setup` skill and `board init`'s
+list set, none of the sync or watch files: it runs beside them once s1 has
+landed.
 
 ## Stories
 
@@ -97,6 +103,7 @@ shares s2's file.
 4. [story-38-04-a-comment-becomes-feedback](story-38-04-a-comment-becomes-feedback/spec.md) — `board watch`, one pass: each human comment becomes one `## Human feedback` line with a severity, counted once *(STRICT — writes external text into files agents read)*
 5. [story-38-05-next-ranks-what-you-said](story-38-05-next-ranks-what-you-said/story.md) — open human feedback ranks in `next`, shows in `status --json`, and is carried by `story brief` *(STANDARD)*
 6. [story-38-06-your-prerequisites-are-the-todo-list](story-38-06-your-prerequisites-are-the-todo-list/story.md) — the prerequisites column is `ai-flow todo`, one way; a closed item leaves for Done, never deleted *(STANDARD)*
+7. [story-38-07-setup-asks-for-a-board](story-38-07-setup-asks-for-a-board/story.md) — greenfield `init` and `/flow-setup` ask once whether to follow the project on a board (no skill); an Ideas list with its rules, `board idea` / `board ideas`, `/flow-plan` rereads it; `board init` adopts an older board's missing lists *(STANDARD)*
 
 ## Decisions
 
@@ -128,6 +135,14 @@ shares s2's file.
   section names environment variables or a `KEY=VALUE` file the user chose;
   the tool reads the two values, never prints, logs or writes them, and
   `doctor` reports only where they come from.
+- **No skill: setup asks** (the maintainer, 2026-12-01). The board is offered
+  where a project starts, greenfield `init` and `/flow-setup`, one yes/no
+  question, default no, never asked without a terminal; afterwards everything
+  is `ai-flow board`.
+- **Ideas wait on the board, the human decides** (asked from the binah-shelf
+  run, 2026-12-01). One card per idea; `/flow-plan` rereads the list at each
+  epic planning; a kept idea becomes a story, a refused one keeps its reason;
+  both leave for Done, never archived.
 - **Severity follows the review findings shape**: `P0`–`P3`, a leading `P1`
   in the comment sets it, default `P2`; the line is a checkbox like a review
   finding, so the existing readers tick and count it the same way.

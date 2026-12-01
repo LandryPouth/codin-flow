@@ -446,6 +446,10 @@ Lane B (the run's own friction first): 18-02 proof survives the land →
   `ai-flow todo`, human comments back as `## Human feedback`. Queued as wave 2f,
   paused with the rest of the backlog during the binah-shelf pause; never
   before wave 2e.
+- 2026-12-01 — epic 38 gains 38-07: no Trello skill ever (machinery only);
+  greenfield `init` and `/flow-setup` ask once whether to set up a board; an
+  Ideas list (`board idea`, `board ideas`, reread by `/flow-plan`); `board
+  init` adopts an older board's missing lists.
 - 2026-12-01 — release 0.17.0 cut on develop (epic 31 + all of wave 2; 0.16.0
   was never published on its own and sits inside 0.17.0's notes). The run is
   PAUSED for the binah-shelf pause (from 2026-11-30, about two weeks): no new
