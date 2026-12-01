@@ -1,7 +1,7 @@
 # Story 24-01 — Tasks
 
 - [ ] Scout add/remove/land paths.
-- [ ] Deps default, env copy for all adds, `serve` and stop on remove.
+- [ ] Deps default, env copy for all adds (`serve` and the stop on remove shipped with story 35-02, `bin/lib/serve.js`).
 - [ ] `land --wait`, `land --epic`, `branch.pattern`.
 - [ ] Nested add, placement default, Windows EBUSY retry; re-enable win32 tests.
 - [ ] Point coding-flow DOGFOODING 2026-10-16 rows (*worktree add*, *worktree

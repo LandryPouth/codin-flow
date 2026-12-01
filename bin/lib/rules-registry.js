@@ -48,7 +48,12 @@ const RULES = [
   { key: "docs.check.exclude", file: "config", scope: "project", default: [], noun: "globs", story: "26-03", doc: "Docs left out of `docs check`." },
   { key: "scan.exclude", file: "config", scope: "project", default: [], noun: "globs", story: "29-01", doc: "Paths `ai-flow scan` and verify's scan leave out." },
   { key: "docs.check.ignorePaths", file: "config", scope: "project", default: [], noun: "globs", story: "26-03", doc: "Missing paths `docs check` never reports." },
+  { key: "serve.ports", file: "config", scope: "project", default: "3100-3199", story: "35-02", cap: "`low-high` or one port, within 1-65535; anything else reads as the default", doc: "The ports `ai-flow serve` picks from, from each checkout's stable slot." },
   { key: "ideas.markers", file: "config", scope: "project", default: [], noun: "markers", story: "28-01", cap: "a list of non-empty strings, else none", doc: "Code markers `ai-flow ideas scan` turns into ideas." },
+  // Story 31-03: the words doctor's `open_promise` heuristic reads (English and French).
+  { key: "plan.openPromisePatterns.quantifiers", file: "config", scope: "project", default: ["any", "every", "all", "never", "no", "aucun", "aucune", "toute", "toutes", "tout", "tous", "jamais"], noun: "words", story: "31-03", cap: "a list of non-empty strings, else the default", doc: "Quantifiers that open a promise over an input class." },
+  { key: "plan.openPromisePatterns.classes", file: "config", scope: "project", default: ["command", "file", "input", "path", "test", "form", "reformat", "commande", "fichier", "entrée", "chemin", "formulaire", "reformatage"], noun: "nouns", story: "31-03", cap: "a list of non-empty strings, else the default", doc: "Class nouns an open promise quantifies over (plurals match)." },
+  { key: "plan.openPromisePatterns.bounds", file: "config", scope: "project", default: ["corpus", "fixture file", "fixtures/", "no weaker than", "never weaker than", "not weaker than", "as at <sha>", "as of <sha>", "pas plus faible que", "jamais plus faible que", "à <sha>"], noun: "phrases", story: "31-03", cap: "a list of non-empty strings, else the default; `<sha>` stands for a commit id", doc: "Phrases that name a corpus or a base and bound the promise." },
 
   // .coding-flow/harness.json
   { key: "mode", file: "harness", scope: "project", defaultFrom: harnessDefault("mode"), cap: "only `strict` tightens", doc: "How hard the gates and the guard bite." },

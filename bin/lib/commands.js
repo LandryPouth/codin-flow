@@ -182,6 +182,8 @@ Machinery (usually run FOR you by the skills, CI, or the git hook):
                was already proved green by verify, 1 otherwise, saying why. In your own hook:
                ai-flow proved --hook pre-commit || npm test — the suite runs once per tree.
   ci           Scaffold a clean-room GitHub Actions workflow that replays run (per-story verify) + audit on every PR.
+  serve        Run a dev server on the checkout's own port (serve.ports, stable per worktree), on 127.0.0.1,
+               print its URL, and stop it on worktree remove/land. --list shows every recorded server.
   worktree     Manage Git worktrees for parallel work (add/list/remove/lock/unlock/land/place) with shared env/deps wiring.
 
 Meta:

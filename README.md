@@ -312,6 +312,8 @@ Worktrees are placed as **siblings** (`../<repo>-worktrees/<name>`), not inside 
 
 **Inside [Herdr](https://herdr.dev)** (`HERDR_ENV=1`), `worktree add` and `place` also open the new worktree in Herdr's sidebar (`herdr worktree open --no-focus`, labelled with its story number), and `remove` / `land` close that workspace first — unless an agent runs in it or the command runs from it. A worktree removed another way (`git worktree remove`, a deleted folder) leaves the sidebar on the next `ai-flow` command that reads the worktrees (`worktree list`, `status`, `next`…), with the same exceptions. A worktree on a disk that is not mounted counts as gone too; `git worktree lock <path>` keeps its workspace open. Herdr is never required: outside it, without the `herdr` binary, or with `AI_FLOW_HERDR=0`, nothing changes, and a Herdr call that fails is ignored.
 
+**A story's app has an address** — `ai-flow serve -- pnpm dev` (or `-- next dev -p {port} -H {host}`) runs the dev server on a port that belongs to the checkout (`serve.ports`, default `3100-3199`; the same worktree keeps the same port), asks it to listen on `127.0.0.1` only (`PORT`, `HOST`, `HOSTNAME`), prints `serve: http://127.0.0.1:<port>` once it answers, and warns when it listens on every interface. `worktree remove` and `land` stop what it started — only that, checked by start time (and, on Linux, cwd); where the start time cannot be read, as on Windows, nothing is signalled — and `ai-flow serve --list` shows what runs where.
+
 **A vault that keeps what every project learned** (optional, off by default) — one Markdown folder you own, readable in Obsidian, outside every repository:
 
 ```bash
