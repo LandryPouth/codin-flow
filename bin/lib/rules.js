@@ -42,6 +42,7 @@ const policyDrift = lazy("./policy-drift");
 const claim = lazy("./claim");
 const validationRun = lazy("./validation-run");
 const docsCheck = lazy("./docs-check");
+const openPromise = lazy("./open-promise");
 const serve = lazy("./serve");
 
 const RESOLVERS = {
@@ -61,6 +62,9 @@ const RESOLVERS = {
   "docs.check.exclude": (read) => docsCheck().docsCheckSettings(read.config).exclude,
   "docs.check.ignorePaths": (read) => docsCheck().docsCheckSettings(read.config).ignorePaths,
   ship: (read) => shipMode(read.config),
+  "plan.openPromisePatterns.quantifiers": (read) => openPromise().openPromiseSettings(read.config).quantifiers,
+  "plan.openPromisePatterns.classes": (read) => openPromise().openPromiseSettings(read.config).classes,
+  "plan.openPromisePatterns.bounds": (read) => openPromise().openPromiseSettings(read.config).bounds,
   "serve.ports": (read) => serve().servePortRange(read.config).text,
 };
 

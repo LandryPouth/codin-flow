@@ -41,6 +41,10 @@
       {
         "prompt": "plan a new epic and give it the next free epic number",
         "top_k": 2
+      },
+      {
+        "prompt": "this STRICT story promises the guard refuses any command built to evade it; split it into a bounded first story and a follow-up before anyone writes code",
+        "top_k": 2
       }
     ],
     "negative": [
