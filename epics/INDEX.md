@@ -38,6 +38,8 @@ the proof-derived state comes from `ai-flow status`.
 - 19-10 · The fixers test holds under load · done
 - 19-11 · One tree is proved once · in-progress
 - 19-12 · The machine learns its limits · —
+- 19-13 · Heavy work goes through the slot, once · —
+- 19-14 · Light runs share, heavy runs wait in sight · —
 
 ### Epic 20 — The epic runs itself (`epics/epic-20-the-epic-runs-itself/`)
 
@@ -199,6 +201,12 @@ the proof-derived state comes from `ai-flow status`.
 - 38-04 · A comment becomes feedback · —
 - 38-05 · Next ranks what you said · —
 - 38-06 · Your prerequisites are the to-do list · —
+
+### Epic 39 — The field notes of 0.17 (`epics/epic-39-the-field-notes-of-0-17/`)
+
+- 39-01 · Removing a landed worktree keeps its proof · —
+- 39-02 · The epic index follows the merges · —
+- 39-03 · A read-only reviewer hands its findings to the tool · —
 
 <!-- coding-flow:index:end -->
 
