@@ -180,3 +180,83 @@ test('pre-push runs npm test when an unparseable run file cannot tell its tree',
   assert.match(output, /cannot be read and may be a verify of every tree; it counts as a run that did not pass until it is repaired or removed \(`trash "\S+-verify\.json"`\)/);
   assert.equal(runs(counter), 2, 'the hook ran npm test');
 });
+
+// A release pushes its tag alone (`git push origin v1.0.0`): the tagged commit
+// is already on a branch of that remote, so the push adds no code and the suite
+// does not run again. No verify was recorded in these tests: the tag decides.
+function pushRefs(repo, ...refs) {
+  try {
+    return { code: 0, output: execFileSync('git', ['push', ...refs], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) };
+  } catch (err) {
+    return { code: err.status ?? 1, output: `${err.stdout || ''}${err.stderr || ''}` };
+  }
+}
+
+const shortHead = (repo) => sh(repo, 'git', ['rev-parse', '--short=7', 'HEAD']).trim();
+
+test('pre-push skips npm test for a lightweight tag alone on a commit already on a branch of the remote, even with a dirty working tree', (t) => {
+  const { repo, counter } = setup(t);
+  assert.equal(push(repo).code, 0);
+  assert.equal(runs(counter), 1, 'the branch push ran the suite');
+  sh(repo, 'git', ['tag', 'v1.0.0']);
+  fs.writeFileSync(path.join(repo, 'feature.txt'), 'uncommitted\n');
+
+  const { code, output } = pushRefs(repo, 'origin', 'v1.0.0');
+  assert.equal(code, 0, output);
+  assert.match(output, new RegExp(`already proved — tag v1\\.0\\.0 points at ${shortHead(repo)}, already on origin/main: nothing new to test`));
+  assert.equal(runs(counter), 1, 'npm test did not run again');
+});
+
+test('pre-push skips npm test for an annotated tag alone on a commit already on a branch of the remote', (t) => {
+  const { repo, counter } = setup(t);
+  assert.equal(push(repo).code, 0);
+  sh(repo, 'git', ['tag', '-a', 'v1.0.0', '-m', 'release']);
+  // The tag object is not the commit: the pushed sha is not HEAD.
+  assert.notEqual(sh(repo, 'git', ['rev-parse', 'v1.0.0']).trim(), sh(repo, 'git', ['rev-parse', 'HEAD']).trim());
+
+  const { code, output } = pushRefs(repo, 'origin', 'v1.0.0');
+  assert.equal(code, 0, output);
+  assert.match(output, new RegExp(`tag v1\\.0\\.0 points at ${shortHead(repo)}, already on origin/main: nothing new to test`));
+  assert.equal(runs(counter), 1, 'npm test did not run again');
+});
+
+test('pre-push runs npm test for a tag on a commit no branch of the remote holds', (t) => {
+  const { repo, counter } = setup(t);
+  assert.equal(push(repo).code, 0);
+  fs.writeFileSync(path.join(repo, 'feature.txt'), 'v2\n');
+  commitAll(repo, 'not pushed');
+  sh(repo, 'git', ['tag', '-a', 'v1.0.0', '-m', 'release']);
+
+  const { code, output } = pushRefs(repo, 'origin', 'v1.0.0');
+  assert.equal(code, 0, output);
+  assert.doesNotMatch(output, /already proved/);
+  assert.equal(runs(counter), 2, 'the hook ran npm test');
+});
+
+test('pre-push runs npm test for a tag whose commit is only on a branch of another remote', (t) => {
+  const { repo, counter } = setup(t);
+  const other = path.join(path.dirname(repo), 'other.git');
+  sh(path.dirname(repo), 'git', ['init', '--bare', '-q', 'other.git']);
+  sh(repo, 'git', ['remote', 'add', 'other', other]);
+  assert.equal(pushRefs(repo, 'other', 'HEAD:refs/heads/main').code, 0);
+  assert.equal(runs(counter), 1);
+  sh(repo, 'git', ['tag', 'v1.0.0']);
+
+  const { code, output } = pushRefs(repo, 'origin', 'v1.0.0');
+  assert.equal(code, 0, output);
+  assert.doesNotMatch(output, /already proved/);
+  assert.equal(runs(counter), 2, 'the hook ran npm test');
+});
+
+test('pre-push keeps the branch rules when a tag is pushed with a branch', (t) => {
+  const { repo, counter } = setup(t);
+  assert.equal(push(repo).code, 0);
+  sh(repo, 'git', ['tag', 'v1.0.0']);
+  fs.writeFileSync(path.join(repo, 'feature.txt'), 'v2\n');
+  commitAll(repo, 'new work');
+
+  const { code, output } = pushRefs(repo, 'origin', 'v1.0.0', 'HEAD:refs/heads/main');
+  assert.equal(code, 0, output);
+  assert.doesNotMatch(output, /already proved/);
+  assert.equal(runs(counter), 2, 'the hook ran npm test');
+});

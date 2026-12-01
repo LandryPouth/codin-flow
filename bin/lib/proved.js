@@ -12,6 +12,8 @@
 // - pre-push: every pushed commit (the pre-push lines on stdin, `<local ref>
 //   <local sha> <remote ref> <remote sha>`) is HEAD, the working tree is clean,
 //   and the last verify of this tree token under this policy fingerprint is green.
+//   Or the push holds only tags, each on a commit a remote-tracking branch of
+//   the remote already holds: nothing new to test (a release's tag push).
 // - pre-commit: nothing tracked is left unstaged, and the tree the index would
 //   commit has the token of the last green verify under this policy.
 // - no --hook: the working tree as it stands.
@@ -82,13 +84,53 @@ function judgeToken(root, tree) {
   return { proved: true, reason: `tree ${tree.slice(0, 12)} by ${proof.file || proof.id}` };
 }
 
-// pre-push: the verdict on `root` for the pre-push lines in `input`.
-function judgeTree(root, input) {
-  const head = git(root, ["rev-parse", "HEAD"]);
-  const pushed = input
+// A push of tags only, each on a commit a remote-tracking branch of `remote`
+// already holds, adds no code: that commit was pushed (and tested) before. The
+// verdict, or null when the push is not that (a branch in it, a tag on a commit
+// no remote branch holds, a tag that is not on a commit, any git error): the
+// branch rules below then decide. The working tree does not count: a tag pins
+// a commit, not the tree. `remote` is the hook's first argument; with none
+// (`ai-flow proved` is not given it), any remote-tracking branch counts.
+function judgeTagPush(root, lines, remote) {
+  const pushed = lines.filter((line) => line.localSha && !ZERO.test(line.localSha));
+  const isTag = (ref) => typeof ref === "string" && ref.startsWith("refs/tags/");
+  if (pushed.length === 0 || !pushed.every((line) => isTag(line.localRef) && isTag(line.remoteRef))) {
+    return null;
+  }
+  try {
+    const found = pushed.map((line) => {
+      const commit = git(root, ["rev-parse", "--verify", "--quiet", `${line.localSha}^{commit}`]);
+      const branch = git(root, ["branch", "-r", "--contains", commit, "--format=%(refname:short)"])
+        .split(/\r?\n/)
+        .map((name) => name.trim())
+        .filter((name) => name && !name.endsWith("/HEAD") && (!remote || name.startsWith(`${remote}/`)))
+        .sort()[0];
+      return branch ? `tag ${line.localRef.slice("refs/tags/".length)} points at ${commit.slice(0, 7)}, already on ${branch}` : null;
+    });
+    if (found.some((reason) => !reason)) {
+      return null;
+    }
+    return { proved: true, reason: `${found.join("; ")}: nothing new to test` };
+  } catch {
+    return null;
+  }
+}
+
+// pre-push: the verdict on `root` for the pre-push lines in `input`, pushed to
+// `remote` (the hook's first argument, null when unknown).
+function judgeTree(root, input, remote = null) {
+  const lines = input
     .split(/\r?\n/)
-    .map((line) => line.trim().split(/\s+/)[1])
-    .filter((sha) => sha && !ZERO.test(sha));
+    .map((line) => line.trim().split(/\s+/))
+    .filter((fields) => fields[0])
+    .map(([localRef, localSha, remoteRef, remoteSha]) => ({ localRef, localSha, remoteRef, remoteSha }));
+  const tags = judgeTagPush(root, lines, remote);
+  if (tags) {
+    return tags;
+  }
+
+  const head = git(root, ["rev-parse", "HEAD"]);
+  const pushed = lines.map((line) => line.localSha).filter((sha) => sha && !ZERO.test(sha));
 
   if (pushed.some((sha) => sha !== head)) {
     return { proved: false, reason: "a pushed commit is not HEAD" };
@@ -134,7 +176,7 @@ function readHookInput() {
 
 // `{ proved, reason, label }` for `hook` (null: the working tree) run from `cwd`.
 // Never throws: a check that cannot read is no proof (story 36-01).
-function provedVerdict(cwd, hook, readInput = readHookInput) {
+function provedVerdict(cwd, hook, readInput = readHookInput, remote = null) {
   const label = hook || "proved";
   let root;
   try {
@@ -144,7 +186,7 @@ function provedVerdict(cwd, hook, readInput = readHookInput) {
   }
   try {
     const verdict =
-      hook === "pre-push" ? judgeTree(root, readInput()) : hook === "pre-commit" ? judgeIndex(root) : judgeToken(root, currentTreeToken(root));
+      hook === "pre-push" ? judgeTree(root, readInput(), remote) : hook === "pre-commit" ? judgeIndex(root) : judgeToken(root, currentTreeToken(root));
     return { ...verdict, label };
   } catch (err) {
     return { proved: false, reason: `the proof check failed: ${err.message}`, label };

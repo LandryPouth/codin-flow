@@ -9,12 +9,14 @@
 # policy fingerprint, clean working tree, every pushed commit is HEAD) is not
 # tested again: verify ran the suite on exactly this tree (story 19-11).
 # scripts/tree-proved.js decides and says why; the refs git gives this hook on
-# stdin go to it. On any other tree the suite runs as before.
+# stdin go to it, and the remote's name ("$1"): a push of tags only, each on a
+# commit a branch of that remote already holds, adds no code and is not tested
+# again either. On any other tree the suite runs as before.
 #
 # To push urgently without running the tests:
 #   git push --no-verify
 
-if node "$(git rev-parse --show-toplevel)/scripts/tree-proved.js"; then
+if node "$(git rev-parse --show-toplevel)/scripts/tree-proved.js" "$1"; then
   echo "✓ pre-push: already proved, npm test not rerun — push allowed."
   exit 0
 fi

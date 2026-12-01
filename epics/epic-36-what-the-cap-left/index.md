@@ -33,6 +33,7 @@ ship-story, test timing), so they can run in parallel.
 4. [story-36-04-the-fake-gh-answers-like-github](story-36-04-the-fake-gh-answers-like-github/story.md) — 29-09's leftovers *(STANDARD — test fidelity)*
 5. [story-36-05-the-suite-holds-under-load](story-36-05-the-suite-holds-under-load/story.md) — no test depends on the machine's speed *(STANDARD)*
 6. [story-36-06-a-timed-out-verify-leaves-nothing-running](story-36-06-a-timed-out-verify-leaves-nothing-running/story.md) — a timed-out command's children are killed on POSIX too *(STRICT — kills processes)*
+7. [story-36-07-a-tag-push-tests-nothing-new](story-36-07-a-tag-push-tests-nothing-new/story.md) — a tag-only push on a commit already on a remote branch skips the suite *(QUICK)*
 
 ## Readiness
 

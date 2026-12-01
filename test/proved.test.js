@@ -315,3 +315,39 @@ test('doctor reads .git/hooks when core.hooksPath is unset', (t) => {
   assert.equal(warnings[0].file, '.git/hooks/pre-push');
   assert.match(warnings[0].message, /ai-flow proved --hook pre-push \|\| npm run test/);
 });
+
+// A tag-only push on a commit a remote-tracking branch already holds is proved
+// (nothing new to test). `ai-flow proved` is not given the remote's name, so any
+// remote-tracking branch counts; a tag on a commit none holds, a tag pushed to a
+// branch ref, and a tag pushed with a branch keep the branch rules.
+test('proved --hook pre-push: tags alone on a commit a remote branch holds exit 0; otherwise the branch rules decide', (t) => {
+  const { base, repo } = repoFixture(t);
+  sh(base, 'git', ['init', '--bare', '-q', 'remote.git']);
+  sh(repo, 'git', ['remote', 'add', 'origin', path.join(base, 'remote.git')]);
+  sh(repo, 'git', ['push', '-q', '--no-verify', 'origin', 'HEAD:refs/heads/main']);
+  const pushed = head(repo);
+  sh(repo, 'git', ['tag', 'light']);
+  sh(repo, 'git', ['tag', '-a', 'annotated', '-m', 'release']);
+  const tagLine = (name) => `refs/tags/${name} ${sh(repo, 'git', ['rev-parse', name]).trim()} refs/tags/${name} ${ZERO}\n`;
+
+  const ok = proved(repo, ['--hook', 'pre-push'], tagLine('light') + tagLine('annotated'));
+  assert.equal(ok.code, 0, ok.out);
+  assert.match(ok.out, new RegExp(`^pre-push: already proved — tag light points at ${pushed.slice(0, 7)}, already on origin/main; tag annotated points at ${pushed.slice(0, 7)}, already on origin/main: nothing new to test$`, 'm'));
+
+  const toBranch = proved(repo, ['--hook', 'pre-push'], `refs/tags/light ${pushed} refs/heads/light ${ZERO}\n`);
+  assert.equal(toBranch.code, 1, toBranch.out);
+
+  fs.writeFileSync(path.join(repo, 'feature.txt'), 'v2\n');
+  commitAll(repo, 'not pushed');
+  sh(repo, 'git', ['tag', '-a', 'unpushed', '-m', 'release']);
+  const fresh = proved(repo, ['--hook', 'pre-push'], tagLine('unpushed'));
+  assert.equal(fresh.code, 1, fresh.out);
+  assert.match(fresh.out, /not proved yet \(a pushed commit is not HEAD\)/);
+
+  const mixed = proved(repo, ['--hook', 'pre-push'], tagLine('light') + pushLine(repo));
+  assert.equal(mixed.code, 1, mixed.out);
+  assert.match(mixed.out, /not proved yet \(a pushed commit is not HEAD\)/);
+
+  const bogus = proved(repo, ['--hook', 'pre-push'], `refs/tags/x ${'f'.repeat(40)} refs/tags/x ${ZERO}\n`);
+  assert.equal(bogus.code, 1, bogus.out);
+});
