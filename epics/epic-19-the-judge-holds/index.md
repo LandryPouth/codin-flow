@@ -65,7 +65,9 @@ s1
 
 s3
 ├── s4
-└── s12
+├── s12
+│   └── s14
+└── s13
 
 s5
 └── s6
@@ -74,7 +76,7 @@ s7
 ```
 
 s2 needs s1's parsed test names to recognise the same test failing then
-passing. s4's detached job goes through s3's queue; s12 learns its limits from s3's measures and adds the agent budget to s3's slots. s6 extends the
+passing. s4's detached job goes through s3's queue; s12 learns its limits from s3's measures and adds the agent budget to s3's slots. s13 makes the guard steer heavy commands into s3's slot and runs one proof per tree; s14 adds the two lanes (worker caps, `ai-flow test`), load attribution and the queue ETA on s3's slots and s12's reserve. s6 extends the
 `validation` config shape s5 adds. s7 is the guard and `/flow-run` only.
 
 ## Stories
@@ -91,6 +93,8 @@ passing. s4's detached job goes through s3's queue; s12 learns its limits from s
 10. [story-19-10-the-fixers-test-holds-under-load](story-19-10-the-fixers-test-holds-under-load/story.md) *(QUICK — added 2026-11-25: the 19-05 fixers test failed under load; cause: the throwaway index copy lost git's racy-clean re-read)*
 11. [story-19-11-one-tree-is-proved-once](story-19-11-one-tree-is-proved-once/story.md) *(STANDARD — added 2026-11-25 from the unattended run: land skips its re-verify on a fast-forward to the proved tree; flow-run stops running the suite before verify)*
 12. [story-19-12-the-machine-learns-its-limits](story-19-12-the-machine-learns-its-limits/spec.md) *(STANDARD — added 2026-11-30 at the maintainer's request: limits learned from 19-03's measures, a reserve for the user, one agent budget shared by every run on the machine)*
+13. [story-19-13-heavy-work-goes-through-the-slot-once](story-19-13-heavy-work-goes-through-the-slot-once/spec.md) *(STRICT — added 2026-12-01 from a load of 11–14 with the slot empty: the guard steers heavy commands into `ai-flow heavy` and refuses Jest's `-- <file>` form; one proof per tree, a superseded queued verify dropped. After 19-03)*
+14. [story-19-14-light-runs-share-heavy-runs-wait-in-sight](story-19-14-light-runs-share-heavy-runs-wait-in-sight/spec.md) *(STANDARD — added 2026-12-01: heavy and light lanes with worker caps, `ai-flow test <files…>`, `ai-flow machine` attributes the load per project and worktree, queue position and ETA. After 19-03 and 19-12)*
 
 ### Follow-ups
 
